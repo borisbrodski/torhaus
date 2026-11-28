@@ -4,16 +4,23 @@
 project: everything a machine needs to run agents is set up here, in a form a
 reviewer can read in one sitting.
 
-## The split
+## Nothing here runs as root
 
-| Part | Who runs it | What it may touch |
-|---|---|---|
-| `torhaus host-setup` | root, once per machine | `/usr/local/lib/torhaus`, `/usr/local/share/torhaus`, membership in the group `kvm` |
-| everything else | the user that owns the installation | `~/.local/share/torhaus`, `~/.config/torhaus`, `~/.cache/torhaus` |
+A machine needs **three root commands**, typed by a human, documented one by one
+in [ROOT-STEPS.md](ROOT-STEPS.md): create the user, enable lingering, add it to
+the group `kvm`. `torhaus root-steps` prints them filled in for a given user and
+marks what is already done. It never executes them.
 
-`torhaus host-setup --dry-run` prints the complete list of what the root part
-would do, so it can be read before it is run. It installs no packages, creates
-no users, starts no daemons and writes nothing outside `/usr/local`.
+Everything else — Firecracker, the guest kernel, the agent image, the VMs — is
+fetched and run by the installation's own user, inside its home:
+
+| Path | What |
+|---|---|
+| `~/.local/share/torhaus/bin` | firecracker, jailer |
+| `~/.local/share/torhaus/kernels` | the guest kernel |
+| `~/.local/share/torhaus/images` | the agent image |
+| `~/.local/share/torhaus/vms` | one directory per VM |
+| `~/.config/torhaus/config.env` | the installation's settings |
 
 ## Pinning
 
@@ -24,13 +31,13 @@ Nothing younger than the 14-day cooldown goes in there.
 ## Usage
 
 ```sh
-./install/torhaus doctor                 # what is missing on this machine
-sudo ./install/torhaus host-setup --user $USER
-./install/torhaus install                # directories and config
+./install/torhaus root-steps             # the three root commands, if any are missing
+./install/torhaus doctor                 # what else this machine is missing
+./install/torhaus install                # directories, config, firecracker, kernel
 ./install/torhaus image build            # the agent VM image (podman → ext4)
 ./install/torhaus vm run --mode selftest # boot it
 ./install/torhaus status
-./install/torhaus update                 # what is behind the pinned versions
+./install/torhaus update                 # refetch anything behind the pinned versions
 ```
 
 ## Memory

@@ -2,16 +2,16 @@
 #
 # torhaus — install, update and inspect a Torhaus installation.
 #
-# Two halves, on purpose:
+# Nothing in this script ever runs as root or calls sudo.
 #
-#   torhaus host-setup     needs root, runs once per machine, touches only
-#                          /usr/local and group membership. Everything it does
-#                          is listed by `torhaus host-setup --dry-run`.
-#   everything else        runs as the ordinary user that owns the installation.
-#                          No sudo, no system paths, no daemons outside the
-#                          user's own systemd.
+# A machine needs three one-line root commands before Torhaus can run on it at
+# all — a user, its lingering, and membership in the group `kvm`. Those are
+# documented in install/ROOT-STEPS.md and typed by a human who can read them;
+# `torhaus root-steps` prints them, filled in for this host, and checks which
+# are already satisfied. It never executes them.
 #
-# The split is the point: the part that needs root is small enough to read.
+# Everything else — Firecracker, the guest kernel, the agent image, the VMs —
+# lives under the installation's own user and needs no privileges.
 #
 set -euo pipefail
 
@@ -23,9 +23,12 @@ source "$HERE/versions.env"
 
 # ---- paths -------------------------------------------------------------------
 
-PREFIX="${TORHAUS_PREFIX:-/usr/local/lib/torhaus}"      # host-wide, root-owned
-SHARE="${TORHAUS_SHARE:-/usr/local/share/torhaus}"      # guest kernels
-DATA="${TORHAUS_DATA:-$HOME/.local/share/torhaus}"      # per-user state
+DATA="${TORHAUS_DATA:-$HOME/.local/share/torhaus}"      # everything, per user
+BIN="${TORHAUS_BIN:-$DATA/bin}"                         # firecracker, jailer
+KERNELS="${TORHAUS_KERNELS:-$DATA/kernels}"             # guest kernels
+# If an admin installed them machine-wide, use those instead of fetching again.
+SYS_BIN="/usr/local/lib/torhaus/bin"
+SYS_KERNELS="/usr/local/share/torhaus/kernels"
 CONF="${TORHAUS_CONF:-$HOME/.config/torhaus}"
 CACHE="${TORHAUS_CACHE:-$HOME/.cache/torhaus}"
 ARCH="$(uname -m)"
@@ -46,6 +49,10 @@ die()  { printf '%serror:%s %s\n' "$RED" "$R" "$*" >&2; exit 1; }
 # ---- small helpers -----------------------------------------------------------
 
 have() { command -v "$1" >/dev/null 2>&1; }
+
+# Prefer the installation's own copy; fall back to a machine-wide one.
+find_bin()    { if [ -x "$BIN/$1" ]; then printf '%s' "$BIN/$1"; elif [ -x "$SYS_BIN/$1" ]; then printf '%s' "$SYS_BIN/$1"; fi; }
+find_kernel() { if [ -f "$KERNELS/$1" ]; then printf '%s' "$KERNELS/$1"; elif [ -f "$SYS_KERNELS/$1" ]; then printf '%s' "$SYS_KERNELS/$1"; fi; }
 
 mem_available_mb() { awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo; }
 disk_free_mb()     { df -Pm "$1" 2>/dev/null | awk 'NR==2 {print $4}'; }
@@ -117,13 +124,12 @@ cmd_doctor() {
   done
 
   step "torhaus"
-  if [ -x "$PREFIX/bin/firecracker" ]; then
-    ok "firecracker $("$PREFIX/bin/firecracker" --version 2>/dev/null | head -1)"
-  else
-    bad "firecracker is not installed in $PREFIX/bin"; fail=1
-  fi
-  if [ -x "$PREFIX/bin/jailer" ]; then ok "jailer"; else bad "jailer is not installed"; fail=1; fi
-  if [ -f "$SHARE/kernels/$TORHAUS_KERNEL_NAME" ]; then ok "guest kernel $TORHAUS_KERNEL_NAME"; else bad "guest kernel is missing"; fail=1; fi
+  local fc kern
+  fc="$(find_bin firecracker)"; kern="$(find_kernel "$TORHAUS_KERNEL_NAME")"
+  if [ -n "$fc" ]; then ok "firecracker $("$fc" --version 2>/dev/null | head -1) ($fc)"
+  else bad "firecracker is not fetched yet"; hint "$0 fetch"; fail=1; fi
+  if [ -n "$(find_bin jailer)" ]; then ok "jailer"; else warn "jailer is not fetched yet (only needed once VMs are jailed)"; fi
+  if [ -n "$kern" ]; then ok "guest kernel $TORHAUS_KERNEL_NAME ($kern)"; else bad "guest kernel is missing"; hint "$0 fetch"; fail=1; fi
   if [ -f "$CONF/config.env" ]; then ok "config $CONF/config.env"; else warn "no config yet — run: $0 install"; fi
   local img
   img="$(ls -1t "$DATA"/images/*.ext4 2>/dev/null | head -1 || true)"
@@ -132,73 +138,85 @@ cmd_doctor() {
   [ "$fail" = 0 ] && { say; ok "ready"; } || { say; warn "something above has to be fixed first"; return 1; }
 }
 
-# ---- host setup (root) -------------------------------------------------------
+# ---- the root prerequisites (printed, never executed) ------------------------
 
-cmd_host_setup() {
-  local dry=0 user="${SUDO_USER:-$(id -un)}"
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --dry-run) dry=1 ;;
-      --user) user="$2"; shift ;;
-      *) die "unknown option for host-setup: $1" ;;
-    esac
-    shift
-  done
+cmd_root_steps() {
+  local user="${1:-$(id -un)}"
+  local need=0
+  say "${B}Root prerequisites for a Torhaus installation owned by '$user'${R}"
+  say "These are the only commands that need root, ever. Read them, then type"
+  say "them yourself — this script will not run them for you."
+  say
 
+  say "  ${B}1. the user that owns the installation${R}"
+  if getent passwd "$user" >/dev/null; then
+    ok "'$user' exists — nothing to do"
+  else
+    need=1
+    say "     sudo adduser --disabled-password --gecos '' $user"
+    hint "an ordinary user; Torhaus runs entirely inside its home"
+  fi
+
+  say "  ${B}2. let its services survive a logout${R}"
+  if [ -e "/var/lib/systemd/linger/$user" ]; then
+    ok "lingering is on for '$user' — nothing to do"
+  else
+    need=1
+    say "     sudo loginctl enable-linger $user"
+    hint "so the gateway and the VMs keep running when nobody is logged in"
+  fi
+
+  say "  ${B}3. let it use KVM${R}"
+  if id -nG "$user" 2>/dev/null | tr ' ' '\n' | grep -qx kvm; then
+    ok "'$user' is in the group kvm — nothing to do"
+  else
+    need=1
+    say "     sudo usermod -aG kvm $user"
+    hint "/dev/kvm is root:kvm 0660; this is what lets Firecracker start a VM"
+    hint "takes effect at the next login of that user"
+  fi
+
+  say
+  if [ "$need" = 0 ]; then
+    ok "this host is ready; everything else is rootless: $0 install"
+  else
+    warn "run the commands above, then: $0 install"
+  fi
+  say
+  hint "Not needed yet, and not installed by anything here: the root helper for"
+  hint "tap devices and firewall rules. Until it exists, VMs have no network"
+  hint "device at all. See install/ROOT-STEPS.md."
+}
+
+# ---- fetching what the VMs need (rootless) -----------------------------------
+
+cmd_fetch() {
   local fc_url fc_sha kern_url kern_sha
   fc_url="${TORHAUS_FIRECRACKER_URL//%ARCH%/$ARCH}"
   fc_sha="$(arch_value TORHAUS_FIRECRACKER_SHA256)"
   kern_url="$(arch_value TORHAUS_KERNEL_URL)"
   kern_sha="$(arch_value TORHAUS_KERNEL_SHA256)"
-  [ -n "$fc_sha" ] || die "no Firecracker hash pinned for $ARCH in install/versions.env"
+  [ -n "$fc_sha" ]   || die "no Firecracker hash pinned for $ARCH in install/versions.env"
   [ -n "$kern_sha" ] || die "no kernel hash pinned for $ARCH in install/versions.env"
 
-  if [ "$dry" = 1 ]; then
-    say "${B}host-setup would do exactly this, and nothing else:${R}"
-    say "  1. install $PREFIX/bin/{firecracker,jailer}   from $fc_url"
-    say "     verified against sha256 $fc_sha"
-    say "  2. install $SHARE/kernels/$TORHAUS_KERNEL_NAME   from $kern_url"
-    say "     verified against sha256 $kern_sha"
-    say "  3. add the user '$user' to the group 'kvm', so it may open /dev/kvm"
-    say
-    say "  It does not create users, does not install packages, does not write"
-    say "  outside /usr/local, and starts nothing. Networking for the VMs needs a"
-    say "  root helper; that part is not written yet and is not installed here."
-    return 0
-  fi
+  install -d -m 0700 "$BIN" "$KERNELS" "$CACHE/downloads"
 
-  [ "$(id -u)" = 0 ] || die "host-setup needs root: sudo $0 host-setup --user $(id -un)"
-
-  step "installing Firecracker $TORHAUS_FIRECRACKER_VERSION"
-  local tmp; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-  download_verify "$fc_url" "$fc_sha" "$tmp/firecracker.tgz"
-  tar -xzf "$tmp/firecracker.tgz" -C "$tmp"
-  install -d -m 0755 "$PREFIX/bin"
-  install -m 0755 "$tmp/release-$TORHAUS_FIRECRACKER_VERSION-$ARCH/firecracker-$TORHAUS_FIRECRACKER_VERSION-$ARCH" "$PREFIX/bin/firecracker"
-  install -m 0755 "$tmp/release-$TORHAUS_FIRECRACKER_VERSION-$ARCH/jailer-$TORHAUS_FIRECRACKER_VERSION-$ARCH" "$PREFIX/bin/jailer"
-  ok "$PREFIX/bin/firecracker, $PREFIX/bin/jailer"
-
-  step "installing the guest kernel"
-  install -d -m 0755 "$SHARE/kernels"
-  download_verify "$kern_url" "$kern_sha" "$SHARE/kernels/$TORHAUS_KERNEL_NAME"
-  chmod 0644 "$SHARE/kernels/$TORHAUS_KERNEL_NAME"
-  ok "$SHARE/kernels/$TORHAUS_KERNEL_NAME"
-
-  step "KVM access for '$user'"
-  if getent group kvm >/dev/null; then
-    if id -nG "$user" | tr ' ' '\n' | grep -qx kvm; then
-      ok "'$user' is already in the group kvm"
-    else
-      usermod -aG kvm "$user"
-      ok "added '$user' to the group kvm"
-      warn "the new group applies after the next login — check with: id -nG $user"
-    fi
+  step "Firecracker $TORHAUS_FIRECRACKER_VERSION"
+  if [ -x "$BIN/firecracker" ] && [ "$("$BIN/firecracker" --version 2>/dev/null | awk '{print $NF}' | head -1)" = "$TORHAUS_FIRECRACKER_VERSION" ]; then
+    ok "already at $TORHAUS_FIRECRACKER_VERSION"
   else
-    die "there is no group 'kvm' on this host"
+    download_verify "$fc_url" "$fc_sha" "$CACHE/downloads/firecracker-$TORHAUS_FIRECRACKER_VERSION-$ARCH.tgz"
+    local tmp; tmp="$(mktemp -d)"
+    tar -xzf "$CACHE/downloads/firecracker-$TORHAUS_FIRECRACKER_VERSION-$ARCH.tgz" -C "$tmp"
+    install -m 0755 "$tmp/release-$TORHAUS_FIRECRACKER_VERSION-$ARCH/firecracker-$TORHAUS_FIRECRACKER_VERSION-$ARCH" "$BIN/firecracker"
+    install -m 0755 "$tmp/release-$TORHAUS_FIRECRACKER_VERSION-$ARCH/jailer-$TORHAUS_FIRECRACKER_VERSION-$ARCH" "$BIN/jailer"
+    rm -rf "$tmp"
+    ok "$BIN/firecracker, $BIN/jailer"
   fi
 
-  say
-  ok "host setup done. As $user now run: $0 install"
+  step "guest kernel $TORHAUS_KERNEL_NAME"
+  download_verify "$kern_url" "$kern_sha" "$KERNELS/$TORHAUS_KERNEL_NAME"
+  chmod 0644 "$KERNELS/$TORHAUS_KERNEL_NAME"
 }
 
 # ---- per-user install --------------------------------------------------------
@@ -233,12 +251,14 @@ cmd_install() {
   step "config"
   write_default_config
 
+  cmd_fetch
+
   say
   if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
     ok "installation ready. Next: $0 image build"
   else
     warn "installation ready, but /dev/kvm is not accessible yet."
-    hint "sudo $0 host-setup --user $(id -un)   (then log in again)"
+    hint "$0 root-steps      # the three commands a human has to type"
   fi
 }
 
@@ -306,11 +326,12 @@ cmd_vm_run() {
   mem="${mem:-$TORHAUS_VM_MEM_MB}"
   vcpus="${vcpus:-$TORHAUS_VM_VCPUS}"
 
-  local fc="$PREFIX/bin/firecracker"
-  local kernel="$SHARE/kernels/$TORHAUS_KERNEL_NAME"
+  local fc kernel
+  fc="$(find_bin firecracker)"
+  kernel="$(find_kernel "$TORHAUS_KERNEL_NAME")"
   local base="$DATA/images/agent-hermes-$TORHAUS_HERMES_VERSION.ext4"
-  [ -x "$fc" ]     || die "firecracker is not installed — sudo $0 host-setup --user $(id -un)"
-  [ -f "$kernel" ] || die "guest kernel is missing — sudo $0 host-setup --user $(id -un)"
+  [ -n "$fc" ]     || die "firecracker is not fetched — $0 fetch"
+  [ -n "$kernel" ] || die "guest kernel is missing — $0 fetch"
   [ -f "$base" ]   || die "no agent image — $0 image build"
   { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || die "/dev/kvm is not accessible by $(id -un) — see '$0 doctor'"
 
@@ -379,18 +400,7 @@ cmd_vm_rm() {
 cmd_update() {
   step "pinned versions"
   say "  firecracker $TORHAUS_FIRECRACKER_VERSION, kernel $TORHAUS_KERNEL_NAME, hermes $TORHAUS_HERMES_VERSION"
-  local need_root=0
-  if [ -x "$PREFIX/bin/firecracker" ]; then
-    local have_ver; have_ver="$("$PREFIX/bin/firecracker" --version 2>/dev/null | head -1 | awk '{print $NF}')"
-    if [ "$have_ver" = "$TORHAUS_FIRECRACKER_VERSION" ]; then ok "firecracker is current ($have_ver)"; else warn "firecracker $have_ver installed, $TORHAUS_FIRECRACKER_VERSION pinned"; need_root=1; fi
-  else
-    warn "firecracker is not installed"; need_root=1
-  fi
-  [ -f "$SHARE/kernels/$TORHAUS_KERNEL_NAME" ] && ok "guest kernel is current" || { warn "guest kernel $TORHAUS_KERNEL_NAME is missing"; need_root=1; }
-  if [ "$need_root" = 1 ]; then
-    say; warn "the host part is out of date; it needs root:"
-    hint "sudo $0 host-setup --user $(id -un)"
-  fi
+  cmd_fetch
 
   step "agent image"
   if [ -f "$DATA/images/agent-hermes-$TORHAUS_HERMES_VERSION.ext4" ]; then
@@ -408,8 +418,9 @@ cmd_status() {
   say "${B}torhaus${R} $TORHAUS_SCRIPT_VERSION   user $(id -un)   $ARCH"
   say "  memory available : $(mem_available_mb) MB"
   say "  disk free ($DATA): $(disk_free_mb "$HOME") MB"
-  say "  firecracker      : $([ -x "$PREFIX/bin/firecracker" ] && "$PREFIX/bin/firecracker" --version 2>/dev/null | head -1 || echo 'not installed')"
-  say "  guest kernel     : $([ -f "$SHARE/kernels/$TORHAUS_KERNEL_NAME" ] && echo "$TORHAUS_KERNEL_NAME" || echo 'not installed')"
+  local fc; fc="$(find_bin firecracker)"
+  say "  firecracker      : $([ -n "$fc" ] && "$fc" --version 2>/dev/null | head -1 || echo 'not fetched')"
+  say "  guest kernel     : $([ -n "$(find_kernel "$TORHAUS_KERNEL_NAME")" ] && echo "$TORHAUS_KERNEL_NAME" || echo 'not fetched')"
   say "  kvm access       : $([ -r /dev/kvm ] && [ -w /dev/kvm ] && echo yes || echo no)"
   say "  images           :"
   ls -1t "$DATA"/images/*.ext4 2>/dev/null | while read -r i; do say "    $(basename "$i")  $(du -m "$i" | cut -f1) MB"; done || true
@@ -431,9 +442,9 @@ usage() {
 torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
 
   torhaus doctor                 check this machine and say what is missing
-  torhaus host-setup [--dry-run] root part: firecracker, jailer, guest kernel, kvm group
-            [--user NAME]
-  torhaus install                per-user part: directories and config
+  torhaus root-steps [USER]      print the three root commands a human has to type
+  torhaus install                directories, config, and fetch (rootless)
+  torhaus fetch                  (re-)fetch firecracker and the guest kernel
   torhaus image build            build the agent VM image (podman + mke2fs)
   torhaus vm run [--name N]      boot the agent VM on its console
             [--mode shell|selftest|agent] [--mem MB] [--vcpus N]
@@ -442,13 +453,17 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
   torhaus status                 what is installed and how much room is left
   torhaus uninstall              remove the per-user part
 
-Everything downloaded is pinned and hash-checked in install/versions.env.
+Nothing here runs as root or calls sudo. The root prerequisites are three
+commands, printed by 'torhaus root-steps' and documented in
+install/ROOT-STEPS.md. Everything downloaded is pinned and hash-checked in
+install/versions.env.
 EOF
 }
 
 case "${1:-}" in
   doctor)      shift; cmd_doctor "$@" ;;
-  host-setup)  shift; cmd_host_setup "$@" ;;
+  root-steps)  shift; cmd_root_steps "$@" ;;
+  fetch)       shift; cmd_fetch "$@" ;;
   install)     shift; cmd_install "$@" ;;
   image)       shift; case "${1:-}" in build) shift; cmd_image_build "$@" ;; *) usage; exit 1 ;; esac ;;
   vm)          shift; case "${1:-}" in

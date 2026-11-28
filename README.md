@@ -76,15 +76,16 @@ Tested, in both the plain and the encrypted variant:
 ## Installing
 
 ```sh
-./install/torhaus doctor                      # what this machine is missing
-sudo ./install/torhaus host-setup --user $USER   # the only part that needs root
-./install/torhaus install
-./install/torhaus image build
+./install/torhaus root-steps      # the three root commands, if any are missing
+./install/torhaus install         # directories, config, firecracker, guest kernel
+./install/torhaus image build     # the agent VM image
 ./install/torhaus vm run --mode selftest
 ```
 
-`host-setup --dry-run` prints everything the root part would do, first. Details:
-[install/README.md](install/README.md).
+Nothing in the installer runs as root or calls `sudo`. A machine needs exactly
+three root commands — a user, its lingering, membership in `kvm` — each
+documented with what it changes and how to undo it in
+[install/ROOT-STEPS.md](install/ROOT-STEPS.md).
 
 ## Running the prototypes
 
