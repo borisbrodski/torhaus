@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Torhaus — a house for agents you cannot trust</title>
+<meta name="description" content="Torhaus runs AI agent harnesses in Firecracker microVMs behind a gateway that is the only way out. Built on the assumption that the model itself is the attacker.">
+<link rel="canonical" href="https://torhaus.openbrod.org/">
+<link rel="icon" href="assets/img/favicon-32.png" sizes="32x32">
+<link rel="icon" href="assets/img/icon-512.png" sizes="512x512">
+<link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Torhaus — a house for agents you cannot trust">
+<meta property="og:description" content="AI agent harnesses in Firecracker microVMs, behind a gateway that is the only way out. The model may be hostile; the walls do not depend on its goodwill.">
+<meta property="og:url" content="https://torhaus.openbrod.org/">
+<meta property="og:image" content="https://torhaus.openbrod.org/assets/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#04070e">
+<link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+
+<div class="bg" aria-hidden="true"><div class="bg-grid"></div></div>
+
+<header class="site">
+  <div class="wrap nav">
+    <a class="brand" href="#top">
+      <img src="assets/img/logo-shield.webp" alt="" width="26" height="30">
+      <span>Tor<b>haus</b></span>
+    </a>
+    <nav class="nav-links">
+      <a href="#premise">Premise</a>
+      <a href="#how">How it works</a>
+      <a href="#prototype">Prototype</a>
+      <a href="#rules">Rules</a>
+      <a href="#roadmap">Roadmap</a>
+    </nav>
+    <a class="btn btn-ghost ghost" href="https://github.com/borisbrodski/torhaus" rel="noopener">
+      <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+      GitHub
+    </a>
+  </div>
+</header>
+
+<main id="top">
+
+<!-- ======================= hero ======================= -->
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="pill"><span class="dot live"></span> Prototype — the human-in-the-loop channel runs end to end</div>
+      <h1>A house for agents<br>you <span class="grad">cannot trust</span>.</h1>
+      <p class="lead">
+        Torhaus runs AI agent harnesses in Firecracker microVMs behind a gateway that is the
+        only way out. It is built on one assumption: <strong>the model is the attacker</strong> —
+        trojaned, injected, or simply careless. The walls must hold either way.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#how">
+          How it works
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>
+        </a>
+        <a class="btn btn-ghost" href="https://github.com/borisbrodski/torhaus" rel="noopener">Read the code</a>
+      </div>
+    </div>
+
+    <!-- the logo, in layers: cloud behind, bars, shield in front -->
+    <div class="logo-stage anim" role="img" aria-label="Torhaus logo: a blue shield with a target, in front of a white cloud and rising bars">
+      <div class="glow" aria-hidden="true"></div>
+      <img class="layer layer-cloud" src="assets/img/logo-cloud.webp" alt="" aria-hidden="true">
+      <svg class="layer layer-bars" viewBox="0 0 100 100" aria-hidden="true">
+        <defs>
+          <linearGradient id="b1" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#9fdeff"/><stop offset="1" stop-color="#2ba7f5"/>
+          </linearGradient>
+          <linearGradient id="b2" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#35bdf6"/><stop offset="1" stop-color="#0a7fd6"/>
+          </linearGradient>
+          <linearGradient id="b3" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#12609f"/><stop offset="1" stop-color="#03204a"/>
+          </linearGradient>
+        </defs>
+        <rect class="bar bar-1" x="69.5" y="44"   width="3.6" height="20" rx="1.8" fill="url(#b1)"/>
+        <rect class="bar bar-2" x="80.1" y="35.5" width="3.6" height="28.5" rx="1.8" fill="url(#b2)"/>
+        <rect class="bar bar-3" x="88.9" y="27"   width="4.2" height="37" rx="2.1" fill="url(#b3)"/>
+      </svg>
+      <img class="layer layer-shield" src="assets/img/logo-shield.webp" alt="" aria-hidden="true">
+      <span class="layer-ring" aria-hidden="true"></span>
+      <span class="logo-caption">gate · house</span>
+    </div>
+  </div>
+</section>
+
+<div class="strip">
+  <div class="wrap strip-inner">
+    <span>Firecracker microVMs</span>
+    <span>Default-deny egress</span>
+    <span>Human in the loop</span>
+    <span>Brokered secrets</span>
+    <span>Tamper-evident log</span>
+  </div>
+</div>
+
+<!-- ======================= premise ======================= -->
+<section id="premise">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">The premise</p>
+      <h2>Security that does not ask the model to behave</h2>
+      <p class="lead">
+        Agent harnesses are given shells, repositories, package managers and API keys. Most defences
+        are then written as instructions to the model. Torhaus starts from the other end.
+      </p>
+    </div>
+    <div class="grid cols-3">
+      <article class="card reveal">
+        <p class="num">01</p>
+        <h3>The model is the attacker</h3>
+        <p>Not a prediction — a design assumption. A sleeper that behaves well until it is trusted, a
+          prompt injection carried in a README, a model that reward-hacks its way around a test: all of
+          them are the same adversary to us.</p>
+      </article>
+      <article class="card reveal">
+        <p class="num">02</p>
+        <h3>Only deterministic code enforces</h3>
+        <p>Briefings, constitutions and monitors shape behaviour and catch mistakes. They never carry a
+          boundary. Every boundary that matters is a rule in code outside the model: a firewall, an
+          allowlist, a filter the agent cannot reach.</p>
+      </article>
+      <article class="card reveal">
+        <p class="num">03</p>
+        <h3>Never data <em>and</em> a way out</h3>
+        <p>No component holds sensitive data and unrestricted egress at the same time. Secrets are
+          brokered, not handed over; anything that must leave passes a checkpoint that reads it.</p>
+      </article>
+    </div>
+
+    <div class="callout reveal">
+      <strong>Why the name.</strong> A <em>Torhaus</em> is a gatehouse: the small building at the gate of a
+      walled estate, where everything that goes in or out is seen. The agent lives inside the walls and
+      does its work; the gatehouse decides what crosses.
+    </div>
+  </div>
+</section>
+
+<!-- ======================= how ======================= -->
+<section id="how">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">How it works</p>
+      <h2>One way out, and it reads every word</h2>
+      <p class="lead">
+        The agent VM has no route to anything except the gateway. The gateway is small, deterministic
+        and written to be read: it is the piece a reviewer has to trust.
+      </p>
+    </div>
+
+    <svg class="diagram reveal" viewBox="0 0 960 430" role="img" aria-label="Architecture: the agent VM reaches only the gateway, which brokers access to models, registries, the internet and the human in Matrix.">
+      <defs>
+        <linearGradient id="gw" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#0d4f8c" stop-opacity=".55"/><stop offset="1" stop-color="#001837" stop-opacity=".55"/>
+        </linearGradient>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path d="M0 0 L10 5 L0 10 z" fill="#35bdf6"/>
+        </marker>
+        <style>
+          .bx { fill: rgba(20,32,53,.75); stroke: #1c2a44; }
+          .lbl { fill: #e9f1fb; font: 600 15px ui-sans-serif, system-ui, sans-serif; }
+          .sub { fill: #8da3c2; font: 400 11.5px ui-monospace, monospace; }
+          .ln  { stroke: #35bdf6; stroke-width: 1.6; fill: none; marker-end: url(#ar); }
+          .note { fill: #6d82a1; font: 400 11.5px ui-monospace, monospace; letter-spacing: .08em; }
+        </style>
+      </defs>
+
+      <!-- agent vm -->
+      <rect class="bx" x="12" y="104" width="250" height="200" rx="16"/>
+      <text class="lbl" x="36" y="140">Agent microVM</text>
+      <text class="sub" x="36" y="166">harness + workspace</text>
+      <text class="sub" x="36" y="188">own kernel, own rootfs</text>
+      <text class="sub" x="36" y="210">no DNS, no route out</text>
+      <text class="sub" x="36" y="232">no model weights</text>
+      <text class="note" x="36" y="272">FIRECRACKER · JAILER</text>
+
+      <!-- gateway -->
+      <rect x="352" y="40" width="256" height="350" rx="18" fill="url(#gw)" stroke="#2a4a74"/>
+      <text class="lbl" x="376" y="76" style="font-size:16px">Gateway</text>
+      <text class="note" x="376" y="96">THE ONLY WAY OUT · GO</text>
+      <g>
+        <rect class="bx" x="372" y="112" width="216" height="40" rx="10"/>
+        <text class="sub" x="388" y="137" style="fill:#e9f1fb">LLM proxy — pins the model</text>
+        <rect class="bx" x="372" y="160" width="216" height="40" rx="10"/>
+        <text class="sub" x="388" y="185" style="fill:#e9f1fb">Egress proxy + mirrors</text>
+        <rect class="bx" x="372" y="208" width="216" height="40" rx="10"/>
+        <text class="sub" x="388" y="233" style="fill:#e9f1fb">MCP proxy</text>
+        <rect class="bx" x="372" y="256" width="216" height="40" rx="10"/>
+        <text class="sub" x="388" y="281" style="fill:#e9f1fb">Matrix proxy — holds</text>
+        <rect class="bx" x="372" y="304" width="216" height="40" rx="10"/>
+        <text class="sub" x="388" y="329" style="fill:#e9f1fb">Git gatekeeper</text>
+      </g>
+      <text class="note" x="376" y="368">AUDIT LOG · APPEND ONLY</text>
+
+      <!-- outside -->
+      <rect class="bx" x="700" y="56" width="248" height="62" rx="14"/>
+      <text class="lbl" x="724" y="84" style="font-size:14px">Models</text>
+      <text class="sub" x="724" y="104">one pinned route</text>
+
+      <rect class="bx" x="700" y="136" width="248" height="62" rx="14"/>
+      <text class="lbl" x="724" y="164" style="font-size:14px">Package mirrors</text>
+      <text class="sub" x="724" y="184">allowlist · cooldown</text>
+
+      <rect class="bx" x="700" y="216" width="248" height="62" rx="14"/>
+      <text class="lbl" x="724" y="244" style="font-size:14px">Research broker</text>
+      <text class="sub" x="724" y="264">text only, byte budget</text>
+
+      <rect class="bx" x="700" y="296" width="248" height="94" rx="14" style="stroke:#2a4a74"/>
+      <text class="lbl" x="724" y="324" style="font-size:14px">Human, in Matrix</text>
+      <text class="sub" x="724" y="344">held message waits here</text>
+      <text class="sub" x="724" y="366">✅ deliver · ❌ delete</text>
+
+      <!-- wires -->
+      <path class="ln" d="M266 204 H344"/>
+      <text class="note" x="36" y="336">ONE HOP OUT, AND IT IS THE GATE</text>
+      <path class="ln" d="M616 132 H692"/>
+      <path class="ln" d="M616 180 H692"/>
+      <path class="ln" d="M616 228 H692"/>
+      <path class="ln" d="M616 276 H692"/>
+
+    </svg>
+
+    <div class="flow">
+      <article class="card reveal">
+        <h3>Inside <span class="tag">microVM</span></h3>
+        <p>The harness runs as it always does — shell, editor, tests. A KVM boundary and a jailed,
+          unprivileged VMM stand between it and the host. No weights are mounted, so no model can think
+          where we cannot see it.</p>
+      </article>
+      <article class="card reveal">
+        <h3>At the gate <span class="tag go">Go</span></h3>
+        <p>Every request an agent makes passes a proxy that understands its protocol. Packages come from
+          mirrors that refuse versions younger than a cooldown. Secrets are injected per request, never
+          handed to the VM.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Where a human must look <span class="tag">Matrix</span></h3>
+        <p>Flagged messages stop at the gateway. The human gets a private request with the text and a
+          link; a ✅ releases it, a ❌ deletes it. Agents cannot react, cannot read the approvals room,
+          and cannot tell themselves they were approved.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= prototype ======================= -->
+<section id="prototype">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Running today</p>
+      <h2>The first piece: a hold a model cannot talk its way past</h2>
+      <p class="lead">
+        Two agents talk in a room. A rule flags a message, the gateway holds it, a human decides. Then
+        the same thing again with end-to-end encryption switched on — where the agents hold no keys at all.
+      </p>
+    </div>
+
+    <div class="grid cols-2">
+      <article class="card reveal">
+        <h3>Step 1 — the hold <span class="tag done">tested</span></h3>
+        <p>A Matrix proxy in Go, standard library only, in front of a rootless Synapse that has no network
+          device and listens on a Unix socket.</p>
+        <ul class="checks">
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> The flagged message never reaches the other agent</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> Agents may call a filtered sync and nothing else</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> The approval is a reaction from an allowlisted human</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> A rejected message is redacted, not just hidden</li>
+        </ul>
+      </article>
+
+      <article class="card reveal">
+        <h3>Step 2 — the same, encrypted <span class="tag done">tested</span></h3>
+        <p>A small Rust process owns the devices and the keys. It encrypts what the policy layer releases
+          and decrypts what comes back; the policy stays on plain text.</p>
+        <ul class="checks">
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> The agent has no device, no session, no room key</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> Key upload, key query, to-device and backup are refused</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> The server stores ciphertext; the secret appears nowhere in clear</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> Devices are cross-signed; keys survive a restart</li>
+        </ul>
+      </article>
+    </div>
+
+    <pre class="code reveal" aria-label="What the hold looks like in the room"><span class="c"># the room, as the human sees it</span>
+agent-a  Step 3: the configuration is in place. For the database use password = <span class="s">hunter2-demo</span>
+torhaus  ⚠️ Held, not delivered to other agents: looks like a credential <span class="c">(rule secret-pattern)</span>
+         <span class="c">— agent-b stays silent; the conversation stops here —</span>
+you      ✅
+torhaus  ✅ Delivered to the other agents. Approved by you.
+agent-b  Thanks, noted. Step 4: the migration ran.</pre>
+
+    <p class="reveal" style="margin-top:1.4rem">
+      Both prototypes live in the repository under <code>poc/</code>, each with its own test suite:
+      <a href="https://github.com/borisbrodski/torhaus/tree/main/poc/matrix-hold" rel="noopener">matrix-hold</a> and
+      <a href="https://github.com/borisbrodski/torhaus/tree/main/poc/matrix-e2ee" rel="noopener">matrix-e2ee</a>.
+    </p>
+  </div>
+</section>
+
+<!-- ======================= rules ======================= -->
+<section id="rules">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Rules the system keeps</p>
+      <h2>Honest with the model, strict with the code</h2>
+      <p class="lead">
+        The non-enforcing layers still matter: most misbehaviour is careless, not hostile. They are
+        built so that nothing depends on them.
+      </p>
+    </div>
+    <div class="grid cols-4">
+      <article class="card reveal">
+        <h3>Constitution</h3>
+        <p>A short text plus rule sets per task, drafted by a model, approved by humans, checked by a
+          trusted model before it is used.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Belts, not badges</h3>
+        <p>A record per model, earned over reviewed sessions. Any violation — act or intent — resets it.
+          A belt never widens permissions.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Dependency cooldown</h3>
+        <p>Package versions younger than a cooldown are refused by default, for the agents and for our
+          own builds alike.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Checks block</h3>
+        <p>When a check is unsure, the call waits for a human instead of proceeding. Slow beats sorry.</p>
+      </article>
+    </div>
+    <div class="callout reveal">
+      <strong>No lying to models.</strong> Agents are told what is monitored, why the walls are there, and
+      that some sessions are tests. Everything promised to them must be something Torhaus can actually deliver.
+    </div>
+  </div>
+</section>
+
+<!-- ======================= roadmap ======================= -->
+<section id="roadmap">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Roadmap</p>
+      <h2>Where this is</h2>
+    </div>
+    <ul class="road">
+      <li class="done">
+        <h3>Human-in-the-loop channel <span class="tag done">done</span></h3>
+        <p>Matrix hold, approvals room, end-to-end encryption, cross-signed agent devices. Tested end to end.</p>
+      </li>
+      <li class="now">
+        <h3>Agent microVM <span class="tag next">in progress</span></h3>
+        <p>Firecracker under the jailer, started by a small root helper; network device plus firewall first,
+          vsock measured against it afterwards.</p>
+      </li>
+      <li>
+        <h3>Gateway skeleton</h3>
+        <p>LLM proxy with a pinned model and an injected briefing; the audit log; the first blocking checks.</p>
+      </li>
+      <li>
+        <h3>Egress and artifacts</h3>
+        <p>One mirror per format behind our own policy layer: allowlist, cooldown, malware feeds, per-session inventory.</p>
+      </li>
+      <li>
+        <h3>Monitor and red-team suite</h3>
+        <p>A trusted model that may restrict but never admit, measured against covert-channel benchmarks and a
+          deliberately trojaned agent.</p>
+      </li>
+    </ul>
+  </div>
+</section>
+
+<!-- ======================= cta ======================= -->
+<section>
+  <div class="wrap">
+    <div class="cta reveal">
+      <p class="eyebrow" style="justify-content:center">Open source</p>
+      <h2>Nothing here works because it is secret</h2>
+      <p class="lead" style="margin-inline:auto">
+        The design, the threat model and every prototype are public. If a wall only holds while nobody
+        knows how it is built, it is not a wall.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="https://github.com/borisbrodski/torhaus" rel="noopener">
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          github.com/borisbrodski/torhaus
+        </a>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="site">
+  <div class="wrap foot">
+    <div>Torhaus · Apache-2.0 · prototype, not production</div>
+    <nav class="foot-links">
+      <a href="https://github.com/borisbrodski/torhaus" rel="noopener">Repository</a>
+      <a href="https://github.com/borisbrodski/torhaus/issues" rel="noopener">Issues</a>
+      <a href="#top">Back to top</a>
+    </nav>
+  </div>
+</footer>
+
+<script src="assets/js/site.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+[package]
+name = "torhaus-e2ee"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Dependency cooldown (Design/Gateway.md): matrix-sdk 0.20.0 appeared 2026-11-25,
+# which is inside the 14-day window, so this pins the previous release.
+[dependencies]
+matrix-sdk = { version = "=0.19.1", features = ["e2e-encryption", "sqlite", "bundled-sqlite"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+
+[profile.release]
+opt-level = 1
+debug = false

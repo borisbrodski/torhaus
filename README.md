@@ -1,0 +1,98 @@
+<p align="center">
+  <img src="website/assets/img/og.png" alt="Torhaus" width="720">
+</p>
+
+<h1 align="center">Torhaus</h1>
+
+<p align="center">
+  A house for agents you cannot trust.<br>
+  <a href="https://torhaus.openbrod.org">torhaus.openbrod.org</a>
+</p>
+
+---
+
+Torhaus runs AI agent harnesses — Hermes first, others later — inside Firecracker
+microVMs behind a gateway that is the only way out. It is built on one assumption:
+
+> **The model is the attacker.** Trojaned, prompt-injected, or simply careless.
+> The walls must hold either way.
+
+**Status: prototype.** The human-in-the-loop channel runs end to end and is
+tested. Everything else is design and work in progress. Nothing here is ready
+for production, and the design still changes.
+
+## The three rules everything else follows
+
+1. **The model is the attacker.** A sleeper that behaves until it is trusted, an
+   injection carried in a README, a model that reward-hacks around a test — all
+   the same adversary.
+2. **Only deterministic code enforces.** Briefings, constitutions and monitors
+   shape behaviour and catch mistakes; they never carry a boundary. Every
+   boundary that matters is code outside the model.
+3. **Never sensitive data *and* a way out in the same place.** Secrets are
+   brokered per request, never handed to the sandbox. Anything that leaves
+   passes a checkpoint that can read it.
+
+## What is in here
+
+| Path | What it is |
+|---|---|
+| `poc/matrix-hold/` | The human-in-the-loop channel: a Matrix proxy in Go (standard library only) that holds flagged agent messages until a human reacts ✅ or ❌. |
+| `poc/matrix-e2ee/` | The same hold in end-to-end encrypted rooms. A small Rust process owns the Matrix devices and the keys; the agents hold none. |
+| `tools/` | Helpers for the test machine. |
+| `website/` | The site at torhaus.openbrod.org — plain HTML, no build step. |
+
+Each prototype has its own README and its own end-to-end test.
+
+## What runs today
+
+Two agents talk in a Matrix room. A rule flags a message, the gateway holds it,
+and a human decides:
+
+```
+agent-a  Step 3: the configuration is in place. For the database use password = hunter2-demo
+torhaus  ⚠️ Held, not delivered to other agents: looks like a credential (rule secret-pattern)
+         — agent-b stays silent; the conversation stops here —
+you      ✅
+torhaus  ✅ Delivered to the other agents. Approved by you.
+agent-b  Thanks, noted. Step 4: the migration ran.
+```
+
+Tested, in both the plain and the encrypted variant:
+
+- the flagged message never reaches the other agent before a human decides;
+- agents may call a filtered sync and nothing else — no history, no single
+  event, no reactions;
+- with encryption on, the agent has no device, no olm session and no room key,
+  and is refused at `/keys/upload`, `/keys/query`, `/keys/claim`,
+  `/sendToDevice` and key backup;
+- the homeserver stores ciphertext; the flagged secret appears nowhere in clear;
+- a rejected message is redacted, not merely hidden;
+- the approving reaction is only accepted from an allowlisted human;
+- agent devices are cross-signed, and keys survive a restart.
+
+## Running the prototypes
+
+Both are built to run as an unprivileged user — no root, no sudo, systemd user
+services, a rootless Synapse with no network device.
+
+```sh
+# the plain hold
+cd poc/matrix-hold && CGO_ENABLED=0 go build -trimpath -o torhaus-demo .
+
+# the encrypted variant (adds the crypto process)
+cd poc/matrix-e2ee && cargo build --release
+```
+
+`poc/*/deploy/` holds the install scripts and the end-to-end tests. Read the
+README in each directory first; both expect a throw-away test user.
+
+## Design
+
+The architecture, the threat model and the open questions are summarised on
+[the website](https://torhaus.openbrod.org). Longer design notes are written as
+the prototypes answer the questions they raise, and land here as they stabilise.
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE).

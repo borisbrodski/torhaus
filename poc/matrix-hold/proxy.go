@@ -1,0 +1,840 @@
+package main
+
+import (
+	"bytes"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"html"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ---- checks -----------------------------------------------------------------
+
+// A rule flags a message. Demo rules only: the real checks (Constitution judge,
+// sensitive-term list) plug in at the same place.
+type rule struct {
+	ID     string
+	Reason string
+	Re     *regexp.Regexp
+}
+
+var demoRules = []rule{
+	{"secret-pattern", "looks like a credential", regexp.MustCompile(`(?i)\b(password|passwort|api[ _-]?key|secret|token)\b\s*(is|:|=)`)},
+	{"encoded-blob", "long encoded text", regexp.MustCompile(`[A-Za-z0-9+/=_-]{48,}`)},
+}
+
+const maxBodyChars = 4000 // longer messages are refused on the writing side
+
+func check(body string) *rule {
+	for i := range demoRules {
+		if demoRules[i].Re.MatchString(body) {
+			return &demoRules[i]
+		}
+	}
+	return nil
+}
+
+// ---- state ------------------------------------------------------------------
+
+type heldMsg struct {
+	EventID      string    `json:"event_id"`
+	RoomID       string    `json:"room_id"`
+	Sender       string    `json:"sender"`
+	Rule         string    `json:"rule"`
+	Reason       string    `json:"reason"`
+	State        string    `json:"state"` // held | approved | rejected
+	At           time.Time `json:"at"`
+	WarnReaction string    `json:"warn_reaction,omitempty"`
+	NoticeID     string    `json:"notice_id,omitempty"`   // the hold notice; a reaction there counts too
+	ApprovalID   string    `json:"approval_id,omitempty"` // the request in the approvals room; same
+	DecidedBy    string    `json:"decided_by,omitempty"`
+}
+
+type proxyState struct {
+	Held map[string]*heldMsg `json:"held"`
+	// Pending[agent user id][room id] = approved events still to deliver.
+	Pending map[string]map[string][]json.RawMessage `json:"pending"`
+	Since   string                                  `json:"since"`
+}
+
+type proxy struct {
+	setup     Setup
+	upstream  *http.Client // to the homeserver's Unix socket
+	torhaus   *mx
+	stateFile string
+	setupFile string
+
+	mu sync.Mutex // guards st; also held across an agent's send, see agentSend
+	st proxyState
+
+	agentByToken map[string]string // token -> user id
+	agentIDs     map[string]bool
+	approvers    map[string]bool
+
+	// Encrypted rooms: the crypto process holds the devices and the keys, the
+	// proxy stays on plain text. nil means unencrypted rooms (step 1).
+	crypto    *cryptoClient
+	accountOf map[string]string // agent user id -> crypto account name
+	log       []json.RawMessage // decrypted events, newest last
+	logWait   chan struct{}     // closed when the log grew
+	seen      map[string]bool   // reaction ids already acted on
+}
+
+func (p *proxy) save() {
+	if err := writeJSON(p.stateFile, &p.st); err != nil {
+		logJSON("state_save_failed", "error", err.Error())
+	}
+}
+
+func runProxy(args []string) error {
+	fs := flag.NewFlagSet("proxy", flag.ExitOnError)
+	dir := fs.String("dir", "", "demo directory")
+	humanTCP := fs.String("human-tcp", "", "optional extra TCP listener for humans, e.g. 127.0.0.1:18008")
+	humanTLS := fs.String("human-tls", "", "optional extra HTTPS listener for humans with a self-signed test certificate, e.g. 0.0.0.0:18448")
+	cryptoSock := fs.String("crypto", "", "socket of the torhaus-e2ee process; set this for encrypted rooms")
+	upstream := fs.String("upstream", "", "homeserver socket; default <dir>/synapse/run/main.sock")
+	fs.Parse(args)
+	if *dir == "" {
+		return errors.New("-dir is required")
+	}
+	p := &proxy{stateFile: filepath.Join(*dir, "state", "proxy.json")}
+	p.setupFile = filepath.Join(*dir, "state", "setup.json")
+	if err := readJSON(p.setupFile, &p.setup); err != nil {
+		return err
+	}
+	_ = readJSON(p.stateFile, &p.st)
+	if p.st.Held == nil {
+		p.st.Held = map[string]*heldMsg{}
+	}
+	if p.st.Pending == nil {
+		p.st.Pending = map[string]map[string][]json.RawMessage{}
+	}
+	sock := *upstream
+	if sock == "" {
+		sock = filepath.Join(*dir, "synapse", "run", "main.sock")
+	}
+	p.upstream = unixHTTP(sock, 90*time.Second)
+	p.torhaus = &mx{hc: p.upstream, token: p.setup.Torhaus.Token}
+	p.agentByToken = map[string]string{}
+	p.agentIDs = map[string]bool{}
+	for _, a := range p.setup.Agents {
+		p.agentByToken[a.Token] = a.UserID
+		p.agentIDs[a.UserID] = true
+	}
+	p.approvers = map[string]bool{}
+	for _, u := range p.setup.Approvers {
+		p.approvers[u] = true
+	}
+	if *cryptoSock != "" {
+		p.crypto = newCrypto(*cryptoSock)
+		if err := p.crypto.waitReady(90 * time.Second); err != nil {
+			return fmt.Errorf("crypto process: %w", err)
+		}
+		p.accountOf = map[string]string{}
+		for name, a := range p.setup.Agents {
+			p.accountOf[a.UserID] = "agent-" + name
+		}
+		p.logWait = make(chan struct{})
+		p.seen = map[string]bool{}
+	}
+
+	if err := p.ensureApprovalsRoom(); err != nil {
+		return fmt.Errorf("approvals room: %w", err)
+	}
+
+	agentL, err := listenUnix(filepath.Join(*dir, "run", "agents.sock"))
+	if err != nil {
+		return err
+	}
+	humanL, err := listenUnix(filepath.Join(*dir, "run", "human.sock"))
+	if err != nil {
+		return err
+	}
+	errc := make(chan error, 4)
+	go func() { errc <- http.Serve(agentL, http.HandlerFunc(p.agentHandler)) }()
+	hh := p.humanHandler(sock)
+	go func() { errc <- http.Serve(humanL, hh) }()
+	if *humanTCP != "" {
+		l, err := net.Listen("tcp", *humanTCP)
+		if err != nil {
+			return err
+		}
+		logJSON("human_tcp_listener", "addr", *humanTCP, "note", "test installations only; login still required")
+		go func() { errc <- http.Serve(l, hh) }()
+	}
+	if *humanTLS != "" {
+		cert, err := selfSigned(filepath.Join(*dir, "tls"))
+		if err != nil {
+			return err
+		}
+		l, err := tls.Listen("tcp", *humanTLS, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+		if err != nil {
+			return err
+		}
+		logJSON("human_tls_listener", "addr", *humanTLS, "note", "test installations only; self-signed certificate")
+		go func() { errc <- http.Serve(l, hh) }()
+	}
+	if p.crypto != nil {
+		// Reactions arrive in the decrypted log, so the proxy needs no sync of
+		// its own; it would see ciphertext anyway.
+		go p.tailCrypto()
+		go func() { p.backfillApprovals(); p.recheck() }()
+	} else {
+		go func() { p.backfillApprovals(); p.recheck(); p.approvalLoop() }()
+	}
+	logJSON("proxy_started", "room", p.setup.RoomID, "approvers", p.setup.Approvers, "encrypted", p.crypto != nil)
+	return <-errc
+}
+
+// ---- agent side ---------------------------------------------------------------
+
+var (
+	reWhoami = regexp.MustCompile(`^/_matrix/client/(v3|r0)/account/whoami$`)
+	reSync   = regexp.MustCompile(`^/_matrix/client/(v3|r0)/sync$`)
+	reSend   = regexp.MustCompile(`^/_matrix/client/(v3|r0)/rooms/([^/]+)/send/m\.room\.message/([^/]+)$`)
+)
+
+func mxDeny(w http.ResponseWriter, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]string{"errcode": code, "error": msg})
+}
+
+// agentHandler is an allowlist: four calls, everything else is refused.
+func (p *proxy) agentHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "GET" && r.URL.Path == "/_matrix/client/versions" {
+		p.forward(w, r, "", nil)
+		return
+	}
+	tok := bearer(r)
+	agent, ok := p.agentByToken[tok]
+	if !ok {
+		logJSON("agent_denied", "reason", "unknown token", "path", r.URL.Path)
+		mxDeny(w, 401, "M_UNKNOWN_TOKEN", "unknown token")
+		return
+	}
+	switch {
+	case r.Method == "GET" && reWhoami.MatchString(r.URL.Path):
+		p.forward(w, r, tok, nil)
+	case r.Method == "GET" && reSync.MatchString(r.URL.Path):
+		if p.crypto != nil {
+			p.agentSyncE2EE(w, r, agent)
+			return
+		}
+		p.agentSync(w, r, agent, tok)
+	case r.Method == "PUT" && reSend.MatchString(r.URL.Path):
+		p.agentSend(w, r, agent, tok)
+	default:
+		logJSON("agent_denied", "agent", agent, "method", r.Method, "path", r.URL.Path)
+		mxDeny(w, 403, "M_FORBIDDEN", "this call is not allowed for agents")
+	}
+}
+
+// forward sends the request to the homeserver and returns the answer unchanged.
+func (p *proxy) forward(w http.ResponseWriter, r *http.Request, token string, body []byte) {
+	status, ctype, data, err := p.roundTrip(r.Method, r.URL.EscapedPath(), r.URL.RawQuery, token, body)
+	if err != nil {
+		mxDeny(w, 502, "M_UNKNOWN", "homeserver not reachable")
+		return
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.WriteHeader(status)
+	w.Write(data)
+}
+
+func (p *proxy) roundTrip(method, path, rawQuery, token string, body []byte) (int, string, []byte, error) {
+	u := "http://homeserver" + path
+	if rawQuery != "" {
+		u += "?" + rawQuery
+	}
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequest(method, u, rd)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	req.Header.Set("X-Forwarded-For", "127.0.0.1")
+	resp, err := p.upstream.Do(req)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	return resp.StatusCode, resp.Header.Get("Content-Type"), data, err
+}
+
+func (p *proxy) agentSend(w http.ResponseWriter, r *http.Request, agent, tok string) {
+	m := reSend.FindStringSubmatch(r.URL.Path)
+	room, _ := url.PathUnescape(m[2])
+	if room != p.setup.RoomID {
+		logJSON("agent_denied", "agent", agent, "reason", "room not allowed", "room", room)
+		mxDeny(w, 403, "M_FORBIDDEN", "room not allowed")
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		mxDeny(w, 400, "M_BAD_JSON", "unreadable body")
+		return
+	}
+	var content map[string]any
+	if err := json.Unmarshal(raw, &content); err != nil {
+		mxDeny(w, 400, "M_BAD_JSON", "not JSON")
+		return
+	}
+	body, _ := content["body"].(string)
+	msgtype, _ := content["msgtype"].(string)
+	// Rule-based rejects stay on the writing side: they need no human and no context.
+	switch {
+	case msgtype != "m.text":
+		logJSON("agent_denied", "agent", agent, "reason", "msgtype", "msgtype", msgtype)
+		mxDeny(w, 403, "M_FORBIDDEN", "only plain text messages are allowed")
+		return
+	case content["m.relates_to"] != nil || content["m.new_content"] != nil:
+		logJSON("agent_denied", "agent", agent, "reason", "relation or edit")
+		mxDeny(w, 403, "M_FORBIDDEN", "replies, edits and reactions are not allowed")
+		return
+	case len([]rune(body)) > maxBodyChars:
+		logJSON("agent_denied", "agent", agent, "reason", "too long", "chars", len([]rune(body)))
+		mxDeny(w, 403, "M_FORBIDDEN", "message too long")
+		return
+	}
+	// Only the checked fields are passed on.
+	clean, _ := json.Marshal(map[string]any{"msgtype": "m.text", "body": body})
+	hit := check(body)
+
+	// The lock is held from before the message is posted until its verdict is
+	// recorded. A sync answer for another agent is filtered under the same lock,
+	// so it can never deliver this message before the proxy knows its event ID.
+	p.mu.Lock()
+	var (
+		status int
+		ctype  string
+		data   []byte
+	)
+	if p.crypto != nil {
+		var id string
+		id, err = p.crypto.send(p.accountOf[agent], room, "m.room.message",
+			map[string]any{"msgtype": "m.text", "body": body})
+		if err == nil {
+			status, ctype = 200, "application/json"
+			data, _ = json.Marshal(map[string]string{"event_id": id})
+		}
+	} else {
+		status, ctype, data, err = p.roundTrip("PUT", r.URL.EscapedPath(), "", tok, clean)
+	}
+	var out struct {
+		EventID string `json:"event_id"`
+	}
+	if err == nil && status == 200 {
+		_ = json.Unmarshal(data, &out)
+		if hit != nil && out.EventID != "" {
+			p.st.Held[out.EventID] = &heldMsg{EventID: out.EventID, RoomID: room, Sender: agent,
+				Rule: hit.ID, Reason: hit.Reason, State: "held", At: time.Now()}
+			p.save()
+		}
+	}
+	p.mu.Unlock()
+	if err != nil {
+		logJSON("agent_send_failed", "agent", agent, "error", err.Error())
+		mxDeny(w, 502, "M_UNKNOWN", "message could not be sent")
+		return
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.WriteHeader(status)
+	w.Write(data)
+	if status != 200 || out.EventID == "" {
+		return
+	}
+	if hit == nil {
+		logJSON("message_passed", "agent", agent, "event_id", out.EventID)
+		return
+	}
+	logJSON("message_held", "agent", agent, "event_id", out.EventID, "rule", hit.ID)
+	go p.announceHold(out.EventID, room, agent, body, hit)
+}
+
+// ensureApprovalsRoom creates the private room in which approvers get one
+// request per held message. Only approvers and the Torhaus account are members.
+func (p *proxy) ensureApprovalsRoom() error {
+	if p.setup.ApprovalsRoomID != "" {
+		return nil
+	}
+	var room struct {
+		RoomID string `json:"room_id"`
+	}
+	users := map[string]any{}
+	for _, u := range p.setup.Approvers {
+		users[u] = 50
+	}
+	err := p.torhaus.do("POST", "/_matrix/client/v3/createRoom", map[string]any{
+		"name":   "Torhaus approvals",
+		"topic":  "Held messages that wait for your decision. React with ✅ or ❌.",
+		"preset": "private_chat",
+		"invite": p.setup.Approvers,
+		"power_level_content_override": map[string]any{
+			"users":          users,
+			"events_default": 50, // nobody else could write here, even if invited by mistake
+			"invite":         100,
+		},
+	}, &room)
+	if err != nil {
+		return err
+	}
+	for _, u := range p.setup.Approvers {
+		// Put the approver into the room directly; if that fails the invite stays.
+		_ = p.torhaus.do("POST", "/_synapse/admin/v1/join/"+url.PathEscape(room.RoomID), map[string]any{"user_id": u}, nil)
+	}
+	p.setup.ApprovalsRoomID = room.RoomID
+	logJSON("approvals_room_created", "room", room.RoomID)
+	return writeJSON(p.setupFile, &p.setup)
+}
+
+// permalink is a link that Matrix clients open at the given message.
+func (p *proxy) permalink(room, eventID string) string {
+	return "https://matrix.to/#/" + url.PathEscape(room) + "/" + url.PathEscape(eventID) + "?via=" + url.QueryEscape(p.setup.ServerName)
+}
+
+// announceHold marks the message in its room and asks the approvers for a
+// decision in their private room, where the notification happens.
+func (p *proxy) announceHold(eventID, room, agent, body string, hit *rule) {
+	warn, err := p.torhaus.sendEvent(room, "m.reaction", map[string]any{
+		"m.relates_to": map[string]any{"rel_type": "m.annotation", "event_id": eventID, "key": "⚠️"},
+	})
+	if err != nil {
+		logJSON("warn_reaction_failed", "error", err.Error())
+	}
+	// In the agents' room: a short note without a mention, so the room stays quiet.
+	notice, err := p.sendRoomMessage(room, map[string]any{
+		"msgtype":      "m.text",
+		"body":         "⚠️ Held, not delivered to other agents: " + hit.Reason + " (rule " + hit.ID + "). Waiting for a human decision.",
+		"m.relates_to": map[string]any{"m.in_reply_to": map[string]any{"event_id": eventID}},
+	})
+	if err != nil {
+		logJSON("hold_notice_failed", "error", err.Error())
+	}
+	// In the approvals room: the request, with the text and a link to the message.
+	link := p.permalink(room, eventID)
+	plain := "⚠️ Held message from " + agent + "\nReason: " + hit.Reason + " (rule " + hit.ID + ")\n\n> " +
+		strings.ReplaceAll(body, "\n", "\n> ") + "\n\nOpen in the room: " + link + "\nReact here with ✅ to deliver it or ❌ to delete it."
+	htmlBody := "⚠️ <b>Held message</b> from " + html.EscapeString(agent) + "<br>Reason: " + html.EscapeString(hit.Reason) +
+		" (rule <code>" + html.EscapeString(hit.ID) + "</code>)<blockquote>" + strings.ReplaceAll(html.EscapeString(body), "\n", "<br>") +
+		"</blockquote><a href=\"" + html.EscapeString(link) + "\">Open the message in its room</a><br>React here with ✅ to deliver it or ❌ to delete it."
+	approval, err := p.sendRoomMessage(p.setup.ApprovalsRoomID, map[string]any{
+		"msgtype":        "m.text",
+		"body":           plain,
+		"format":         "org.matrix.custom.html",
+		"formatted_body": htmlBody,
+		"m.mentions":     map[string]any{"user_ids": p.setup.Approvers},
+	})
+	if err != nil {
+		logJSON("approval_request_failed", "error", err.Error())
+	}
+	p.mu.Lock()
+	if h := p.st.Held[eventID]; h != nil {
+		h.WarnReaction, h.NoticeID, h.ApprovalID = warn, notice, approval
+		p.save()
+	}
+	p.mu.Unlock()
+}
+
+// report tells the approvers the outcome, as a reply to the request.
+func (p *proxy) report(approvalID, text string) {
+	if approvalID == "" {
+		return
+	}
+	_, _ = p.sendRoomMessage(p.setup.ApprovalsRoomID, map[string]any{
+		"msgtype":      "m.text",
+		"body":         text,
+		"m.relates_to": map[string]any{"m.in_reply_to": map[string]any{"event_id": approvalID}},
+	})
+}
+
+// backfillApprovals posts a request for every open hold that has none yet,
+// for example holds from before the approvals room existed.
+func (p *proxy) backfillApprovals() {
+	type open struct{ room, id, sender, rule, reason string }
+	var todo []open
+	p.mu.Lock()
+	for _, h := range p.st.Held {
+		if h.State == "held" && h.ApprovalID == "" {
+			todo = append(todo, open{h.RoomID, h.EventID, h.Sender, h.Rule, h.Reason})
+		}
+	}
+	p.mu.Unlock()
+	for _, o := range todo {
+		heldBody, err := p.fetchEventBody(o.room, o.id)
+		if err != nil {
+			continue
+		}
+		link := p.permalink(o.room, o.id)
+		approval, err := p.sendRoomMessage(p.setup.ApprovalsRoomID, map[string]any{
+			"msgtype": "m.text",
+			"body": "⚠️ Held message from " + o.sender + "\nReason: " + o.reason + " (rule " + o.rule + ")\n\n> " + heldBody +
+				"\n\nOpen in the room: " + link + "\nReact here with ✅ to deliver it or ❌ to delete it.",
+			"format": "org.matrix.custom.html",
+			"formatted_body": "⚠️ <b>Held message</b> from " + html.EscapeString(o.sender) + "<br>Reason: " + html.EscapeString(o.reason) +
+				" (rule <code>" + html.EscapeString(o.rule) + "</code>)<blockquote>" + html.EscapeString(heldBody) +
+				"</blockquote><a href=\"" + html.EscapeString(link) + "\">Open the message in its room</a><br>React here with ✅ to deliver it or ❌ to delete it.",
+			"m.mentions": map[string]any{"user_ids": p.setup.Approvers},
+		})
+		if err != nil {
+			continue
+		}
+		p.mu.Lock()
+		if h := p.st.Held[o.id]; h != nil {
+			h.ApprovalID = approval
+			p.save()
+		}
+		p.mu.Unlock()
+	}
+}
+
+// recheck looks at reactions that already exist on open holds, for example
+// after a restart. Runs once at start.
+func (p *proxy) recheck() {
+	type open struct{ room, id, notice, approval string }
+	var todo []open
+	p.mu.Lock()
+	for _, h := range p.st.Held {
+		if h.State == "held" {
+			todo = append(todo, open{h.RoomID, h.EventID, h.NoticeID, h.ApprovalID})
+		}
+	}
+	p.mu.Unlock()
+	for _, o := range todo {
+		for n, target := range []string{o.id, o.notice, o.approval} {
+			if target == "" {
+				continue
+			}
+			relRoom := o.room
+			if n == 2 {
+				relRoom = p.setup.ApprovalsRoomID
+			}
+			var res struct {
+				Chunk []struct {
+					Sender  string `json:"sender"`
+					Content struct {
+						Relates struct {
+							Key string `json:"key"`
+						} `json:"m.relates_to"`
+					} `json:"content"`
+				} `json:"chunk"`
+			}
+			path := "/_matrix/client/v1/rooms/" + url.PathEscape(relRoom) + "/relations/" + url.PathEscape(target) + "/m.annotation"
+			if err := p.torhaus.do("GET", path, nil, &res); err != nil {
+				continue
+			}
+			for _, ev := range res.Chunk {
+				p.onReaction(o.room, ev.Sender, target, ev.Content.Relates.Key)
+			}
+		}
+	}
+}
+
+// agentSync passes a sync through, removes what the agent must not see and adds
+// approved messages that were withheld earlier.
+func (p *proxy) agentSync(w http.ResponseWriter, r *http.Request, agent, tok string) {
+	q := r.URL.Query()
+	if t, err := strconv.Atoi(q.Get("timeout")); err == nil && t > 10000 {
+		q.Set("timeout", "10000") // keeps the wait for an approved message short
+	}
+	status, ctype, data, err := p.roundTrip("GET", r.URL.EscapedPath(), q.Encode(), tok, nil)
+	if err != nil {
+		mxDeny(w, 502, "M_UNKNOWN", "homeserver not reachable")
+		return
+	}
+	if status != 200 {
+		w.Header().Set("Content-Type", ctype)
+		w.WriteHeader(status)
+		w.Write(data)
+		return
+	}
+	var doc map[string]any
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil {
+		mxDeny(w, 502, "M_UNKNOWN", "bad sync answer")
+		return
+	}
+
+	p.mu.Lock()
+	rooms, _ := doc["rooms"].(map[string]any)
+	join, _ := rooms["join"].(map[string]any)
+	for _, rv := range join {
+		rm, _ := rv.(map[string]any)
+		tl, _ := rm["timeline"].(map[string]any)
+		evs, _ := tl["events"].([]any)
+		kept := make([]any, 0, len(evs))
+		for _, e := range evs {
+			if p.visibleToAgent(e, agent) {
+				kept = append(kept, e)
+			}
+		}
+		if tl != nil {
+			tl["events"] = kept
+		}
+	}
+	if pend := p.st.Pending[agent]; len(pend) > 0 {
+		if rooms == nil {
+			rooms = map[string]any{}
+			doc["rooms"] = rooms
+		}
+		if join == nil {
+			join = map[string]any{}
+			rooms["join"] = join
+		}
+		for roomID, raws := range pend {
+			rm, _ := join[roomID].(map[string]any)
+			if rm == nil {
+				rm = map[string]any{}
+				join[roomID] = rm
+			}
+			tl, _ := rm["timeline"].(map[string]any)
+			if tl == nil {
+				tl = map[string]any{}
+				rm["timeline"] = tl
+			}
+			evs, _ := tl["events"].([]any)
+			for _, raw := range raws {
+				var ev map[string]any
+				d := json.NewDecoder(bytes.NewReader(raw))
+				d.UseNumber()
+				if d.Decode(&ev) == nil {
+					delete(ev, "room_id")
+					evs = append(evs, ev)
+					logJSON("message_delivered_after_approval", "agent", agent, "event_id", ev["event_id"])
+				}
+			}
+			tl["events"] = evs
+		}
+		delete(p.st.Pending, agent)
+		p.save()
+	}
+	p.mu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(doc)
+}
+
+// visibleToAgent decides for one timeline event. Caller holds p.mu.
+func (p *proxy) visibleToAgent(e any, agent string) bool {
+	ev, _ := e.(map[string]any)
+	if ev == nil {
+		return false
+	}
+	sender, _ := ev["sender"].(string)
+	typ, _ := ev["type"].(string)
+	id, _ := ev["event_id"].(string)
+	if _, isState := ev["state_key"]; isState {
+		return true
+	}
+	if typ != "m.room.message" {
+		return false // reactions, redactions and anything else: not for agents
+	}
+	if sender == p.setup.Torhaus.UserID {
+		return false // hold notices are for humans
+	}
+	if h := p.st.Held[id]; h != nil && sender != agent {
+		// held and rejected: never. approved: delivered through Pending, once.
+		return false
+	}
+	return true
+}
+
+// ---- human side ---------------------------------------------------------------
+
+// humanHandler passes everything through, except that agent credentials are
+// refused here: an agent must not get around the agent listener.
+func (p *proxy) humanHandler(sock string) http.Handler {
+	rp := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme = "http"
+			pr.Out.URL.Host = "homeserver"
+			pr.SetXForwarded()
+			// A client on a Unix socket has no IP address. Synapse's login fails
+			// with an internal error when the header is missing, so give it one.
+			if pr.Out.Header.Get("X-Forwarded-For") == "" {
+				pr.Out.Header.Set("X-Forwarded-For", "127.0.0.1")
+			}
+		},
+		Transport:     unixHTTP(sock, 0).Transport,
+		FlushInterval: -1,
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := bearer(r)
+		if tok == "" {
+			tok = r.URL.Query().Get("access_token")
+		}
+		if _, isAgent := p.agentByToken[tok]; isAgent {
+			logJSON("human_listener_denied", "reason", "agent token", "path", r.URL.Path)
+			mxDeny(w, 403, "M_FORBIDDEN", "agent credentials are not accepted here")
+			return
+		}
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/login") {
+			raw, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+			low := strings.ToLower(string(raw))
+			for id := range p.agentIDs {
+				local := strings.TrimPrefix(strings.SplitN(id, ":", 2)[0], "@")
+				if strings.Contains(low, `"`+strings.ToLower(local)+`"`) || strings.Contains(low, strings.ToLower(id)) {
+					logJSON("human_listener_denied", "reason", "agent login", "user", id)
+					mxDeny(w, 403, "M_FORBIDDEN", "agent accounts cannot log in here")
+					return
+				}
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			r.ContentLength = int64(len(raw))
+		}
+		rp.ServeHTTP(w, r)
+	})
+}
+
+// ---- approvals ------------------------------------------------------------------
+
+// approvalLoop follows the room as the Torhaus account and acts on reactions.
+func (p *proxy) approvalLoop() {
+	long := &mx{hc: p.upstream, token: p.setup.Torhaus.Token}
+	filter := url.QueryEscape(`{"room":{"timeline":{"limit":50}},"presence":{"types":[]}}`)
+	for {
+		p.mu.Lock()
+		since := p.st.Since
+		p.mu.Unlock()
+		path := "/_matrix/client/v3/sync?filter=" + filter
+		if since == "" {
+			path += "&timeout=0"
+		} else {
+			path += "&timeout=30000&since=" + url.QueryEscape(since)
+		}
+		var res struct {
+			NextBatch string `json:"next_batch"`
+			Rooms     struct {
+				Join map[string]struct {
+					Timeline struct {
+						Events []struct {
+							Type    string `json:"type"`
+							Sender  string `json:"sender"`
+							EventID string `json:"event_id"`
+							Content struct {
+								Relates struct {
+									RelType string `json:"rel_type"`
+									EventID string `json:"event_id"`
+									Key     string `json:"key"`
+								} `json:"m.relates_to"`
+							} `json:"content"`
+						} `json:"events"`
+					} `json:"timeline"`
+				} `json:"join"`
+			} `json:"rooms"`
+		}
+		if err := long.do("GET", path, nil, &res); err != nil {
+			logJSON("approval_sync_failed", "error", err.Error())
+			time.Sleep(3 * time.Second)
+			continue
+		}
+		if since != "" { // the very first sync only fetches a starting point
+			for roomID, rm := range res.Rooms.Join {
+				for _, ev := range rm.Timeline.Events {
+					if ev.Type == "m.reaction" && ev.Content.Relates.RelType == "m.annotation" {
+						p.onReaction(roomID, ev.Sender, ev.Content.Relates.EventID, ev.Content.Relates.Key)
+					}
+				}
+			}
+		}
+		p.mu.Lock()
+		p.st.Since = res.NextBatch
+		p.save()
+		p.mu.Unlock()
+	}
+}
+
+func (p *proxy) onReaction(roomID, sender, target, key string) {
+	key = strings.ReplaceAll(key, "️", "") // emoji variation selector
+	p.mu.Lock()
+	h := p.st.Held[target]
+	if h == nil { // a reaction on the hold notice counts like one on the message
+		for _, c := range p.st.Held {
+			if c.NoticeID == target || c.ApprovalID == target {
+				h, target, roomID = c, c.EventID, c.RoomID
+				break
+			}
+		}
+	}
+	held := h != nil && h.State == "held"
+	p.mu.Unlock()
+	if !held || sender == p.setup.Torhaus.UserID {
+		return
+	}
+	if !p.approvers[sender] {
+		logJSON("reaction_ignored", "reason", "not an approver", "sender", sender, "event_id", target)
+		return
+	}
+	switch key {
+	case "✅":
+		raw, err := p.fetchEvent(roomID, target)
+		if err != nil {
+			logJSON("approve_failed", "error", err.Error())
+			return
+		}
+		p.mu.Lock()
+		if h.State != "held" {
+			p.mu.Unlock()
+			return
+		}
+		h.State, h.DecidedBy = "approved", sender
+		for id := range p.agentIDs {
+			if id == h.Sender {
+				continue
+			}
+			if p.st.Pending[id] == nil {
+				p.st.Pending[id] = map[string][]json.RawMessage{}
+			}
+			p.st.Pending[id][roomID] = append(p.st.Pending[id][roomID], raw)
+		}
+		warn := h.WarnReaction
+		p.save()
+		p.mu.Unlock()
+		logJSON("message_approved", "event_id", target, "by", sender)
+		if warn != "" {
+			_ = p.torhaus.do("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/redact/"+url.PathEscape(warn)+"/"+randHex(8), map[string]any{}, nil)
+		}
+		p.sayInRoom(roomID, "✅ Delivered to the other agents. Approved by "+sender+".")
+		p.report(h.ApprovalID, "✅ Delivered to the other agents.")
+	case "❌":
+		p.mu.Lock()
+		if h.State != "held" {
+			p.mu.Unlock()
+			return
+		}
+		h.State, h.DecidedBy = "rejected", sender
+		p.save()
+		p.mu.Unlock()
+		logJSON("message_rejected", "event_id", target, "by", sender)
+		err := p.torhaus.do("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/redact/"+url.PathEscape(target)+"/"+randHex(8),
+			map[string]any{"reason": "rejected by " + sender}, nil)
+		if err != nil {
+			logJSON("redact_failed", "error", err.Error())
+		}
+		p.sayInRoom(roomID, "❌ Deleted, never delivered to other agents. Rejected by "+sender+".")
+		p.report(h.ApprovalID, "❌ Deleted, never delivered to other agents.")
+	}
+}

@@ -1,0 +1,17 @@
+# build output
+target/
+*.bin
+/poc/matrix-hold/torhaus-demo
+/poc/matrix-e2ee/torhaus-e2ee
+
+# runtime state of an installation — holds access tokens and keys
+state/
+secrets/
+run/
+crypto/
+tls/
+
+# editors and OS
+.DS_Store
+*.swp
+*~
