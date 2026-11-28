@@ -1,0 +1,64 @@
+#!/bin/bash
+# PID 1 inside the agent VM.
+#
+# Small on purpose: mount the pseudo-filesystems, bring up the one interface we
+# are given, then do what the kernel command line says. Firecracker hands us
+# everything through /proc/cmdline; there is no configuration file to tamper
+# with before boot.
+set -u
+
+mount -t proc  proc  /proc   2>/dev/null || true
+mount -t sysfs sysfs /sys    2>/dev/null || true
+mount -t devtmpfs dev /dev   2>/dev/null || true
+mount -t tmpfs tmpfs /tmp    2>/dev/null || true
+mount -t tmpfs tmpfs /run    2>/dev/null || true
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null || true
+hostname torhaus-agent 2>/dev/null || true
+
+cmdline=$(cat /proc/cmdline)
+arg() {  # arg name default
+  local v
+  v=$(printf '%s\n' "$cmdline" | tr ' ' '\n' | grep -m1 "^$1=" | cut -d= -f2- || true)
+  printf '%s' "${v:-$2}"
+}
+
+MODE=$(arg torhaus.mode shell)
+GUEST_IP=$(arg torhaus.ip "")
+GW_IP=$(arg torhaus.gw "")
+
+ip link set lo up 2>/dev/null
+if [ -n "$GUEST_IP" ] && ip link show eth0 >/dev/null 2>&1; then
+  ip addr add "$GUEST_IP/30" dev eth0 2>/dev/null
+  ip link set eth0 up 2>/dev/null
+  [ -n "$GW_IP" ] && ip route add default via "$GW_IP" 2>/dev/null
+fi
+# No resolver on purpose: names are resolved by the gateway, not in here.
+: > /etc/resolv.conf
+
+echo
+echo "  torhaus agent VM — mode=$MODE ip=${GUEST_IP:-none} gw=${GW_IP:-none}"
+echo "  $(hermes --version 2>/dev/null || echo 'hermes: not callable')"
+echo
+
+case "$MODE" in
+  selftest)
+    /usr/local/bin/torhaus-selftest-fence
+    rc=$?
+    echo "selftest exit=$rc"
+    ;;
+  agent)
+    install -d -o agent -g agent /workspace
+    setpriv --reuid=1000 --regid=1000 --init-groups \
+      env HOME=/home/agent PATH=/opt/hermes/bin:/usr/local/bin:/usr/bin:/bin \
+      /usr/local/bin/hermes "$@" </dev/console >/dev/console 2>&1
+    ;;
+  shell|*)
+    setsid -c /bin/bash -l </dev/console >/dev/console 2>&1
+    ;;
+esac
+
+echo "init: done, powering off"
+sync
+# Firecracker stops when the guest halts.
+reboot -f 2>/dev/null || echo o > /proc/sysrq-trigger 2>/dev/null
+sleep 5

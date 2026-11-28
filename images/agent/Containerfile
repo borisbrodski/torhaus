@@ -1,0 +1,44 @@
+# The agent VM's filesystem.
+#
+# Built with podman, then turned into an ext4 image by `torhaus image build`.
+# It is a plain Debian with a harness in it — no systemd, no service manager,
+# no sshd. One init script, one venv, one unprivileged user.
+#
+# What is deliberately NOT in here: ssh, sudo, model weights, credentials,
+# package registries' credentials, and any copy of the host's Hermes setup.
+# The harness is installed fresh from PyPI at a pinned version.
+
+ARG BASE=docker.io/library/debian:13.4
+FROM ${BASE}
+
+ARG HERMES_VERSION=0.19.0
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    HERMES_HOME=/home/agent/.hermes
+
+# Base tools the harness expects: git for its work, ripgrep for search, node for
+# the javascript tools it shells out to, iproute2 so init can bring up the
+# interface, curl to reach the gateway.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl git ripgrep nodejs python3 python3-venv \
+      iproute2 iputils-ping procps less nano tini \
+ && rm -rf /var/lib/apt/lists/*
+
+# The harness, in its own venv, pinned.
+RUN python3 -m venv /opt/hermes \
+ && /opt/hermes/bin/pip install --no-cache-dir "hermes-agent==${HERMES_VERSION}" \
+ && ln -s /opt/hermes/bin/hermes /usr/local/bin/hermes \
+ && /opt/hermes/bin/python -c "import importlib.metadata as m; print('hermes-agent', m.version('hermes-agent'))"
+
+# The agent runs as an ordinary user inside its own VM. The isolation comes from
+# the VM, not from this user, but there is no reason to hand it uid 0 as well.
+RUN useradd -m -u 1000 -s /bin/bash agent \
+ && install -d -o agent -g agent /workspace /home/agent/.hermes
+
+COPY --chmod=0755 init /sbin/init
+COPY --chmod=0755 selftest-fence /usr/local/bin/torhaus-selftest-fence
+COPY --chmod=0644 hermes-config.yaml /etc/torhaus/hermes-config.yaml
+
+ENV PATH=/opt/hermes/bin:/usr/local/bin:/usr/bin:/bin
+WORKDIR /workspace

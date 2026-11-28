@@ -1,0 +1,10 @@
+# Default harness config baked into the image. The gateway is the only endpoint
+# the agent knows; it has no API key, because the gateway holds the credential
+# and pins the model.
+model:
+  provider: custom
+  base_url: http://10.0.0.1:8080/v1
+  model: general
+providers: {}
+telemetry:
+  enabled: false

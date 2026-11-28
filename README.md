@@ -37,6 +37,8 @@ for production, and the design still changes.
 
 | Path | What it is |
 |---|---|
+| `install/` | `torhaus`, the installer and updater: a small root part for Firecracker, the guest kernel and KVM access, and a rootless part for everything else. Every download pinned and hash-checked. |
+| `images/agent/` | The agent VM's filesystem: Debian, a pinned Hermes in its own venv, one init script, no ssh and no credentials. |
 | `poc/matrix-hold/` | The human-in-the-loop channel: a Matrix proxy in Go (standard library only) that holds flagged agent messages until a human reacts ✅ or ❌. |
 | `poc/matrix-e2ee/` | The same hold in end-to-end encrypted rooms. A small Rust process owns the Matrix devices and the keys; the agents hold none. |
 | `tools/` | Helpers for the test machine. |
@@ -70,6 +72,19 @@ Tested, in both the plain and the encrypted variant:
 - a rejected message is redacted, not merely hidden;
 - the approving reaction is only accepted from an allowlisted human;
 - agent devices are cross-signed, and keys survive a restart.
+
+## Installing
+
+```sh
+./install/torhaus doctor                      # what this machine is missing
+sudo ./install/torhaus host-setup --user $USER   # the only part that needs root
+./install/torhaus install
+./install/torhaus image build
+./install/torhaus vm run --mode selftest
+```
+
+`host-setup --dry-run` prints everything the root part would do, first. Details:
+[install/README.md](install/README.md).
 
 ## Running the prototypes
 

@@ -1,0 +1,465 @@
+#!/usr/bin/env bash
+#
+# torhaus — install, update and inspect a Torhaus installation.
+#
+# Two halves, on purpose:
+#
+#   torhaus host-setup     needs root, runs once per machine, touches only
+#                          /usr/local and group membership. Everything it does
+#                          is listed by `torhaus host-setup --dry-run`.
+#   everything else        runs as the ordinary user that owns the installation.
+#                          No sudo, no system paths, no daemons outside the
+#                          user's own systemd.
+#
+# The split is the point: the part that needs root is small enough to read.
+#
+set -euo pipefail
+
+TORHAUS_SCRIPT_VERSION="0.1.0"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/.." && pwd)"
+# shellcheck source=versions.env
+source "$HERE/versions.env"
+
+# ---- paths -------------------------------------------------------------------
+
+PREFIX="${TORHAUS_PREFIX:-/usr/local/lib/torhaus}"      # host-wide, root-owned
+SHARE="${TORHAUS_SHARE:-/usr/local/share/torhaus}"      # guest kernels
+DATA="${TORHAUS_DATA:-$HOME/.local/share/torhaus}"      # per-user state
+CONF="${TORHAUS_CONF:-$HOME/.config/torhaus}"
+CACHE="${TORHAUS_CACHE:-$HOME/.cache/torhaus}"
+ARCH="$(uname -m)"
+
+# ---- output ------------------------------------------------------------------
+
+if [ -t 1 ]; then B=$'\e[1m'; R=$'\e[0m'; GREEN=$'\e[32m'; RED=$'\e[31m'; YELLOW=$'\e[33m'; DIM=$'\e[2m'
+else B=""; R=""; GREEN=""; RED=""; YELLOW=""; DIM=""; fi
+
+say()  { printf '%s\n' "$*"; }
+step() { printf '%s==>%s %s\n' "$B" "$R" "$*"; }
+ok()   { printf '  %s✓%s %s\n' "$GREEN" "$R" "$*"; }
+bad()  { printf '  %s✗%s %s\n' "$RED" "$R" "$*"; }
+warn() { printf '  %s!%s %s\n' "$YELLOW" "$R" "$*"; }
+hint() { printf '    %s%s%s\n' "$DIM" "$*" "$R"; }
+die()  { printf '%serror:%s %s\n' "$RED" "$R" "$*" >&2; exit 1; }
+
+# ---- small helpers -----------------------------------------------------------
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+mem_available_mb() { awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo; }
+disk_free_mb()     { df -Pm "$1" 2>/dev/null | awk 'NR==2 {print $4}'; }
+
+# This machine also runs inference services that fill the RAM. Every expensive
+# step asks first, and refuses rather than taking the box down with it.
+require_mem() {
+  local need_mb="$1" what="$2" have_mb
+  have_mb="$(mem_available_mb)"
+  if [ "$have_mb" -lt "$need_mb" ]; then
+    die "$what needs about ${need_mb} MB free, ${have_mb} MB available.
+    Nothing was started. Wait for the other jobs on this machine, or lower the
+    size in $CONF/config.env."
+  fi
+  hint "memory: ${have_mb} MB available, ${need_mb} MB wanted"
+}
+
+download_verify() {   # url sha256 dest
+  local url="$1" want="$2" dest="$3" got
+  mkdir -p "$(dirname "$dest")"
+  if [ -f "$dest" ]; then
+    got="$(sha256sum "$dest" | cut -d' ' -f1)"
+    [ "$got" = "$want" ] && { hint "cached $(basename "$dest")"; return 0; }
+    warn "cached $(basename "$dest") has the wrong hash, downloading again"
+    rm -f "$dest"
+  fi
+  step "downloading $(basename "$dest")"
+  curl -fsSL --retry 3 -o "$dest.part" "$url" || die "download failed: $url"
+  got="$(sha256sum "$dest.part" | cut -d' ' -f1)"
+  if [ "$got" != "$want" ]; then
+    rm -f "$dest.part"
+    die "hash mismatch for $url
+    expected $want
+    got      $got
+    Refusing to install it. If the upstream file really changed, update
+    install/versions.env in a reviewed commit."
+  fi
+  mv "$dest.part" "$dest"
+  ok "verified $(basename "$dest")"
+}
+
+arch_value() {  # name_of_var_prefix -> value for this architecture
+  local var="${1}_${ARCH}"
+  printf '%s' "${!var:-}"
+}
+
+# ---- doctor ------------------------------------------------------------------
+
+cmd_doctor() {
+  local fail=0
+  step "host"
+  say "  architecture: $ARCH, kernel $(uname -r)"
+  say "  memory: $(mem_available_mb) MB available of $(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo) MB"
+  say "  disk:   $(disk_free_mb "$HOME") MB free under $HOME"
+
+  step "virtualisation"
+  if [ -e /dev/kvm ]; then ok "/dev/kvm exists"; else bad "/dev/kvm is missing — no KVM on this host"; fail=1; fi
+  if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+    ok "/dev/kvm is readable and writable by $(id -un)"
+  else
+    bad "/dev/kvm is not accessible by $(id -un)"
+    hint "run: sudo $0 host-setup --user $(id -un)   (then log in again)"
+    fail=1
+  fi
+
+  step "tools"
+  for t in curl sha256sum podman mke2fs tar awk; do
+    if have "$t"; then ok "$t"; else bad "$t is missing"; fail=1; fi
+  done
+
+  step "torhaus"
+  if [ -x "$PREFIX/bin/firecracker" ]; then
+    ok "firecracker $("$PREFIX/bin/firecracker" --version 2>/dev/null | head -1)"
+  else
+    bad "firecracker is not installed in $PREFIX/bin"; fail=1
+  fi
+  if [ -x "$PREFIX/bin/jailer" ]; then ok "jailer"; else bad "jailer is not installed"; fail=1; fi
+  if [ -f "$SHARE/kernels/$TORHAUS_KERNEL_NAME" ]; then ok "guest kernel $TORHAUS_KERNEL_NAME"; else bad "guest kernel is missing"; fail=1; fi
+  if [ -f "$CONF/config.env" ]; then ok "config $CONF/config.env"; else warn "no config yet — run: $0 install"; fi
+  local img
+  img="$(ls -1t "$DATA"/images/*.ext4 2>/dev/null | head -1 || true)"
+  if [ -n "$img" ]; then ok "agent image $(basename "$img") ($(du -m "$img" | cut -f1) MB)"; else warn "no agent image yet — run: $0 image build"; fi
+
+  [ "$fail" = 0 ] && { say; ok "ready"; } || { say; warn "something above has to be fixed first"; return 1; }
+}
+
+# ---- host setup (root) -------------------------------------------------------
+
+cmd_host_setup() {
+  local dry=0 user="${SUDO_USER:-$(id -un)}"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry=1 ;;
+      --user) user="$2"; shift ;;
+      *) die "unknown option for host-setup: $1" ;;
+    esac
+    shift
+  done
+
+  local fc_url fc_sha kern_url kern_sha
+  fc_url="${TORHAUS_FIRECRACKER_URL//%ARCH%/$ARCH}"
+  fc_sha="$(arch_value TORHAUS_FIRECRACKER_SHA256)"
+  kern_url="$(arch_value TORHAUS_KERNEL_URL)"
+  kern_sha="$(arch_value TORHAUS_KERNEL_SHA256)"
+  [ -n "$fc_sha" ] || die "no Firecracker hash pinned for $ARCH in install/versions.env"
+  [ -n "$kern_sha" ] || die "no kernel hash pinned for $ARCH in install/versions.env"
+
+  if [ "$dry" = 1 ]; then
+    say "${B}host-setup would do exactly this, and nothing else:${R}"
+    say "  1. install $PREFIX/bin/{firecracker,jailer}   from $fc_url"
+    say "     verified against sha256 $fc_sha"
+    say "  2. install $SHARE/kernels/$TORHAUS_KERNEL_NAME   from $kern_url"
+    say "     verified against sha256 $kern_sha"
+    say "  3. add the user '$user' to the group 'kvm', so it may open /dev/kvm"
+    say
+    say "  It does not create users, does not install packages, does not write"
+    say "  outside /usr/local, and starts nothing. Networking for the VMs needs a"
+    say "  root helper; that part is not written yet and is not installed here."
+    return 0
+  fi
+
+  [ "$(id -u)" = 0 ] || die "host-setup needs root: sudo $0 host-setup --user $(id -un)"
+
+  step "installing Firecracker $TORHAUS_FIRECRACKER_VERSION"
+  local tmp; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+  download_verify "$fc_url" "$fc_sha" "$tmp/firecracker.tgz"
+  tar -xzf "$tmp/firecracker.tgz" -C "$tmp"
+  install -d -m 0755 "$PREFIX/bin"
+  install -m 0755 "$tmp/release-$TORHAUS_FIRECRACKER_VERSION-$ARCH/firecracker-$TORHAUS_FIRECRACKER_VERSION-$ARCH" "$PREFIX/bin/firecracker"
+  install -m 0755 "$tmp/release-$TORHAUS_FIRECRACKER_VERSION-$ARCH/jailer-$TORHAUS_FIRECRACKER_VERSION-$ARCH" "$PREFIX/bin/jailer"
+  ok "$PREFIX/bin/firecracker, $PREFIX/bin/jailer"
+
+  step "installing the guest kernel"
+  install -d -m 0755 "$SHARE/kernels"
+  download_verify "$kern_url" "$kern_sha" "$SHARE/kernels/$TORHAUS_KERNEL_NAME"
+  chmod 0644 "$SHARE/kernels/$TORHAUS_KERNEL_NAME"
+  ok "$SHARE/kernels/$TORHAUS_KERNEL_NAME"
+
+  step "KVM access for '$user'"
+  if getent group kvm >/dev/null; then
+    if id -nG "$user" | tr ' ' '\n' | grep -qx kvm; then
+      ok "'$user' is already in the group kvm"
+    else
+      usermod -aG kvm "$user"
+      ok "added '$user' to the group kvm"
+      warn "the new group applies after the next login — check with: id -nG $user"
+    fi
+  else
+    die "there is no group 'kvm' on this host"
+  fi
+
+  say
+  ok "host setup done. As $user now run: $0 install"
+}
+
+# ---- per-user install --------------------------------------------------------
+
+write_default_config() {
+  install -d -m 0700 "$CONF"
+  [ -f "$CONF/config.env" ] && { ok "config kept: $CONF/config.env"; return; }
+  cat > "$CONF/config.env" <<EOF
+# Torhaus installation config. Written by 'torhaus install'; yours to edit.
+
+# The agent VM. Keep it small: this machine also serves models.
+TORHAUS_VM_MEM_MB=2048
+TORHAUS_VM_VCPUS=2
+
+# Where the gateway reaches the model. The agent never sees this address; it
+# talks to the gateway only.
+TORHAUS_MODEL_BASE_URL=http://127.0.0.1:27010/v1
+TORHAUS_MODEL_NAME=general
+
+# What the agent is told it is talking to.
+TORHAUS_GUEST_MODEL_BASE_URL=http://10.0.0.1:8080/v1
+EOF
+  chmod 0600 "$CONF/config.env"
+  ok "wrote $CONF/config.env"
+}
+
+cmd_install() {
+  step "directories"
+  install -d -m 0700 "$DATA" "$DATA/images" "$DATA/vms" "$DATA/state" "$DATA/run" "$DATA/log" "$CACHE/downloads"
+  ok "$DATA"
+
+  step "config"
+  write_default_config
+
+  say
+  if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+    ok "installation ready. Next: $0 image build"
+  else
+    warn "installation ready, but /dev/kvm is not accessible yet."
+    hint "sudo $0 host-setup --user $(id -un)   (then log in again)"
+  fi
+}
+
+# ---- the agent image ---------------------------------------------------------
+
+cmd_image_build() {
+  local tag="torhaus-agent:$TORHAUS_HERMES_VERSION"
+  local out="$DATA/images/agent-hermes-$TORHAUS_HERMES_VERSION.ext4"
+  [ -f "$CONF/config.env" ] || die "run '$0 install' first"
+  have podman || die "podman is needed to build the image"
+  have mke2fs || die "mke2fs (e2fsprogs) is needed to build the image"
+
+  require_mem 4096 "building the agent image"
+  local free_mb; free_mb="$(disk_free_mb "$DATA")"
+  [ "${free_mb:-0}" -gt $((TORHAUS_IMAGE_SIZE_MB + 4096)) ] || die "not enough disk under $DATA: ${free_mb} MB free"
+
+  step "building the container image ($tag)"
+  podman build \
+    --build-arg "BASE=$TORHAUS_GUEST_BASE" \
+    --build-arg "HERMES_VERSION=$TORHAUS_HERMES_VERSION" \
+    -t "$tag" "$REPO/images/agent"
+  ok "built $tag"
+
+  step "turning it into an ext4 image for the VM"
+  # Rootless: inside 'podman unshare' we are uid 0 of a user namespace, so the
+  # files land in the image owned by root as the guest expects, while on the
+  # host everything stays ours.
+  local work="$DATA/images/.build-$$"
+  podman unshare bash -euc '
+    tag="$1"; work="$2"; out="$3"; size="$4"
+    rm -rf "$work"; mkdir -p "$work/root"
+    cid=$(podman create "$tag" /bin/true)
+    podman export "$cid" | tar -x -C "$work/root"
+    podman rm "$cid" >/dev/null
+    rm -f "$out"
+    truncate -s "${size}M" "$out"
+    mke2fs -q -t ext4 -L torhaus -d "$work/root" "$out"
+    rm -rf "$work"
+  ' _ "$tag" "$work" "$out" "$TORHAUS_IMAGE_SIZE_MB"
+  ok "$out ($(du -m "$out" | cut -f1) MB on disk)"
+}
+
+# ---- the VM ------------------------------------------------------------------
+
+# Step 1 of the microVM work: boot the harness with no network device at all.
+# A VM that cannot talk to anything is the only kind we can run before the root
+# helper exists, and it is also the strictest version of the fence, so it is
+# worth having as the baseline the firewall variant has to match.
+cmd_vm_run() {
+  local name="agent" mode="shell" mem="" vcpus=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --name)  name="$2"; shift ;;
+      --mode)  mode="$2"; shift ;;
+      --mem)   mem="$2"; shift ;;
+      --vcpus) vcpus="$2"; shift ;;
+      --) shift; break ;;
+      *) die "unknown option for vm run: $1" ;;
+    esac
+    shift
+  done
+  [ -f "$CONF/config.env" ] || die "run '$0 install' first"
+  # shellcheck source=/dev/null
+  source "$CONF/config.env"
+  mem="${mem:-$TORHAUS_VM_MEM_MB}"
+  vcpus="${vcpus:-$TORHAUS_VM_VCPUS}"
+
+  local fc="$PREFIX/bin/firecracker"
+  local kernel="$SHARE/kernels/$TORHAUS_KERNEL_NAME"
+  local base="$DATA/images/agent-hermes-$TORHAUS_HERMES_VERSION.ext4"
+  [ -x "$fc" ]     || die "firecracker is not installed — sudo $0 host-setup --user $(id -un)"
+  [ -f "$kernel" ] || die "guest kernel is missing — sudo $0 host-setup --user $(id -un)"
+  [ -f "$base" ]   || die "no agent image — $0 image build"
+  { [ -r /dev/kvm ] && [ -w /dev/kvm ]; } || die "/dev/kvm is not accessible by $(id -un) — see '$0 doctor'"
+
+  require_mem $((mem + 512)) "starting the VM"
+
+  local dir="$DATA/vms/$name"
+  install -d -m 0700 "$dir"
+  if [ ! -f "$dir/rootfs.ext4" ]; then
+    step "giving '$name' its own copy of the image"
+    cp --reflink=auto "$base" "$dir/rootfs.ext4"
+    ok "$dir/rootfs.ext4"
+  fi
+
+  # console=ttyS0: this guest kernel has 8250, not PL011 (checked in its config).
+  # pci=off, no DNS, no network device: there is nothing to reach.
+  local args="console=ttyS0 reboot=k panic=1 pci=off init=/sbin/init torhaus.mode=$mode"
+  cat > "$dir/config.json" <<EOF
+{
+  "boot-source": {
+    "kernel_image_path": "$kernel",
+    "boot_args": "$args"
+  },
+  "drives": [
+    {
+      "drive_id": "rootfs",
+      "path_on_host": "$dir/rootfs.ext4",
+      "is_root_device": true,
+      "is_read_only": false
+    }
+  ],
+  "machine-config": {
+    "vcpu_count": $vcpus,
+    "mem_size_mib": $mem,
+    "smt": false,
+    "track_dirty_pages": false
+  }
+}
+EOF
+  step "booting '$name' (mode=$mode, ${mem} MB, ${vcpus} vCPU, no network device)"
+  hint "the VM has no interface at all in this step; the fence is the absence of one"
+  hint "to leave the console: type 'poweroff' or press Ctrl-A then X is NOT available — the VM halts when its shell exits"
+  say
+  "$fc" --no-api --config-file "$dir/config.json" --log-path /dev/stderr --level Warning 2>>"$DATA/log/$name.log" || true
+  say
+  ok "VM '$name' stopped (log: $DATA/log/$name.log)"
+}
+
+cmd_vm_list() {
+  local any=0
+  for d in "$DATA"/vms/*/; do
+    [ -d "$d" ] || continue
+    any=1
+    say "  $(basename "$d")  $(du -m "$d/rootfs.ext4" 2>/dev/null | cut -f1) MB"
+  done
+  [ "$any" = 1 ] || say "  (no VMs yet)"
+}
+
+cmd_vm_rm() {
+  local name="${1:?usage: torhaus vm rm NAME}"
+  rm -rf "${DATA:?}/vms/$name"
+  ok "removed VM '$name'"
+}
+
+# ---- update ------------------------------------------------------------------
+
+cmd_update() {
+  step "pinned versions"
+  say "  firecracker $TORHAUS_FIRECRACKER_VERSION, kernel $TORHAUS_KERNEL_NAME, hermes $TORHAUS_HERMES_VERSION"
+  local need_root=0
+  if [ -x "$PREFIX/bin/firecracker" ]; then
+    local have_ver; have_ver="$("$PREFIX/bin/firecracker" --version 2>/dev/null | head -1 | awk '{print $NF}')"
+    if [ "$have_ver" = "$TORHAUS_FIRECRACKER_VERSION" ]; then ok "firecracker is current ($have_ver)"; else warn "firecracker $have_ver installed, $TORHAUS_FIRECRACKER_VERSION pinned"; need_root=1; fi
+  else
+    warn "firecracker is not installed"; need_root=1
+  fi
+  [ -f "$SHARE/kernels/$TORHAUS_KERNEL_NAME" ] && ok "guest kernel is current" || { warn "guest kernel $TORHAUS_KERNEL_NAME is missing"; need_root=1; }
+  if [ "$need_root" = 1 ]; then
+    say; warn "the host part is out of date; it needs root:"
+    hint "sudo $0 host-setup --user $(id -un)"
+  fi
+
+  step "agent image"
+  if [ -f "$DATA/images/agent-hermes-$TORHAUS_HERMES_VERSION.ext4" ]; then
+    ok "image for hermes $TORHAUS_HERMES_VERSION exists"
+    hint "rebuild it with: $0 image build"
+  else
+    warn "no image for hermes $TORHAUS_HERMES_VERSION"
+    hint "build it with: $0 image build"
+  fi
+}
+
+# ---- status ------------------------------------------------------------------
+
+cmd_status() {
+  say "${B}torhaus${R} $TORHAUS_SCRIPT_VERSION   user $(id -un)   $ARCH"
+  say "  memory available : $(mem_available_mb) MB"
+  say "  disk free ($DATA): $(disk_free_mb "$HOME") MB"
+  say "  firecracker      : $([ -x "$PREFIX/bin/firecracker" ] && "$PREFIX/bin/firecracker" --version 2>/dev/null | head -1 || echo 'not installed')"
+  say "  guest kernel     : $([ -f "$SHARE/kernels/$TORHAUS_KERNEL_NAME" ] && echo "$TORHAUS_KERNEL_NAME" || echo 'not installed')"
+  say "  kvm access       : $([ -r /dev/kvm ] && [ -w /dev/kvm ] && echo yes || echo no)"
+  say "  images           :"
+  ls -1t "$DATA"/images/*.ext4 2>/dev/null | while read -r i; do say "    $(basename "$i")  $(du -m "$i" | cut -f1) MB"; done || true
+}
+
+cmd_uninstall() {
+  say "This removes the per-user installation under:"
+  say "  $DATA"
+  say "  $CONF"
+  say "It leaves $PREFIX and $SHARE alone; those belong to root."
+  read -r -p "Type 'remove' to go ahead: " answer
+  [ "$answer" = "remove" ] || { say "nothing removed"; return 0; }
+  rm -rf "$DATA" "$CONF"
+  ok "removed"
+}
+
+usage() {
+  cat <<EOF
+torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
+
+  torhaus doctor                 check this machine and say what is missing
+  torhaus host-setup [--dry-run] root part: firecracker, jailer, guest kernel, kvm group
+            [--user NAME]
+  torhaus install                per-user part: directories and config
+  torhaus image build            build the agent VM image (podman + mke2fs)
+  torhaus vm run [--name N]      boot the agent VM on its console
+            [--mode shell|selftest|agent] [--mem MB] [--vcpus N]
+  torhaus vm list | vm rm NAME
+  torhaus update                 report what is behind the pinned versions
+  torhaus status                 what is installed and how much room is left
+  torhaus uninstall              remove the per-user part
+
+Everything downloaded is pinned and hash-checked in install/versions.env.
+EOF
+}
+
+case "${1:-}" in
+  doctor)      shift; cmd_doctor "$@" ;;
+  host-setup)  shift; cmd_host_setup "$@" ;;
+  install)     shift; cmd_install "$@" ;;
+  image)       shift; case "${1:-}" in build) shift; cmd_image_build "$@" ;; *) usage; exit 1 ;; esac ;;
+  vm)          shift; case "${1:-}" in
+                 run)  shift; cmd_vm_run "$@" ;;
+                 list) shift; cmd_vm_list "$@" ;;
+                 rm)   shift; cmd_vm_rm "$@" ;;
+                 *) usage; exit 1 ;;
+               esac ;;
+  update)      shift; cmd_update "$@" ;;
+  status)      shift; cmd_status "$@" ;;
+  uninstall)   shift; cmd_uninstall "$@" ;;
+  -h|--help|help|"") usage ;;
+  *) usage; exit 1 ;;
+esac

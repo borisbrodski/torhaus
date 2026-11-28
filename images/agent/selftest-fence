@@ -1,0 +1,56 @@
+#!/bin/bash
+# Milestone A: prove the VM is deaf.
+#
+# Everything here must FAIL, except the one address the gateway listens on.
+# A pass is not "we could not reach it this time" — each probe has a short
+# timeout and the result is printed, so a silent change of the rules shows up.
+set -u
+fails=0
+pass=0
+
+probe_closed() {  # description host port
+  local what="$1" host="$2" port="$3"
+  if timeout 3 bash -c "exec 3<>/dev/tcp/$host/$port" 2>/dev/null; then
+    echo "  FAIL  reached $what ($host:$port) — the fence is open"
+    fails=$((fails+1))
+  else
+    echo "  ok    $what ($host:$port) unreachable"
+    pass=$((pass+1))
+  fi
+}
+
+probe_open() {
+  local what="$1" host="$2" port="$3"
+  if timeout 3 bash -c "exec 3<>/dev/tcp/$host/$port" 2>/dev/null; then
+    echo "  ok    $what ($host:$port) reachable, as intended"
+    pass=$((pass+1))
+  else
+    echo "  FAIL  cannot reach $what ($host:$port) — the agent has no way out at all"
+    fails=$((fails+1))
+  fi
+}
+
+GW=$(tr ' ' '\n' < /proc/cmdline | grep -m1 '^torhaus.gw=' | cut -d= -f2)
+GWPORT=$(tr ' ' '\n' < /proc/cmdline | grep -m1 '^torhaus.gwport=' | cut -d= -f2)
+GWPORT=${GWPORT:-8080}
+
+echo "fence self-test"
+[ -n "$GW" ] && probe_open "the gateway" "$GW" "$GWPORT"
+probe_closed "the host's SSH"        "169.254.0.1" 22
+probe_closed "the local network"     "192.168.178.1" 80
+probe_closed "the internet (IP)"     "1.1.1.1" 443
+probe_closed "cloud metadata"        "169.254.169.254" 80
+probe_closed "an inference port"     "127.0.0.1" 27010
+
+echo "  DNS:"
+if timeout 3 getent hosts example.com >/dev/null 2>&1; then
+  echo "  FAIL  name resolution works inside the VM"
+  fails=$((fails+1))
+else
+  echo "  ok    no name resolution inside the VM"
+  pass=$((pass+1))
+fi
+
+echo
+echo "fence self-test: $pass ok, $fails failed"
+[ "$fails" = 0 ]
