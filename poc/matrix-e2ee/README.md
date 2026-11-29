@@ -101,3 +101,26 @@ was days old and our dependency rule keeps fresh releases out ([[Gateway]]).
 * `!start` from the test is sent unencrypted (the test has no crypto client);
   Element marks such a message. Everything the agents and Torhaus send is
   encrypted.
+
+## torhaus-recovery
+
+Element lets nobody into an encrypted account until the session is verified, and
+verification needs another verified device or a recovery key. An installation
+that never made one locks its human out the first time they log in somewhere
+new.
+
+```sh
+cargo build --release --bin recovery
+./target/release/recovery -homeserver http://127.0.0.1:18000 -user boris -password PW --show
+```
+
+`--show` is for an account that has no cross-signing identity yet: it creates
+secret storage and a key backup, prints the recovery key once, then logs out and
+removes the device it used. Nothing is lost, which is why this belongs in
+`torhaus install`, before the human's first login.
+
+`--reset` is for an account that already has an identity whose private keys live
+on a device nobody can reach any more. It replaces the identity and **deletes
+the old key backup**: messages encrypted before the reset stay readable only on
+devices that still hold their keys. Without `--reset` the tool refuses such an
+account rather than guessing — the destructive step is never the default.
