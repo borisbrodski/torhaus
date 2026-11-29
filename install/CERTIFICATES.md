@@ -67,6 +67,57 @@ Verified by hand against the live Matrix listener:
 | after `ca revoke` | `alert bad certificate`, immediately, no restart |
 | another, untouched certificate | still `200` |
 
+## The outside: the door speaks HTTPS and asks for nothing
+
+The rule above is for the **inside**. Outside callers are people with phones
+and browsers, and a phone has no key store we can fill. They therefore reach
+the installation through `torhaus-edge`, which holds a client certificate on
+their behalf (`CN=edge-from-outside`) and presents it to the internal listener.
+
+The door listens two ways at once, and over neither does it ask the caller for
+a certificate:
+
+```sh
+torhaus ca server edge-outside "spark.fritz.box,localhost" "192.168.1.10,127.0.0.1"
+
+torhaus-edge \
+  -listen     0.0.0.0:18000 \
+  -listen-tls 0.0.0.0:18443 \
+  -tls-cert ~/.local/share/torhaus/ca/servers/edge-outside/cert.pem \
+  -tls-key  ~/.local/share/torhaus/ca/servers/edge-outside/key.pem \
+  -ca          ~/.local/share/torhaus/ca/ca.crt \
+  -client-cert ~/.local/share/torhaus/ca/clients/edge-from-outside/cert.pem \
+  -client-key  ~/.local/share/torhaus/ca/clients/edge-from-outside/key.pem \
+  -route /_matrix=https://127.0.0.1:18448 \
+  -route /.well-known/matrix=https://127.0.0.1:18448 \
+  -route /admin=https://127.0.0.1:18444
+```
+
+`-listen-tls`, `-tls-cert` and `-tls-key` belong together; the door refuses to
+start with some of them. Either listener may be left out, so an installation
+that wants HTTPS only drops `-listen`.
+
+**HTTPS here is about the wire, not about identity.** It keeps a password, an
+access token and a room's traffic off the local network. It says nothing about
+who the caller is — which is why the door still tells the inside exactly one
+thing about them (`X-Torhaus-Origin: outside`) and strips everything else they
+claim. Treating a TLS connection as an identity would be the mistake this whole
+arrangement exists to avoid.
+
+The server certificate comes from the installation's own CA, so a device has to
+trust `ca.crt` once — **one file to trust, no key to import, nothing secret on
+the device.** A certificate from a public CA would work just as well here and
+needs a real hostname; that is a later decision, not a design change.
+
+| | result |
+|---|---|
+| HTTPS, no client certificate | `200` — this is the point |
+| the door's certificate against our CA | verifies, `CN=edge-outside` |
+| does the handshake ask for a client certificate | no |
+| HTTPS, `ca.crt` not trusted | no connection — the caller's problem, not an open door |
+| a path with no route, either scheme | `404` |
+| what the inside is told | `outside`, and the door's name; nothing the caller claimed |
+
 ## Putting one on a device
 
 1. Copy `ca.crt` to the device and trust it.
@@ -76,12 +127,12 @@ Verified by hand against the live Matrix listener:
 
 ## Known limits
 
-- **Not every client can present one.** Browsers and most desktop apps can;
-  mobile apps often cannot, and Element on a phone is the open question for the
-  Matrix path. Until that is answered, closing the plain-HTTP port would lock
-  that device out, so the port is still there — enforcement on 443-style
-  listeners does not help while a plaintext one is open. It is a deliberate,
-  temporary hole and it is the next thing to close.
+- **Not every client can present one**, and that is no longer a hole: the door
+  answers it. Phones and browsers come in through the door over HTTPS with no
+  certificate of their own, and the inside is reached only with one. What is
+  still open is the plain-HTTP listener next to it — convenient while a client
+  is being moved over, and nothing more. An installation that has moved should
+  drop `-listen` and keep `-listen-tls`.
 - Certificates expire. There is no renewal machinery yet; `ca client` reissues.
 - The revocation list is per installation, which is the right scope: the CA is
   per installation too.

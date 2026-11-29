@@ -5,9 +5,10 @@
 // outside: a phone cannot be given a key, and the humans we want to let in
 // have browsers, not key stores.
 //
-// So the CA secures the inside, and this proxy is the border. It takes plain
-// requests from outside, and speaks to the internal services with a client
-// certificate whose name says exactly what the traffic is:
+// So the CA secures the inside, and this proxy is the border. It accepts
+// outside traffic over plain HTTP or HTTPS -- and over neither does it ask the
+// caller for a certificate -- then speaks to the internal services with a
+// client certificate whose name says exactly what the traffic is:
 //
 //	CN=edge-from-outside
 //
@@ -20,6 +21,10 @@
 //  1. every header a caller could use to pretend otherwise is stripped here,
 //     before anything internal sees the request;
 //  2. only configured routes are forwarded — this is a door, not an open proxy.
+//
+// HTTPS on the outside is about the wire, not about identity: it keeps a
+// password, an access token and a room's traffic off the local network. The
+// inside still learns nothing about the caller beyond "outside".
 package main
 
 import (
@@ -82,17 +87,23 @@ var requests atomic.Uint64
 
 func main() {
 	var routes routeList
-	listen := flag.String("listen", "", "address to accept outside traffic on, e.g. 0.0.0.0:18000")
+	listen := flag.String("listen", "", "plain HTTP address for outside traffic, e.g. 0.0.0.0:18000")
+	listenTLS := flag.String("listen-tls", "", "HTTPS address for outside traffic, e.g. 0.0.0.0:18443 (needs -tls-cert/-tls-key)")
 	caFile := flag.String("ca", "", "the installation's CA; internal services are verified against it")
 	certFile := flag.String("client-cert", "", "the 'from outside' client certificate this proxy presents")
 	keyFile := flag.String("client-key", "", "key for -client-cert")
-	tlsCert := flag.String("tls-cert", "", "optional: serve HTTPS to the outside with this certificate")
+	tlsCert := flag.String("tls-cert", "", "server certificate for -listen-tls")
 	tlsKey := flag.String("tls-key", "", "key for -tls-cert")
 	flag.Var(&routes, "route", "/prefix=https://host:port (repeatable)")
 	flag.Parse()
 
-	if *listen == "" || *caFile == "" || *certFile == "" || *keyFile == "" || len(routes) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: torhaus-edge -listen ADDR -ca ca.crt -client-cert c.pem -client-key k.pem -route /prefix=https://host:port")
+	if (*listen == "" && *listenTLS == "") || *caFile == "" || *certFile == "" || *keyFile == "" || len(routes) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: torhaus-edge [-listen ADDR] [-listen-tls ADDR -tls-cert c.pem -tls-key k.pem]")
+		fmt.Fprintln(os.Stderr, "                   -ca ca.crt -client-cert c.pem -client-key k.pem -route /prefix=https://host:port")
+		os.Exit(2)
+	}
+	if (*listenTLS == "") != (*tlsCert == "") || (*tlsCert == "") != (*tlsKey == "") {
+		fmt.Fprintln(os.Stderr, "-listen-tls, -tls-cert and -tls-key belong together")
 		os.Exit(2)
 	}
 
@@ -170,23 +181,48 @@ func main() {
 		http.Error(w, "not a route this door serves", http.StatusNotFound)
 	})
 
-	srv := &http.Server{
-		Addr:              *listen,
-		Handler:           mux,
-		ReadHeaderTimeout: 20 * time.Second,
-	}
-
 	var names []string
 	for _, r := range routes {
 		names = append(names, r.prefix+" -> "+r.target.Host)
 	}
-	logJSON("edge_started", "listen", *listen, "presenting", leaf.Subject.CommonName,
-		"until", leaf.NotAfter.Format(time.RFC3339), "routes", strings.Join(names, ", "))
+	logJSON("edge_started", "http", *listen, "https", *listenTLS,
+		"presenting", leaf.Subject.CommonName,
+		"until", leaf.NotAfter.Format(time.RFC3339),
+		"asks_outside_for_a_certificate", "no",
+		"routes", strings.Join(names, ", "))
 
-	if *tlsCert != "" {
-		log.Fatal(srv.ListenAndServeTLS(*tlsCert, *tlsKey))
+	// The outside may arrive over either scheme, and over neither does the door
+	// ask the caller for a certificate. It cannot: the people we want to let in
+	// have phones and browsers, not key stores. HTTPS here protects the
+	// password and the access token on the way in; it says nothing about who
+	// the caller is, which is why the door tells the inside only one thing
+	// about them ("outside") and the inside believes nothing else.
+	fail := make(chan error, 2)
+	serve := func(addr string, serveTLS bool) {
+		srv := &http.Server{
+			Addr:              addr,
+			Handler:           mux,
+			ReadHeaderTimeout: 20 * time.Second,
+		}
+		if serveTLS {
+			srv.TLSConfig = &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				// Said out loud so nobody "fixes" it later by copying the
+				// inside's config: outside callers show no certificate.
+				ClientAuth: tls.NoClientCert,
+			}
+			fail <- srv.ListenAndServeTLS(*tlsCert, *tlsKey)
+			return
+		}
+		fail <- srv.ListenAndServe()
 	}
-	log.Fatal(srv.ListenAndServe())
+	if *listen != "" {
+		go serve(*listen, false)
+	}
+	if *listenTLS != "" {
+		go serve(*listenTLS, true)
+	}
+	log.Fatal(<-fail)
 }
 
 func clientIP(r *http.Request) string {
