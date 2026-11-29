@@ -14,18 +14,7 @@ assert_no_file "the config is gone"                  "/home/$TEST_USER/.config/t
 assert_no_file "the checkout is gone"                "/home/$TEST_USER/torhaus"
 
 head1 "delivering the source ($TORHAUS_TEST_FROM)"
-case "$TORHAUS_TEST_FROM" in
-  worktree)
-    rsync -a --delete --exclude .git --exclude 'poc/matrix-e2ee/target' \
-      "$TORHAUS_TEST_REPO/" "$TEST_USER@$TEST_HOST:torhaus/" >/dev/null 2>&1 \
-      && pass "working tree copied to the test user" \
-      || fail "working tree copied to the test user"
-    ;;
-  git)
-    assert_ok "cloned from github" "git clone -q https://github.com/borisbrodski/torhaus.git ~/torhaus && echo cloned"
-    ;;
-  *) fail "unknown source '$TORHAUS_TEST_FROM'" ;;
-esac
+if deliver_source; then pass "the source is in place again"; else fail "the source is in place again"; fi
 
 head1 "the root part is not needed"
 out="$(torhaus root-steps "$TEST_USER")"

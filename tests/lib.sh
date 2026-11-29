@@ -36,6 +36,23 @@ as_user() {
 
 torhaus() { as_user "./install/torhaus $*"; }
 
+# Put the current source in front of the test user. The runner does this once
+# before any scenario, and the wipe scenario repeats it after clearing the
+# home, so a single scenario can always be run on its own.
+deliver_source() {
+  case "${TORHAUS_TEST_FROM:-worktree}" in
+    worktree)
+      rsync -a --delete --exclude .git --exclude 'poc/matrix-e2ee/target' \
+        "$TORHAUS_TEST_REPO/" "$TEST_USER@$TEST_HOST:torhaus/" >/dev/null 2>&1
+      ;;
+    git)
+      ssh -o BatchMode=yes "$TEST_USER@$TEST_HOST" \
+        'rm -rf ~/torhaus && git clone -q https://github.com/borisbrodski/torhaus.git ~/torhaus' >/dev/null 2>&1
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 # --- assertions ---------------------------------------------------------------
 
 assert_ok() {       # description command...

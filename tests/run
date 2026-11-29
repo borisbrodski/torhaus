@@ -49,6 +49,19 @@ B=$'\e[1m'; N=$'\e[0m'; G=$'\e[32m'; R=$'\e[31m'
 echo "${B}torhaus test run${N}  user=$USER_T  source=$FROM  results=$RESULTS"
 echo "  host memory available: $(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo) MB"
 
+# Every scenario runs against the current source, whether or not the wipe
+# scenario is part of this run.
+if [ "$FROM" = worktree ]; then
+  rsync -a --delete --exclude .git --exclude 'poc/matrix-e2ee/target' \
+    "$REPO/" "$USER_T@${TEST_HOST:-localhost}:torhaus/" >/dev/null 2>&1 \
+    && echo "  source: working tree copied to $USER_T" \
+    || { echo "  could not copy the working tree to $USER_T"; exit 2; }
+else
+  ssh -o BatchMode=yes "$USER_T@${TEST_HOST:-localhost}" \
+    'rm -rf ~/torhaus && git clone -q https://github.com/borisbrodski/torhaus.git ~/torhaus' \
+    && echo "  source: cloned from github" || exit 2
+fi
+
 total_pass=0; total_fail=0; failed_scenarios=()
 started=$(date +%s)
 

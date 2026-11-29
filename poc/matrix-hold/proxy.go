@@ -700,6 +700,14 @@ func (p *proxy) humanHandler(sock string) http.Handler {
 		FlushInterval: -1,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The admin API can create users, mint tokens and read any room. It is
+		// reachable from inside the installation only: not over the plain
+		// listener, and not through the door, which has no route to it.
+		if strings.HasPrefix(r.URL.Path, "/_synapse/") {
+			logJSON("human_listener_denied", "reason", "admin api", "path", r.URL.Path)
+			mxDeny(w, 403, "M_FORBIDDEN", "the admin API is not reachable from here")
+			return
+		}
 		tok := bearer(r)
 		if tok == "" {
 			tok = r.URL.Query().Get("access_token")

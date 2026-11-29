@@ -412,6 +412,48 @@ cmd_vm_rm() {
   ok "removed VM '$name'"
 }
 
+# ---- building our own services ------------------------------------------------
+
+# Torhaus's own binaries are built from the source in this repository, with a
+# pinned toolchain the installer fetches itself. No build step is hidden in a
+# container, and the toolchain is verified like every other download.
+go_bin() {
+  if [ -x "$DATA/toolchains/go/bin/go" ]; then printf '%s' "$DATA/toolchains/go/bin/go"; return; fi
+  command -v go 2>/dev/null
+}
+
+cmd_toolchain() {
+  if [ -n "$(go_bin)" ] && [ "${1:-}" != "--force" ]; then
+    ok "go: $("$(go_bin)" version)"
+    return 0
+  fi
+  local url sha
+  url="$(arch_value TORHAUS_GO_URL)"; sha="$(arch_value TORHAUS_GO_SHA256)"
+  [ -n "$sha" ] || die "no Go toolchain pinned for $ARCH in install/versions.env"
+  require_mem 1024 "unpacking the Go toolchain"
+  download_verify "$url" "$sha" "$CACHE/downloads/$TORHAUS_GO_VERSION-$ARCH.tar.gz"
+  step "unpacking $TORHAUS_GO_VERSION"
+  install -d -m 0700 "$DATA/toolchains"
+  rm -rf "$DATA/toolchains/go"
+  tar -xzf "$CACHE/downloads/$TORHAUS_GO_VERSION-$ARCH.tar.gz" -C "$DATA/toolchains"
+  ok "$("$DATA/toolchains/go/bin/go" version)"
+}
+
+cmd_build() {
+  cmd_toolchain
+  local go; go="$(go_bin)"
+  install -d -m 0700 "$BIN"
+  require_mem 2048 "building the Torhaus services"
+  local what
+  for what in torhaus-edge; do
+    [ -d "$REPO/cmd/$what" ] || continue
+    step "building $what"
+    ( cd "$REPO/cmd/$what" && CGO_ENABLED=0 GOFLAGS=-mod=mod GOCACHE="$CACHE/go-build" \
+        "$go" build -trimpath -o "$BIN/$what" . ) || die "building $what failed"
+    ok "$BIN/$what"
+  done
+}
+
 # ---- the installation's own certificate authority ----------------------------
 #
 # Every installation has its own CA, and every HTTPS client has to present a
@@ -600,6 +642,8 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
   torhaus ca server NAME [dns,..] [ip,..]
   torhaus ca client NAME         a certificate for one device or agent (+ .p12)
   torhaus ca list | ca revoke NAME
+  torhaus build                  build the Torhaus services with a pinned Go
+  torhaus toolchain [--force]    fetch that Go toolchain
   torhaus update                 report what is behind the pinned versions
   torhaus status                 what is installed and how much room is left
   torhaus uninstall              remove the per-user part
@@ -617,6 +661,8 @@ case "${1:-}" in
   fetch)       shift; cmd_fetch "$@" ;;
   install)     shift; cmd_install "$@" ;;
   image)       shift; case "${1:-}" in build) shift; cmd_image_build "$@" ;; *) usage; exit 1 ;; esac ;;
+  build)       shift; cmd_build "$@" ;;
+  toolchain)   shift; cmd_toolchain "$@" ;;
   ca)          shift; case "${1:-}" in
                  init)   shift; cmd_ca_init "$@" ;;
                  server) shift; cmd_ca_server "$@" ;;
