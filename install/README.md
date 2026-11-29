@@ -38,7 +38,15 @@ Nothing younger than the 14-day cooldown goes in there.
 ./install/torhaus vm run --mode selftest # boot it
 ./install/torhaus status
 ./install/torhaus update                 # refetch anything behind the pinned versions
+
+./install/torhaus matrix install         # the human-in-the-loop channel — MATRIX.md
+./install/torhaus harness install        # a harness at work behind it — HARNESS.md
 ```
+
+The last two build the part a human actually sees: a homeserver of this
+installation's own with the hold proxy in front of it, and then a real harness
+working in a room, with no network of its own and one pinned model through the
+gateway. `matrix install` ends with `harness install`, so one command does both.
 
 ## Client certificates
 

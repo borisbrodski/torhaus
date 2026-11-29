@@ -70,6 +70,54 @@ them on the next start.
 | Matrix | 18448 | loopback |
 | admin UI | 18444 | loopback |
 
+## Why the agents' rooms are not encrypted
+
+The room a harness works in ([HARNESS.md](HARNESS.md)) has no encryption, and
+that is a decision.
+
+A megolm key is handed to **the devices that exist when a message is sent**.
+Being a member of the room from the first day does not help: the room remembers
+which accounts joined, not which devices will exist later. A device that appears
+afterwards cannot be given the old keys by the homeserver, which never had them,
+and will not be given them by the senders, which are long done. The grey
+"Unable to decrypt" box is not a bug in anyone's client; it is the design
+working.
+
+Key backup and secret storage fix this for **one account across its own
+devices**: the first device uploads the room keys, encrypted with a recovery
+key, and a later device of the same account restores them. That is why an
+installation now makes the recovery key before the human's first login — it is
+what carries the history to the next device they add.
+
+What it cannot do is make a room inspectable by someone who was not there. And
+that is exactly what an agents' room is for:
+
+- a reviewer added next month must be able to read what was said last month;
+- so must a person whose laptop was replaced, and whose key backup was not;
+- and the point of the room is a record a human can scroll through, not a
+  conversation between the participants.
+
+Against that cost, ask what encryption buys here. The homeserver is **inside
+the installation**: same machine, same Linux user, no federation, reachable only
+through a Unix socket. The threat model is the model, not the server operator —
+and the server operator is the human the room exists for. Encrypting the
+agents' traffic hides it from the one party it is addressed to, and from no one
+else.
+
+So the rule is:
+
+> **Encrypt what crosses a boundary we do not own. Do not encrypt what has to
+> stay readable inside one we do.**
+
+The encrypted pair of rooms stays, and keeps earning its place: it is where a
+held message and its text are discussed, and it is the proof that the hold
+works with no key anywhere in the sandbox. If encrypted agent rooms are ever
+wanted *with* a readable history, the piece that makes it possible already
+exists: the crypto process holds the reader account's device outside the
+sandbox, it receives every room key at send time, and it can hand a transcript
+to a human who arrives later. That is a feature to build, not a property to
+hope for.
+
 ## The recovery key
 
 Element lets no new session into an encrypted account until it is verified, and
@@ -83,6 +131,13 @@ Doing it later costs a reset of the account's cross-signing identity, which
 deletes the key backup with it. That is what `torhaus-recovery --reset` is for,
 and why it is not the default.
 
+## The harness
+
+The channel is the way in. What works on the other end of it is a real harness
+in a sandbox with no network, reaching one pinned model through a gateway that
+logs every call: see [HARNESS.md](HARNESS.md). It adds one room, **Torhaus
+harness**, and shares the approvals room with the plain channel.
+
 ## What is checked
 
 `tests/run --user torhaus-t<n> 080` installs the whole channel from scratch and
@@ -90,3 +145,7 @@ asserts the above: that nothing of the human side is reachable from an agent
 process, that exactly one listener faces the network, that there is no human
 Unix socket to find — and then runs both selftests, so "an agent can actually
 work in it" is a test result rather than a claim.
+
+`tests/run --user torhaus-t<n> 090` does the same for the harness and its
+gateway, up to giving it a task through the human listener and waiting for the
+work to appear.

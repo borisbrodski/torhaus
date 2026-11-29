@@ -96,6 +96,14 @@ assert_missing() {  # description haystack needle   (needle must NOT appear)
   esac
 }
 
+# A count, not a string: assert_missing with "0" says nothing about "10", which
+# is how three assertions in 090 managed to fail on a successful run.
+assert_more_than() { # description count minimum
+  local what="$1" got="$2" min="$3"
+  case "$got" in ''|*[!0-9]*) fail "$what" "not a count: '$got'"; return ;; esac
+  if [ "$got" -gt "$min" ]; then pass "$what"; else fail "$what" "$got is not more than $min"; fi
+}
+
 assert_file() {     # description path
   if as_user "test -e '$2'" >/dev/null; then pass "$1"; else fail "$1" "missing: $2"; fi
 }

@@ -45,17 +45,20 @@ Output is one line per assertion; logs land in
 | `060-edge-door` | the door lets the outside in over plain HTTP and HTTPS without a certificate, asks for none, strips everything a caller claims about itself, and forwards only configured routes |
 | `070-admin-ui` | the admin view answers nobody without a certificate, shows this installation, and has no endpoint that changes anything |
 | `080-matrix-channel` | `torhaus matrix install` builds the whole human-in-the-loop channel from scratch; the human side has no Unix socket and no plaintext port; an agent process cannot open a TCP socket at all, so neither the Matrix listener, the admin UI, the door nor the internet exists for it; exactly one listener faces the network; and both hold selftests pass, so agents can really work in it |
+| `090-harness` | a real harness installed in that channel: from inside its sandbox there is no interface but loopback, no DNS and no route to the model's real address; a request for another model is answered by the pinned one and the audit log says so; its Matrix surface is still two calls; its own credential-looking message is held and not shown to the human — and then a task given through the human listener produces the work in the workspace and the answer in the room |
 
 ## Where this is going
 
 The suite is meant to grow until it covers the installation, the update and the
 work the agents do:
 
-- the gateway: pinned model, injected briefing, audit log, blocked calls
-- the gateway as the agents' only way out, once it exists
+- the gateway's remaining halves: the injected briefing, and tool calls held
+  until checked (the pin, the allowlist and the audit log are covered by 090)
 - the fence with a network device, once the root helper exists: the same
   self-test, with the gateway as the only reachable address
-- an agent completing a real task with no way out except the gateway
+- the harness in the microVM instead of a container, reaching the same gateway
+  over the tap
+- several harnesses coordinating in one room, with the human reading along
 - upgrades between versions, and downgrades that must refuse
 
 A scenario that cannot run yet should `skip` with a reason rather than be left

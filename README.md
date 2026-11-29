@@ -18,8 +18,11 @@ microVMs behind a gateway that is the only way out. It is built on one assumptio
 > The walls must hold either way.
 
 **Status: prototype.** The human-in-the-loop channel runs end to end and is
-tested. Everything else is design and work in progress. Nothing here is ready
-for production, and the design still changes.
+tested, and a real harness works behind it: Hermes, in a sandbox with no
+network, reaching one pinned model through a gateway that logs every call, and
+answering a human in a Matrix room. The microVM boots and runs the same harness
+from the same image, but has no way out yet — that needs the root helper for the
+tap device. Nothing here is ready for production, and the design still changes.
 
 ## The three rules everything else follows
 
@@ -37,6 +40,7 @@ for production, and the design still changes.
 
 | Path | What it is |
 |---|---|
+| `cmd/` | The services: `torhaus-edge`, the one door from outside; `torhaus-gateway`, the only way an agent reaches a model; `torhaus-harness`, the agent at work inside its sandbox; `torhaus-admin`, the view an installation has of itself. |
 | `install/` | `torhaus`, the installer and updater: a small root part for Firecracker, the guest kernel and KVM access, and a rootless part for everything else. Every download pinned and hash-checked. |
 | `images/agent/` | The agent VM's filesystem: Debian, a pinned Hermes in its own venv, one init script, no ssh and no credentials. |
 | `tests/` | `tests/run` — wipes a throw-away user, installs from nothing, and checks that an agent can actually work in the result. |
@@ -46,6 +50,8 @@ for production, and the design still changes.
 | `website/` | The site at torhaus.openbrod.org — plain HTML, no build step. |
 
 Each prototype has its own README and its own end-to-end test.
+[install/MATRIX.md](install/MATRIX.md) describes the channel,
+[install/HARNESS.md](install/HARNESS.md) the harness and its gateway.
 
 ## What runs today
 
@@ -74,6 +80,30 @@ Tested, in both the plain and the encrypted variant:
 - the approving reaction is only accepted from an allowlisted human;
 - agent devices are cross-signed, and keys survive a restart.
 
+And a harness works in a room of its own. The human writes a task; the agent
+answers from a container with no network at all:
+
+```
+you          Write the single word torhaus into hello.txt in your workspace, then answer: done
+agent-hermes …still working (1m30s).
+agent-hermes Wrote /workspace/hello.txt containing "torhaus".
+             done
+```
+
+While it works, the model it uses is not its choice. The gateway rewrites every
+request to the one model the installation serves, and the audit line says what
+happened:
+
+```
+{"event":"model_call","model_asked_for":"gpt-4o-mini","model_used":"general",
+ "prompt_tokens":"11135","completion_tokens":"157","ms":"20753"}
+```
+
+Tested from inside the sandbox: no interface but loopback, no DNS, the model's
+real address unreachable, the gateway's other calls refused, the harness's
+Matrix surface still two calls — and a message of its own that looks like a
+credential held for the human, like anyone else's.
+
 ## Installing
 
 ```sh
@@ -81,6 +111,9 @@ Tested, in both the plain and the encrypted variant:
 ./install/torhaus install         # directories, config, firecracker, guest kernel
 ./install/torhaus image build     # the agent VM image
 ./install/torhaus vm run --mode selftest
+
+./install/torhaus matrix install   # homeserver, hold proxy, door, admin UI
+./install/torhaus harness install  # the gateway and a harness at work in it
 ```
 
 Nothing in the installer runs as root or calls `sudo`. A machine needs exactly
@@ -95,9 +128,10 @@ tests/run --user torhaus-t2        # wipe that user, install from scratch, check
 tests/run --user torhaus-t2 030    # one scenario
 ```
 
-68 assertions today, across a clean install, the image build, a VM boot with
+176 assertions today, across a clean install, the image build, a VM boot with
 the fence and in-guest agent self-checks, idempotent updates with a deliberately
-tampered download, and the certificate authority. See [tests/README.md](tests/README.md).
+tampered download, the certificate authority, the Matrix channel and the
+harness with its gateway. See [tests/README.md](tests/README.md).
 
 ## Running the prototypes
 

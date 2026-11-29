@@ -16,7 +16,9 @@ UNITS="/home/$TEST_USER/.config/systemd/user"
 X="export XDG_RUNTIME_DIR=/run/user/\$(id -u);"
 
 head1 "installing the channel from scratch"
-out="$(as_user "$X timeout 900 ./install/torhaus matrix install --force 2>&1 | tail -40")"
+# 1800 and tail -80: this one command now also builds the harness and, on a
+# machine that has never built it, the sandbox image with it.
+out="$(as_user "$X timeout 1800 ./install/torhaus matrix install --force 2>&1 | tail -80")"
 assert_contains "the homeserver comes up"        "$out" "running"
 assert_contains "accounts and rooms are created" "$out" "the agents' room and the approvals room"
 assert_contains "the encrypted rooms too"        "$out" "encrypted"
@@ -31,8 +33,14 @@ assert_contains "and it looks like a recovery key" "$out" " "
 eval "$(as_user "grep -E '^PORT_' ~/.config/torhaus/ports.env | sed 's/ *#.*//'")"
 say "  ports: door $PORT_EDGE_TLS, matrix $PORT_MATRIX, admin $PORT_ADMIN"
 
+# The state, not the install's chatter: what matters is that the channel came
+# with a harness that has a room, whatever the output looked like.
+out="$(as_user "python3 -c 'import json;print(json.load(open(\"/home/$TEST_USER/torhaus-harness/state/harness.json\"))[\"room_id\"])' 2>&1")"
+assert_contains "the channel brings a harness with a room of its own" "$out" "!"
+
 head1 "everything runs"
-for unit in demo-synapse demo-proxy demo-bot-a demo-bot-b e2ee-crypto e2ee-proxy e2ee-bot-a e2ee-bot-b edge; do
+for unit in demo-synapse demo-proxy demo-bot-a demo-bot-b e2ee-crypto e2ee-proxy e2ee-bot-a e2ee-bot-b edge \
+            gateway harness-proxy harness; do
   out="$(as_user "$X systemctl --user is-active torhaus-$unit")"
   assert_contains "torhaus-$unit" "$out" "active"
 done

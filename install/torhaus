@@ -445,7 +445,7 @@ cmd_build() {
   install -d -m 0700 "$BIN"
   require_mem 2048 "building the Torhaus services"
   local what
-  for what in torhaus-edge torhaus-admin; do
+  for what in torhaus-edge torhaus-admin torhaus-gateway torhaus-harness; do
     [ -d "$REPO/cmd/$what" ] || continue
     step "building $what"
     ( cd "$REPO" && CGO_ENABLED=0 GOFLAGS=-mod=mod GOCACHE="$CACHE/go-build" \
@@ -613,6 +613,16 @@ cmd_status() {
   say "  kvm access       : $([ -r /dev/kvm ] && [ -w /dev/kvm ] && echo yes || echo no)"
   say "  images           :"
   ls -1t "$DATA"/images/*.ext4 2>/dev/null | while read -r i; do say "    $(basename "$i")  $(du -m "$i" | cut -f1) MB"; done || true
+  if [ -f "$MDIR/state/setup.json" ] || [ -f "$HDIR/state/harness.json" ]; then
+    say "  services         :"
+    local u
+    for u in torhaus-demo-synapse torhaus-demo-proxy torhaus-e2ee-crypto torhaus-edge torhaus-admin \
+             torhaus-gateway torhaus-harness-proxy torhaus-harness; do
+      [ -f "$UNITS/$u.service" ] || continue
+      say "    $(sysd is-active "$u.service" 2>/dev/null || true)  $u"
+    done
+    hint "more: $0 matrix status, $0 harness status"
+  fi
 }
 
 cmd_uninstall() {
@@ -648,6 +658,7 @@ cmd_uninstall() {
 
 MDIR="${TORHAUS_MATRIX_DIR:-$HOME/torhaus-demo}"       # plain rooms + homeserver
 EDIR="${TORHAUS_E2EE_DIR:-$HOME/torhaus-e2ee}"         # encrypted rooms
+HDIR="${TORHAUS_HARNESS_DIR:-$HOME/torhaus-harness}"   # the room a real harness works in
 UNITS="$HOME/.config/systemd/user"
 
 # The ports an installation uses. Only EDGE_TLS is reachable from the network.
@@ -980,7 +991,235 @@ UNIT
   sleep 2
   ok "$(sysd list-units 'torhaus-*' --state=running --no-legend --plain | wc -l) services running"
 
+  # The channel is complete without it, so a missing sandbox image or a model
+  # that is down is a warning here, not a failed installation.
+  step "the harness"
+  # In a subshell: the harness installer ends with die() when something it needs
+  # is missing, and die() exits. The channel above is up and must stay up.
+  if ( cmd_harness_install --force ); then
+    :
+  else
+    warn "the channel is up, but the harness was not installed"
+    hint "$0 harness install   # says what is missing"
+  fi
+
   cmd_matrix_status
+}
+
+# ---- the harness: a real agent, in a sandbox, in a room ----------------------
+#
+# Everything above builds the channel. This builds the thing the channel is for:
+# an agent harness that actually works, in a place where it can only do three
+# things -- think with one pinned model, write in one directory, and talk to one
+# room. No network at all, and the two ways out are Unix sockets held by
+# processes it cannot reach.
+
+harness_image() {
+  local tag="torhaus-agent:$TORHAUS_HERMES_VERSION"
+  if podman image exists "localhost/$tag" || podman image exists "$tag"; then
+    ok "sandbox image: $tag"
+    return 0
+  fi
+  step "building the sandbox image ($tag; Debian plus a pinned Hermes, a few minutes)"
+  podman build --build-arg "BASE=$TORHAUS_GUEST_BASE" --build-arg "HERMES_VERSION=$TORHAUS_HERMES_VERSION" \
+      -t "$tag" "$REPO/images/agent" >/dev/null 2>&1 \
+    || die "could not build $tag — try it by hand: podman build -t $tag $REPO/images/agent"
+  ok "built $tag"
+}
+
+# Does the account in $HDIR/state still exist on this homeserver? A wiped
+# channel leaves a state file behind that points at nothing.
+harness_room_alive() {
+  [ -S "$MDIR/synapse/run/main.sock" ] || return 1
+  local tok
+  tok="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["token"])' "$HDIR/state/harness.json" 2>/dev/null)" || return 1
+  [ -n "$tok" ] || return 1
+  curl -fsS -m 10 --unix-socket "$MDIR/synapse/run/main.sock" \
+    -H "Authorization: Bearer $tok" -H "X-Forwarded-For: 127.0.0.1" \
+    http://hs/_matrix/client/v3/account/whoami >/dev/null 2>&1
+}
+
+cmd_harness_install() {
+  local force=0 new_room=0 model="" model_url=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --force) force=1 ;;
+      --new-room) new_room=1 ;;
+      --model) model="$2"; shift ;;
+      --model-url) model_url="$2"; shift ;;
+      *) die "unknown option for harness install: $1" ;;
+    esac
+    shift
+  done
+  # The channel first: without it there is no room for a harness to work in, and
+  # nothing below should leave traces before saying so.
+  [ -f "$MDIR/state/setup.json" ] || die "there is no Matrix channel yet — run: $0 matrix install"
+  # The harness needs one thing out of the config -- where the model is -- and
+  # nothing out of the rest of the installation, so a missing config is written
+  # rather than complained about.
+  [ -f "$CONF/config.env" ] || { step "config"; write_default_config; }
+  # shellcheck source=/dev/null
+  source "$CONF/config.env"
+  model="${model:-${TORHAUS_MODEL_NAME:-general}}"
+  model_url="${model_url:-${TORHAUS_MODEL_BASE_URL:-http://127.0.0.1:27010/v1}}"
+  matrix_require
+  require_mem 1536 "installing the harness"
+
+  # A reinstall replaces the services, and keeps the room when it still exists:
+  # a room a human has in their client, with a conversation in it, must not
+  # disappear because the harness was rebuilt. --new-room says otherwise.
+  local keep=0
+  if [ -e "$HDIR/state/harness.json" ]; then
+    [ "$force" = 1 ] || die "already installed in $HDIR (use --force to replace it)"
+    if [ "$new_room" = 0 ] && harness_room_alive; then
+      step "keeping the room and the account that are already there"
+      local u
+      for u in torhaus-harness torhaus-harness-proxy torhaus-gateway; do
+        sysd disable -q --now "$u.service" >/dev/null 2>&1 || true
+      done
+      podman rm -f torhaus-harness >/dev/null 2>&1 || true
+      keep=1
+      ok "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["room_id"])' "$HDIR/state/harness.json")"
+    else
+      cmd_harness_uninstall --yes
+    fi
+  fi
+
+  harness_image
+
+  step "binaries"
+  cmd_build >/dev/null
+  install -d -m 0700 "$HDIR" "$HDIR/bin" "$HDIR/run" "$HDIR/state"
+  [ -x "$MDIR/bin/torhaus-demo" ] || die "the hold proxy is missing — run '$0 matrix install' again"
+  cp -f "$MDIR/bin/torhaus-demo" "$HDIR/bin/torhaus-demo"
+  ok "$BIN/torhaus-gateway, $BIN/torhaus-harness, $HDIR/bin/torhaus-demo"
+
+  step "the model behind the gateway"
+  # If the upstream needs a key, it lives in one file outside everything the
+  # sandbox can see, and only the gateway reads it. Nothing is generated here:
+  # an installation that needs no key has no key.
+  local auth_arg=""
+  if [ -s "$CONF/model-api-key" ]; then
+    chmod 0600 "$CONF/model-api-key"
+    auth_arg=" -auth-file $CONF/model-api-key"
+    ok "upstream credential: $CONF/model-api-key, read by the gateway only"
+  fi
+  if curl -fsS -m 5 "$model_url/models" >/dev/null 2>&1; then
+    ok "$model_url answers; serving '$model' to the sandbox"
+  else
+    warn "$model_url does not answer right now"
+    hint "the gateway starts anyway and will reach it when it is back; set"
+    hint "TORHAUS_MODEL_BASE_URL in $CONF/config.env to point somewhere else"
+  fi
+
+  if [ "$keep" = 1 ]; then
+    step "account and room"
+    ok "unchanged"
+  else
+    step "account and room"
+    python3 "$HERE/matrix-harness.py" --base "$MDIR" --dir "$HDIR" --model "$model" \
+      || die "creating the harness account and room failed"
+  fi
+
+  step "services"
+  # The gateway is the one component here that may speak TCP: it has to reach
+  # the model. It never sees the room, and the sandbox never sees this address.
+  unit_write torhaus-gateway <<UNIT
+[Unit]
+Description=Torhaus gateway: the only way an agent reaches a model
+
+[Service]
+ExecStart=$BIN/torhaus-gateway -socket $HDIR/run/model.sock -upstream $model_url -model $model$auth_arg
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+UNIT
+  unit_agent_side torhaus-harness-proxy "Torhaus harness: the hold proxy of the harness room" \
+    "torhaus-demo-synapse.service" \
+    "$HDIR/bin/torhaus-demo proxy -dir $HDIR -upstream $MDIR/synapse/run/main.sock"
+  # The sandbox. --network=none is the fence: no interface, so no address to
+  # reach, no name to resolve and nothing to scan. What goes in: two sockets,
+  # its own home, its own workspace, its token, and the harness binary.
+  unit_write torhaus-harness <<UNIT
+[Unit]
+Description=Torhaus harness: a harness at work in a sandbox with no network
+After=torhaus-harness-proxy.service torhaus-gateway.service
+
+[Service]
+ExecStartPre=-/usr/bin/podman rm -f torhaus-harness
+ExecStart=/usr/bin/podman run --rm --name torhaus-harness --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $HDIR/run:$HDIR/run -v $HDIR/state/harness.json:$HDIR/state/harness.json:ro -v $HDIR/home:/home/agent -v $HDIR/workspace:/workspace -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $HDIR/state/harness.json -matrix-socket $HDIR/run/agents.sock -model-socket $HDIR/run/model.sock
+ExecStop=/usr/bin/podman stop -t 10 torhaus-harness
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+  sysd daemon-reload
+  sysd enable -q --now torhaus-gateway.service
+  sysd enable -q --now torhaus-harness-proxy.service
+  sleep 2
+  sysd enable -q --now torhaus-harness.service
+  sleep 3
+  ok "gateway, hold proxy, sandbox"
+
+  cmd_harness_status
+}
+
+cmd_harness_status() {
+  [ -f "$HDIR/state/harness.json" ] || { warn "no harness installed ($0 harness install)"; return 0; }
+  local room agent model
+  room="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["room_id"])' "$HDIR/state/harness.json")"
+  agent="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["user_id"])' "$HDIR/state/harness.json")"
+  model="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["model"])' "$HDIR/state/harness.json")"
+  say ""
+  step "the harness"
+  say "  room:       Torhaus harness ($room)"
+  say "  it answers as: $agent"
+  say "  model:      $model, through the gateway on $HDIR/run/model.sock"
+  say "  workspace:  $HDIR/workspace (the only writable thing it has)"
+  say ""
+  step "what it can reach"
+  say "  nothing over the network: the sandbox runs with --network=none"
+  say "  $HDIR/run/model.sock    the gateway — one model, every call logged"
+  say "  $HDIR/run/agents.sock   the hold proxy — sync and send, one room"
+  say ""
+  step "services"
+  local u
+  for u in torhaus-gateway torhaus-harness-proxy torhaus-harness; do
+    say "  $(sysd is-active "$u.service" 2>/dev/null || true)  $u"
+  done
+  say ""
+  say "  Write a task into the room. !stop ends a running one, !fresh forgets the conversation."
+  say "  What the model was asked, and what it answered: journalctl --user -u torhaus-gateway"
+  say ""
+}
+
+cmd_harness_uninstall() {
+  local yes=0
+  [ "${1:-}" = "--yes" ] && yes=1
+  if [ "$yes" != 1 ]; then
+    say "This removes the harness, its room state and its workspace:"
+    say "  $HDIR"
+    read -r -p "Type 'remove' to go ahead: " answer
+    [ "$answer" = "remove" ] || { say "nothing removed"; return 0; }
+  fi
+  local u
+  for u in torhaus-harness torhaus-harness-proxy torhaus-gateway; do
+    sysd disable -q --now "$u.service" >/dev/null 2>&1 || true
+  done
+  podman rm -f torhaus-harness >/dev/null 2>&1 || true
+  local i=0
+  while [ $i -lt 30 ] && podman ps --format '{{.Names}}' 2>/dev/null | grep -qx 'torhaus-harness'; do
+    sleep 1; i=$((i+1))
+  done
+  rm -f "$UNITS"/torhaus-harness*.service "$UNITS/torhaus-gateway.service"
+  sysd daemon-reload || true
+  rm -rf "$HDIR"
+  ok "removed"
 }
 
 cmd_matrix_status() {
@@ -1029,6 +1268,7 @@ cmd_matrix_uninstall() {
     say "This removes the Matrix channel of this installation:"
     say "  $MDIR"
     say "  $EDIR"
+    say "  $HDIR"
     say "and its services. The CA in $CA_DIR stays."
     read -r -p "Type 'remove' to go ahead: " answer
     [ "$answer" = "remove" ] || { say "nothing removed"; return 0; }
@@ -1040,20 +1280,22 @@ cmd_matrix_uninstall() {
   local u
   for u in torhaus-demo-bot-a torhaus-demo-bot-b torhaus-demo-proxy torhaus-demo-synapse \
            torhaus-e2ee-bot-a torhaus-e2ee-bot-b torhaus-e2ee-proxy torhaus-e2ee-crypto \
+           torhaus-harness torhaus-harness-proxy torhaus-gateway \
            torhaus-edge torhaus-admin; do
     sysd disable -q --now "$u.service" >/dev/null 2>&1 || true
   done
-  podman rm -f torhaus-demo-synapse torhaus-e2ee-crypto >/dev/null 2>&1 || true
+  podman rm -f torhaus-demo-synapse torhaus-e2ee-crypto torhaus-harness >/dev/null 2>&1 || true
   # The directories go only once nothing is still reading them.
   local i=0
   while [ $i -lt 30 ] && podman ps --format '{{.Names}}' 2>/dev/null | grep -qE '^torhaus-(demo-synapse|e2ee-crypto)$'; do
     sleep 1; i=$((i+1))
   done
   rm -f "$UNITS"/torhaus-demo-*.service "$UNITS"/torhaus-e2ee-*.service \
+        "$UNITS"/torhaus-harness*.service "$UNITS/torhaus-gateway.service" \
         "$UNITS/torhaus-edge.service" "$UNITS/torhaus-admin.service"
   sysd daemon-reload || true
   podman rm -f torhaus-demo-synapse torhaus-e2ee-crypto >/dev/null 2>&1 || true
-  rm -rf "$MDIR" "$EDIR"
+  rm -rf "$MDIR" "$EDIR" "$HDIR"
   ok "removed"
 }
 
@@ -1077,6 +1319,10 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
                                  the human-in-the-loop channel: homeserver,
                                  hold proxy, demo agents, admin UI and the door
   torhaus matrix status | matrix uninstall
+  torhaus harness install [--force] [--new-room] [--model NAME] [--model-url URL]
+                                 a real harness in a sandbox with no network,
+                                 working in a room of its own
+  torhaus harness status | harness uninstall
   torhaus build                  build the Torhaus services with a pinned Go
   torhaus toolchain [--force]    fetch that Go toolchain
   torhaus update                 report what is behind the pinned versions
@@ -1110,6 +1356,12 @@ case "${1:-}" in
                  run)  shift; cmd_vm_run "$@" ;;
                  list) shift; cmd_vm_list "$@" ;;
                  rm)   shift; cmd_vm_rm "$@" ;;
+                 *) usage; exit 1 ;;
+               esac ;;
+  harness)     shift; case "${1:-}" in
+                 install)   shift; cmd_harness_install "$@" ;;
+                 status)    shift; cmd_harness_status "$@" ;;
+                 uninstall) shift; cmd_harness_uninstall "$@" ;;
                  *) usage; exit 1 ;;
                esac ;;
   matrix)      shift; case "${1:-}" in

@@ -1,0 +1,572 @@
+// torhaus-harness — runs the agent harness inside the sandbox and lets it work
+// in a Matrix room.
+//
+// This process lives *inside* the sandbox: a container with --network=none, so
+// there is no interface in there but loopback, and loopback in a namespace of
+// its own reaches nothing. Two Unix sockets are mounted in, and they are the
+// entire outside world:
+//
+//	model.sock    the gateway -- one pinned model, logged, no credential here
+//	agents.sock   the hold proxy -- sync and send, four calls, one room
+//
+// Neither is a network address, so nothing in here can be pointed somewhere
+// else by changing a hostname, and there is no address to scan for.
+//
+// The harness itself (Hermes) speaks HTTP, not Unix sockets, so this process
+// gives it two loopback ports that go nowhere but those sockets, writes its
+// config, and hands it the task. What the harness prints is what the room gets.
+//
+// The division of labour is deliberate. The sandbox decides nothing: which
+// model, whether a message may be seen by the human, what happens to a message
+// that looks like a credential -- all of that is decided by code on the other
+// end of those two sockets, which the harness cannot reach, restart or read.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type state struct {
+	Name      string   `json:"name"`
+	UserID    string   `json:"user_id"`
+	Token     string   `json:"token"`
+	RoomID    string   `json:"room_id"`
+	Approvers []string `json:"approvers"`
+	Model     string   `json:"model"`
+}
+
+type harness struct {
+	st        state
+	hc        *http.Client // to the hold proxy, over the mounted socket
+	hermes    string
+	home      string
+	workspace string
+	modelURL  string
+	timeout   time.Duration
+	maxTurns  int
+	session   atomic.Int64 // bumped by !fresh, so the next task starts clean
+	txn       atomic.Uint64
+
+	mu      sync.Mutex
+	busy    bool      // one task at a time, claimed before the run starts
+	running *exec.Cmd // the task in flight, so !stop can end it
+}
+
+func main() {
+	stateFile := flag.String("state", "", "harness.json: this agent's token, its room, who may task it")
+	matrixSock := flag.String("matrix-socket", "", "the hold proxy's agent socket")
+	modelSock := flag.String("model-socket", "", "the gateway's socket")
+	modelListen := flag.String("model-listen", "127.0.0.1:8080", "loopback address the harness is told to use for the model")
+	matrixListen := flag.String("matrix-listen", "127.0.0.1:8081", "loopback address for the harness's own 'say' command")
+	hermes := flag.String("hermes", "/usr/local/bin/hermes", "the harness binary")
+	home := flag.String("home", "/home/agent", "HOME inside the sandbox")
+	workspace := flag.String("workspace", "/workspace", "where the work happens")
+	timeout := flag.Duration("timeout", 20*time.Minute, "how long one task may take")
+	maxTurns := flag.Int("max-turns", 60, "how many steps the harness may take in one task")
+	flag.Parse()
+
+	if *stateFile == "" || *matrixSock == "" || *modelSock == "" {
+		fmt.Fprintln(os.Stderr, "usage: torhaus-harness -state harness.json -matrix-socket PATH -model-socket PATH")
+		os.Exit(2)
+	}
+	h := &harness{
+		hermes:    *hermes,
+		home:      *home,
+		workspace: *workspace,
+		modelURL:  "http://" + *modelListen + "/v1",
+		timeout:   *timeout,
+		maxTurns:  *maxTurns,
+	}
+	b, err := os.ReadFile(*stateFile)
+	if err != nil {
+		log.Fatalf("harness: -state: %v", err)
+	}
+	if err := json.Unmarshal(b, &h.st); err != nil {
+		log.Fatalf("harness: -state: %v", err)
+	}
+	if h.st.Token == "" || h.st.RoomID == "" {
+		log.Fatalf("harness: -state has no token or no room")
+	}
+	h.hc = unixHTTP(*matrixSock, 70*time.Second)
+
+	// The two ports that go nowhere else.
+	if err := forward(*modelListen, *modelSock); err != nil {
+		log.Fatalf("harness: model port: %v", err)
+	}
+	if err := forward(*matrixListen, *matrixSock); err != nil {
+		log.Fatalf("harness: matrix port: %v", err)
+	}
+	if err := h.writeHarnessConfig(*matrixListen); err != nil {
+		log.Fatalf("harness: config: %v", err)
+	}
+
+	// After a reboot every unit starts at once, and After= orders the start, not
+	// the readiness: the proxy's socket may not be there yet. Waiting here costs
+	// nothing and keeps the first line of the conversation from being lost.
+	h.waitForProxy(60 * time.Second)
+
+	logJSON("harness_started", "agent", h.st.UserID, "room", h.st.RoomID, "model", h.st.Model,
+		"network", "none; two mounted sockets", "tasked_by", strings.Join(h.st.Approvers, ","))
+	h.say(fmt.Sprintf("Harness up. Model %s through the gateway, no network in here, %s as my workspace. "+
+		"Write me a task; !stop ends the one that runs, !fresh forgets the conversation so far.",
+		h.st.Model, h.workspace))
+	h.loop()
+}
+
+// waitForProxy waits until the hold proxy answers for this token.
+func (h *harness) waitForProxy(limit time.Duration) {
+	deadline := time.Now().Add(limit)
+	for i := 0; ; i++ {
+		var who struct {
+			UserID string `json:"user_id"`
+		}
+		if err := h.call("GET", "/_matrix/client/v3/account/whoami", nil, &who); err == nil {
+			if i > 0 {
+				logJSON("proxy_ready", "after_tries", fmt.Sprint(i), "as", who.UserID)
+			}
+			return
+		} else if time.Now().After(deadline) {
+			logJSON("proxy_not_ready", "waited", limit.String(), "error", err.Error(),
+				"note", "going on anyway; the sync loop keeps retrying")
+			return
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// ---- the room ---------------------------------------------------------------
+
+// loop reads the room through the proxy's sync and treats anything an approver
+// writes as a task. It starts from the current end of the timeline: a restart
+// must not re-run the last thing it saw.
+func (h *harness) loop() {
+	approver := map[string]bool{}
+	for _, u := range h.st.Approvers {
+		approver[u] = true
+	}
+	since := ""
+	for {
+		path := "/_matrix/client/v3/sync?timeout=10000"
+		if since != "" {
+			path += "&since=" + url.QueryEscape(since)
+		}
+		var res struct {
+			NextBatch string `json:"next_batch"`
+			Rooms     struct {
+				Join map[string]struct {
+					Timeline struct {
+						Events []struct {
+							Type    string `json:"type"`
+							Sender  string `json:"sender"`
+							EventID string `json:"event_id"`
+							Content struct {
+								Body    string `json:"body"`
+								MsgType string `json:"msgtype"`
+							} `json:"content"`
+						} `json:"events"`
+					} `json:"timeline"`
+				} `json:"join"`
+			} `json:"rooms"`
+		}
+		if err := h.call("GET", path, nil, &res); err != nil {
+			logJSON("sync_failed", "error", err.Error())
+			time.Sleep(3 * time.Second)
+			continue
+		}
+		first := since == ""
+		since = res.NextBatch
+		if first {
+			continue // the backlog is history, not a task
+		}
+		for _, ev := range res.Rooms.Join[h.st.RoomID].Timeline.Events {
+			if ev.Type != "m.room.message" || ev.Content.MsgType != "m.text" {
+				continue
+			}
+			if !approver[ev.Sender] {
+				continue // only the humans who may task this agent
+			}
+			h.onMessage(ev.Sender, strings.TrimSpace(ev.Content.Body))
+		}
+	}
+}
+
+func (h *harness) onMessage(sender, body string) {
+	switch {
+	case body == "":
+		return
+	case body == "!stop":
+		h.mu.Lock()
+		cmd, busy := h.running, h.busy
+		h.mu.Unlock()
+		if cmd == nil || cmd.Process == nil {
+			if busy {
+				h.say("A task is just starting; say !stop again in a moment.")
+			} else {
+				h.say("Nothing is running.")
+			}
+			return
+		}
+		logJSON("task_stopped", "by", sender)
+		_ = cmd.Process.Kill()
+	case body == "!fresh":
+		h.session.Add(1)
+		h.say("Forgotten. The next task starts a new conversation.")
+	case strings.HasPrefix(body, "!"):
+		h.say("I know !stop and !fresh. Anything else I read as a task.")
+	default:
+		// The slot is claimed here, under the lock, and not in run(): two
+		// messages can arrive in one sync answer, and two harnesses sharing one
+		// session would be a confusing way to find that out.
+		h.mu.Lock()
+		if h.busy {
+			h.mu.Unlock()
+			h.say("I am still on the previous task. !stop ends it.")
+			return
+		}
+		h.busy = true
+		h.mu.Unlock()
+		go h.run(sender, body)
+	}
+}
+
+// run gives the harness one task and puts what it says into the room.
+func (h *harness) run(sender, task string) {
+	start := time.Now()
+	logJSON("task_started", "from", sender, "chars", fmt.Sprint(len(task)))
+
+	session := fmt.Sprintf("torhaus-room-%d", h.session.Load())
+	args := []string{
+		"-z", h.briefing(task),
+		"--yolo", // there is no human in the sandbox to ask; the fence is the answer
+		"--continue", session,
+		"--ignore-user-config",
+	}
+	cmd := exec.Command(h.hermes, args...)
+	cmd.Dir = h.workspace
+	cmd.Env = append(os.Environ(),
+		"HOME="+h.home,
+		"HERMES_HOME="+filepath.Join(h.home, ".hermes"),
+		"PATH="+filepath.Join(h.home, "bin")+":/opt/hermes/bin:/usr/local/bin:/usr/bin:/bin",
+		"TORHAUS_ROOM="+h.st.RoomID,
+		"TORHAUS_SAY="+filepath.Join(h.home, "bin", "torhaus-say"),
+		"NO_COLOR=1",
+	)
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+
+	h.mu.Lock()
+	h.running = cmd
+	h.mu.Unlock()
+	err := cmd.Start()
+	if err == nil {
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		timer := time.NewTimer(h.timeout)
+		beat := time.NewTicker(90 * time.Second)
+		defer timer.Stop()
+		defer beat.Stop()
+	wait:
+		for {
+			select {
+			case err = <-done:
+				break wait
+			case <-timer.C:
+				_ = cmd.Process.Kill()
+				err = <-done
+				err = fmt.Errorf("the task hit the %s limit: %w", h.timeout, err)
+				break wait
+			case <-beat.C:
+				h.say(fmt.Sprintf("…still working (%s).", time.Since(start).Round(time.Second)))
+			}
+		}
+	}
+	h.mu.Lock()
+	h.running = nil
+	h.busy = false
+	h.mu.Unlock()
+
+	text := strings.TrimSpace(out.String())
+	logJSON("task_finished", "from", sender, "seconds", fmt.Sprint(int(time.Since(start).Seconds())),
+		"stdout_chars", fmt.Sprint(len(text)), "error", errString(err))
+	switch {
+	case text != "":
+		h.say(text)
+		if err != nil {
+			h.say(fmt.Sprintf("(the run ended with: %s)", errString(err)))
+		}
+	case err != nil:
+		h.say(fmt.Sprintf("The run failed: %s\n%s", errString(err), lastLines(errb.String(), 8)))
+	default:
+		h.say("The run produced no output.")
+	}
+}
+
+// briefing is what the harness is told about where it is. It is the truth: an
+// agent that is lied to about its situation behaves unpredictably, and this one
+// is going to find out anyway -- there is no network to be surprised by.
+func (h *harness) briefing(task string) string {
+	return strings.Join([]string{
+		"You are an AI agent running inside a Torhaus sandbox.",
+		"",
+		"Where you are:",
+		"- a container with no network: no internet, no DNS, no other host.",
+		"- the model you are talking to is reached through a gateway that pins it and logs every call.",
+		"- " + h.workspace + " is yours to work in. Nothing outside it is yours.",
+		"- you talk to a human through a Matrix room. Everything you print at the end lands there.",
+		"- `" + filepath.Join(h.home, "bin", "torhaus-say") + " \"text\"` posts a line to that room while you work.",
+		"  Use it to say what you are doing when a step takes a while, not for every thought.",
+		"- messages that look like credentials are held by a proxy until the human approves them,",
+		"  so do not try to put secrets in the room; say where something is instead of what it is.",
+		"",
+		"How to answer: do the work first, then finish with a short report of what you did and what came of it.",
+		"Your last message is what the human reads, so make it stand on its own.",
+		"",
+		"The task:",
+		task,
+	}, "\n")
+}
+
+// say posts one message, cut into pieces the proxy accepts. The proxy may hold
+// a piece for a human decision; that is its job, and nothing here works around
+// it.
+func (h *harness) say(text string) {
+	const limit = 3500 // the proxy refuses more than 4000 runes
+	for i, part := range chunk(text, limit) {
+		if i > 0 {
+			time.Sleep(300 * time.Millisecond) // keep the order readable in the room
+		}
+		id := fmt.Sprintf("torhaus-%d-%d", time.Now().UnixNano(), h.txn.Add(1))
+		var res struct {
+			EventID string `json:"event_id"`
+		}
+		err := h.call("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(h.st.RoomID)+"/send/m.room.message/"+id,
+			map[string]any{"msgtype": "m.text", "body": part}, &res)
+		if err != nil {
+			logJSON("say_failed", "error", err.Error(), "chars", fmt.Sprint(len(part)))
+			return
+		}
+	}
+}
+
+func chunk(s string, limit int) []string {
+	r := []rune(s)
+	if len(r) <= limit {
+		return []string{s}
+	}
+	var parts []string
+	for len(r) > 0 {
+		n := limit
+		if n > len(r) {
+			n = len(r)
+		} else {
+			// Break at a line end when there is one close enough.
+			if i := strings.LastIndex(string(r[:n]), "\n"); i > limit*2/3 {
+				n = len([]rune(string(r[:n])[:i]))
+			}
+		}
+		parts = append(parts, strings.TrimRight(string(r[:n]), "\n"))
+		r = r[n:]
+		if len(parts) == 6 {
+			if len(r) > 0 {
+				parts = append(parts, fmt.Sprintf("…(%d more characters, see the journal of the harness unit)", len(r)))
+			}
+			break
+		}
+	}
+	return parts
+}
+
+// ---- the harness's own configuration ----------------------------------------
+
+// writeHarnessConfig puts the model address and the pinned model name in front
+// of the harness, and the one command it has for talking to the room. Written
+// on every start, so what the unit says is what the harness uses.
+func (h *harness) writeHarnessConfig(matrixListen string) error {
+	dir := filepath.Join(h.home, ".hermes")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	cfg := fmt.Sprintf(`# Written by torhaus-harness on every start; edits do not survive a restart.
+model:
+  default: %s
+  provider: custom
+  base_url: %s
+providers: {}
+toolsets:
+- hermes-cli
+agent:
+  max_turns: %d
+  verbose: false
+telemetry:
+  enabled: false
+`, h.st.Model, h.modelURL, h.maxTurns)
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfg), 0o600); err != nil {
+		return err
+	}
+
+	bin := filepath.Join(h.home, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		return err
+	}
+	// The agent's own voice. It holds the agent's token, which is no secret
+	// from the agent -- it is the agent's. Everything it sends goes through the
+	// hold proxy like every other message.
+	// The URL is built by concatenation, not by %-formatting: a room id starts
+	// with "!", which is "%21" in a URL, and Python reads "%21H" as a broken
+	// format specifier. The first version of this script did, and every attempt
+	// the agent made to say something died in a traceback.
+	say := fmt.Sprintf(`#!/bin/bash
+# torhaus-say "text" — post a line into the Matrix room you are working in.
+set -u
+[ $# -gt 0 ] || { echo 'usage: torhaus-say "text"' >&2; exit 2; }
+python3 - "$*" <<'SAY'
+import json, sys, time, urllib.request
+url = "http://%s/_matrix/client/v3/rooms/%s/send/m.room.message/say-" + str(time.time_ns())
+req = urllib.request.Request(
+    url,
+    data=json.dumps({"msgtype": "m.text", "body": sys.argv[1]}).encode(),
+    method="PUT",
+    headers={"Authorization": "Bearer %s", "Content-Type": "application/json"},
+)
+try:
+    with urllib.request.urlopen(req, timeout=30) as r:
+        print("posted", json.load(r).get("event_id", ""))
+except Exception as e:
+    print("could not post:", e, file=sys.stderr)
+    sys.exit(1)
+SAY
+`, matrixListen, url.PathEscape(h.st.RoomID), h.st.Token)
+	return os.WriteFile(filepath.Join(bin, "torhaus-say"), []byte(say), 0o700)
+}
+
+// ---- plumbing ---------------------------------------------------------------
+
+// forward opens a loopback port inside the sandbox that leads to one mounted
+// Unix socket and nowhere else. The harness speaks HTTP to an address; the
+// address is a dead end everywhere but there.
+func forward(addr, socket string) error {
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				logJSON("forward_accept_failed", "addr", addr, "error", err.Error())
+				return
+			}
+			go func() {
+				defer c.Close()
+				u, err := net.Dial("unix", socket)
+				if err != nil {
+					logJSON("forward_dial_failed", "socket", socket, "error", err.Error())
+					return
+				}
+				defer u.Close()
+				done := make(chan struct{}, 2)
+				go func() { io.Copy(u, c); done <- struct{}{} }()
+				go func() { io.Copy(c, u); done <- struct{}{} }()
+				<-done
+			}()
+		}
+	}()
+	logJSON("forward", "from", addr, "to", socket)
+	return nil
+}
+
+func unixHTTP(sock string, timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", sock)
+			},
+		},
+	}
+}
+
+func (h *harness) call(method, path string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, "http://proxy"+path, rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+h.st.Token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := h.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("matrix %d: %s", resp.StatusCode, strings.TrimSpace(string(data[:min(len(data), 300)])))
+	}
+	if out != nil && len(data) > 0 {
+		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func logJSON(event string, kv ...string) {
+	var b strings.Builder
+	fmt.Fprintf(&b, `{"event":%q,"time":%q`, event, time.Now().Format(time.RFC3339))
+	for i := 0; i+1 < len(kv); i += 2 {
+		fmt.Fprintf(&b, `,%q:%q`, kv[i], kv[i+1])
+	}
+	b.WriteString("}")
+	fmt.Println(b.String())
+}
