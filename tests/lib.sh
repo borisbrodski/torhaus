@@ -50,7 +50,7 @@ deliver_source() {
       if [ -x "$rel/torhaus-e2ee" ]; then
         ssh -o BatchMode=yes "$TEST_USER@$TEST_HOST" \
           'mkdir -p ~/torhaus/poc/matrix-e2ee/target/release' >/dev/null 2>&1
-        rsync -a "$rel/torhaus-e2ee" "$rel/recovery" \
+        rsync -a "$rel/torhaus-e2ee" "$rel/recovery" "$rel/readcheck" \
           "$TEST_USER@$TEST_HOST:torhaus/poc/matrix-e2ee/target/release/" >/dev/null 2>&1
       fi
       ;;

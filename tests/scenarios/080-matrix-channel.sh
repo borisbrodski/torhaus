@@ -73,7 +73,36 @@ assert_contains "and that is what the units say" "$out" "RestrictAddressFamilies
 head1 "agents can actually work in it"
 out="$(as_user "$X timeout 420 python3 poc/matrix-hold/deploy/selftest-remote.py 2>&1 | tail -3")"
 assert_contains "the hold works in the plain rooms" "$out" "ALL OK"
-out="$(as_user "$X timeout 600 python3 poc/matrix-e2ee/deploy/selftest-e2ee.py 2>&1 | tail -3")"
-assert_contains "and in the encrypted ones, where nobody in the sandbox holds a key" "$out" "ALL OK"
+
+# The encrypted run is watched by a client that signs in first and stays, the
+# way a person's Element does. A megolm key goes to the devices that exist when
+# a message is sent, so a device that arrives later shows grey boxes for ever.
+# Everything else about the encrypted path can be right while this is wrong,
+# which is why it is asserted from the human's side, not the server's.
+#
+# Watcher and conversation share one session on purpose: a client left behind
+# by a closed ssh session keeps syncing but stops being served new events,
+# which cost an hour to find and says nothing about Torhaus.
+if as_user "test -x poc/matrix-e2ee/target/release/readcheck" >/dev/null 2>&1; then
+  out="$(as_user "$X cd ~/torhaus
+    ./poc/matrix-e2ee/target/release/readcheck -socket ~/torhaus-demo/synapse/run/main.sock \
+      -user boris -password \$(cat ~/torhaus-demo/secrets/human-password.txt) \
+      -state ~/torhaus-e2ee/state/setup.json -wait 300 -expect 'Step 5' \
+      >/tmp/readcheck.json 2>/tmp/readcheck.err &
+    watcher=\$!
+    sleep 10
+    timeout 600 python3 poc/matrix-e2ee/deploy/selftest-e2ee.py 2>&1 | tail -2
+    wait \$watcher
+    echo '--- the human client:'; cat /tmp/readcheck.json")"
+  assert_contains "the hold works in the encrypted rooms, where nobody in the sandbox holds a key" "$out" "ALL OK"
+  head1 "and the human can read what the agents wrote"
+  assert_contains "the human's own device decrypted it"     "$out" '"found_expected":true'
+  assert_contains "nothing arrived as an undecryptable box" "$out" '"undecryptable":0'
+  assert_missing  "and it was not reading an empty room"    "$out" '"decrypted":0'
+else
+  out="$(as_user "$X timeout 600 python3 poc/matrix-e2ee/deploy/selftest-e2ee.py 2>&1 | tail -3")"
+  assert_contains "the hold works in the encrypted rooms, where nobody in the sandbox holds a key" "$out" "ALL OK"
+  skip "the human-side read check needs poc/matrix-e2ee/target/release/readcheck (cargo build --release)"
+fi
 
 scenario_result
