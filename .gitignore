@@ -15,3 +15,7 @@ tls/
 .DS_Store
 *.swp
 *~
+
+# built artefacts of the admin UI
+ui/admin/node_modules/
+ui/admin/dist/

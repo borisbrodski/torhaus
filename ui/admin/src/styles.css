@@ -1,0 +1,95 @@
+:root {
+  --navy-950: #04070e;
+  --navy-900: #070c17;
+  --navy-800: #0d1526;
+  --line: #1c2a44;
+  --blue-400: #35bdf6;
+  --blue-500: #1a9bff;
+  --ink: #e9f1fb;
+  --muted: #8da3c2;
+  --warn: #fbbf24;
+  --bad: #f87171;
+  --ok: #4ade80;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--navy-950); color: var(--ink); font-family: var(--sans); font-size: 15px; }
+
+.app { display: flex; flex-direction: column; height: 100%; }
+
+header {
+  display: flex; align-items: center; gap: 1.5rem; padding: .8rem 1.2rem;
+  border-bottom: 1px solid var(--line); background: rgba(7,12,23,.9);
+}
+.brand { font-weight: 650; letter-spacing: -.02em; }
+.brand b { color: var(--blue-400); }
+.brand .sep { color: var(--muted); margin: 0 .3rem; }
+.where { color: var(--muted); font-family: var(--mono); font-size: .8rem; }
+.where .err { color: var(--bad); }
+.counters { margin-left: auto; display: flex; gap: 1.6rem; }
+.counter { display: flex; flex-direction: column; align-items: flex-end; }
+.counter .n { font-size: 1.25rem; font-weight: 650; line-height: 1; }
+.counter .l { font-family: var(--mono); font-size: .66rem; letter-spacing: .12em;
+              text-transform: uppercase; color: var(--muted); margin-top: .25rem; }
+.counter.warn .n { color: var(--warn); }
+.counter.bad .n { color: var(--bad); }
+.counter.ok .n { color: var(--ok); }
+
+main { flex: 1; display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
+.canvas { min-height: 0; }
+.react-flow { background: var(--navy-950); }
+
+aside {
+  border-left: 1px solid var(--line); background: var(--navy-900);
+  padding: 1.1rem; overflow-y: auto;
+}
+aside h2 { margin: 0 0 .2rem; font-size: 1rem; }
+.muted { color: var(--muted); font-size: .85rem; }
+.fact { display: flex; justify-content: space-between; gap: 1rem; font-size: .85rem; border-bottom: 1px solid var(--line); padding: .4rem 0; }
+.fact span { color: var(--muted); }
+.fact code { font-family: var(--mono); font-size: .78rem; }
+aside button {
+  margin-top: 1rem; background: rgba(255,255,255,.05); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px; padding: .4rem .8rem; cursor: pointer;
+}
+aside button:hover { border-color: #294063; }
+
+.events { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: .6rem; }
+.ev { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .7rem; background: var(--navy-800); }
+.ev-head { display: flex; justify-content: space-between; align-items: baseline; }
+.ev-kind { font-family: var(--mono); font-size: .68rem; letter-spacing: .1em; text-transform: uppercase; }
+.ev-held .ev-kind { color: var(--warn); }
+.ev-approved .ev-kind { color: var(--ok); }
+.ev-rejected .ev-kind { color: var(--bad); }
+.ev-when { color: var(--muted); font-size: .72rem; }
+.ev-who { font-size: .85rem; margin-top: .2rem; }
+.ev-reason { color: var(--muted); font-size: .78rem; margin-top: .15rem; }
+
+/* nodes */
+.node {
+  min-width: 190px; border-radius: 12px; padding: .7rem .8rem;
+  background: linear-gradient(180deg, rgba(20,32,53,.95), rgba(10,16,32,.95));
+  border: 1px solid var(--line); color: var(--ink);
+}
+.node-kind { font-family: var(--mono); font-size: .62rem; letter-spacing: .14em;
+             text-transform: uppercase; color: var(--muted); }
+.node-label { font-weight: 600; margin-top: .15rem; }
+.node-detail { color: var(--muted); font-size: .75rem; margin-top: .25rem; line-height: 1.35; }
+.node-state { display: flex; align-items: center; gap: .4rem; margin-top: .5rem;
+              font-family: var(--mono); font-size: .66rem; color: var(--muted); }
+.node-state .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.state-up .dot { background: var(--ok); }
+.state-failed .dot { background: var(--bad); }
+.state-down .dot { background: var(--warn); }
+
+.node-human { border-color: #2f4a6e; }
+.node-door  { border-color: var(--blue-500); box-shadow: 0 0 0 1px rgba(26,155,255,.25), 0 10px 30px -18px rgba(26,155,255,.8); }
+.node-agent { border-color: #4b3a6a; }
+.node-vm    { border-color: #3a5a4a; }
+.node-outside { border-style: dashed; }
+
+.react-flow__controls button { background: var(--navy-800); border-bottom: 1px solid var(--line); color: var(--ink); fill: var(--ink); }
+.react-flow__minimap { background: var(--navy-900); border: 1px solid var(--line); border-radius: 8px; }

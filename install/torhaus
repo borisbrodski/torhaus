@@ -445,11 +445,11 @@ cmd_build() {
   install -d -m 0700 "$BIN"
   require_mem 2048 "building the Torhaus services"
   local what
-  for what in torhaus-edge; do
+  for what in torhaus-edge torhaus-admin; do
     [ -d "$REPO/cmd/$what" ] || continue
     step "building $what"
-    ( cd "$REPO/cmd/$what" && CGO_ENABLED=0 GOFLAGS=-mod=mod GOCACHE="$CACHE/go-build" \
-        "$go" build -trimpath -o "$BIN/$what" . ) || die "building $what failed"
+    ( cd "$REPO" && CGO_ENABLED=0 GOFLAGS=-mod=mod GOCACHE="$CACHE/go-build" \
+        "$go" build -trimpath -o "$BIN/$what" "./cmd/$what" ) || die "building $what failed"
     ok "$BIN/$what"
   done
 }

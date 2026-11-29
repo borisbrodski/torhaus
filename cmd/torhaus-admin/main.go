@@ -1,0 +1,353 @@
+// torhaus-admin — the installation's own view of itself.
+//
+// It serves one small API and the static files of the admin UI, over TLS with
+// a client certificate required: inside the installation nothing talks to
+// anything anonymously. Humans reach it through the edge, which presents the
+// "from outside" certificate on their behalf.
+//
+// It reads; it does not act. Everything here comes from files the other
+// components already write — the hold state, the certificate directory, the
+// images and VMs on disk. A read-only view is a safe thing to expose first,
+// and it is what tells us whether the picture is the right picture before we
+// give it buttons.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"math/big"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"torhaus/internal/mtls"
+)
+
+type node struct {
+	ID     string            `json:"id"`
+	Kind   string            `json:"kind"` // human | door | service | agent | vm | outside
+	Label  string            `json:"label"`
+	State  string            `json:"state"` // up | down | unknown | planned
+	Detail string            `json:"detail,omitempty"`
+	Facts  map[string]string `json:"facts,omitempty"`
+}
+
+type link struct {
+	ID       string `json:"id"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	Label    string `json:"label,omitempty"`
+	Kind     string `json:"kind"` // mtls | plain | internal | blocked
+	Messages int    `json:"messages,omitempty"`
+	Held     int    `json:"held,omitempty"`
+}
+
+type event struct {
+	At     time.Time `json:"at"`
+	Kind   string    `json:"kind"` // held | approved | rejected | passed
+	Who    string    `json:"who"`
+	Text   string    `json:"text"`
+	Reason string    `json:"reason,omitempty"`
+	Room   string    `json:"room,omitempty"`
+	ID     string    `json:"id,omitempty"`
+}
+
+type snapshot struct {
+	Installation string         `json:"installation"`
+	TakenAt      time.Time      `json:"taken_at"`
+	Nodes        []node         `json:"nodes"`
+	Links        []link         `json:"links"`
+	Events       []event        `json:"events"`
+	Counts       map[string]int `json:"counts"`
+}
+
+var (
+	home    = os.Getenv("HOME")
+	dataDir = filepath.Join(home, ".local/share/torhaus")
+	demoDir = filepath.Join(home, "torhaus-demo")
+)
+
+func main() {
+	listen := flag.String("listen", "127.0.0.1:18443", "address to listen on")
+	base := flag.String("base-path", "/admin", "path this service is reached under")
+	static := flag.String("static", "", "directory with the built UI")
+	certFile := flag.String("tls-cert", "", "server certificate from the installation's CA")
+	keyFile := flag.String("tls-key", "", "key for -tls-cert")
+	caFile := flag.String("tls-ca", "", "the installation's CA")
+	revoked := flag.String("tls-revoked", "", "file of revoked serial numbers")
+	flag.Parse()
+
+	prefix := strings.TrimSuffix(*base, "/")
+	mux := http.NewServeMux()
+	mux.HandleFunc(prefix+"/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, collect())
+	})
+	mux.HandleFunc(prefix+"/api/health", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]any{"ok": true, "time": time.Now()})
+	})
+	if *static != "" {
+		fs := http.FileServer(http.Dir(*static))
+		mux.Handle(prefix+"/", http.StripPrefix(prefix+"/", spa(fs, *static)))
+	}
+
+	logEvent("admin_started", "listen", *listen, "base", prefix, "static", *static)
+
+	if *caFile == "" {
+		// Only for looking at it on a laptop while building it.
+		logEvent("admin_insecure", "note", "no -tls-ca: serving plain HTTP, for development only")
+		log.Fatal(http.ListenAndServe(*listen, mux))
+	}
+	cfg, err := mtls.Server(*certFile, *keyFile, *caFile, *revoked, func(cn string, serial *big.Int) {
+		logEvent("admin_client", "cn", cn, "serial", serial.String())
+	})
+	if err != nil {
+		log.Fatalf("admin: %v", err)
+	}
+	srv := &http.Server{Addr: *listen, Handler: mux, TLSConfig: cfg, ReadHeaderTimeout: 20 * time.Second}
+	log.Fatal(srv.ListenAndServeTLS("", ""))
+}
+
+// spa serves index.html for paths the bundle owns, so a reload of a deep link
+// does not 404.
+func spa(fs http.Handler, dir string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := filepath.Join(dir, filepath.Clean("/"+r.URL.Path))
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			fs.ServeHTTP(w, r)
+			return
+		}
+		http.ServeFile(w, r, filepath.Join(dir, "index.html"))
+	})
+}
+
+// ---- collecting the picture ---------------------------------------------------
+
+func collect() snapshot {
+	s := snapshot{
+		Installation: filepath.Base(home),
+		TakenAt:      time.Now(),
+		Counts:       map[string]int{},
+	}
+
+	units := systemdUnits()
+	add := func(n node) { s.Nodes = append(s.Nodes, n) }
+
+	add(node{ID: "human", Kind: "human", Label: "Human", State: "up",
+		Detail: "Element, through the door"})
+	add(node{ID: "edge", Kind: "door", Label: "Edge", State: unitState(units, "torhaus-edge.service"),
+		Detail: "presents edge-from-outside"})
+
+	// The Matrix side, if this installation has it.
+	setup := readJSON(filepath.Join(demoDir, "state", "setup.json"))
+	proxyState := readJSON(filepath.Join(demoDir, "state", "proxy.json"))
+	if setup != nil {
+		add(node{ID: "matrix-proxy", Kind: "service", Label: "Matrix proxy",
+			State:  unitState(units, "torhaus-demo-proxy.service"),
+			Detail: "holds flagged messages", Facts: map[string]string{
+				"server": str(setup["server_name"]),
+			}})
+		add(node{ID: "synapse", Kind: "service", Label: "Synapse",
+			State:  unitState(units, "torhaus-demo-synapse.service"),
+			Detail: "no network device, unix socket only"})
+		if agents, ok := setup["agents"].(map[string]any); ok {
+			names := make([]string, 0, len(agents))
+			for k := range agents {
+				names = append(names, k)
+			}
+			sort.Strings(names)
+			for _, k := range names {
+				a, _ := agents[k].(map[string]any)
+				add(node{ID: "agent-" + k, Kind: "agent", Label: "agent-" + k, State: unitState(units, "torhaus-demo-bot-"+k+".service"),
+					Detail: str(a["user_id"])})
+			}
+		}
+	}
+
+	// The microVMs this installation has built.
+	for _, vm := range dirsIn(filepath.Join(dataDir, "vms")) {
+		add(node{ID: "vm-" + vm, Kind: "vm", Label: "VM " + vm, State: "down",
+			Detail: "firecracker, no network device"})
+	}
+	for _, img := range filesIn(filepath.Join(dataDir, "images"), ".ext4") {
+		s.Counts["images"]++
+		_ = img
+	}
+
+	add(node{ID: "model", Kind: "outside", Label: "Model", State: "unknown",
+		Detail: "reached by the gateway only"})
+
+	// What the hold has done so far.
+	held, approved, rejected := 0, 0, 0
+	if proxyState != nil {
+		if hm, ok := proxyState["held"].(map[string]any); ok {
+			type ev struct {
+				t time.Time
+				e event
+			}
+			var evs []ev
+			for id, raw := range hm {
+				m, _ := raw.(map[string]any)
+				state := str(m["state"])
+				switch state {
+				case "held":
+					held++
+				case "approved":
+					approved++
+				case "rejected":
+					rejected++
+				}
+				at, _ := time.Parse(time.RFC3339, str(m["at"]))
+				evs = append(evs, ev{at, event{
+					At: at, Kind: state, Who: str(m["sender"]),
+					Reason: str(m["reason"]), Room: str(m["room_id"]), ID: id,
+					Text: str(m["rule"]),
+				}})
+			}
+			sort.Slice(evs, func(i, j int) bool { return evs[i].t.After(evs[j].t) })
+			for i, e := range evs {
+				if i >= 50 {
+					break
+				}
+				s.Events = append(s.Events, e.e)
+			}
+		}
+	}
+	s.Counts["held"] = held
+	s.Counts["approved"] = approved
+	s.Counts["rejected"] = rejected
+	s.Counts["certificates"] = len(dirsIn(filepath.Join(dataDir, "ca", "clients")))
+	s.Counts["revoked"] = countLines(filepath.Join(dataDir, "ca", "revoked"))
+
+	link1 := func(l link) { s.Links = append(s.Links, l) }
+	link1(link{ID: "human-edge", From: "human", To: "edge", Kind: "plain", Label: "no certificate needed"})
+	if setup != nil {
+		link1(link{ID: "edge-matrix", From: "edge", To: "matrix-proxy", Kind: "mtls", Label: "edge-from-outside"})
+		link1(link{ID: "matrix-synapse", From: "matrix-proxy", To: "synapse", Kind: "internal", Label: "unix socket"})
+		if agents, ok := setup["agents"].(map[string]any); ok {
+			for k := range agents {
+				link1(link{ID: "agent-" + k + "-proxy", From: "agent-" + k, To: "matrix-proxy",
+					Kind: "internal", Label: "filtered sync", Held: held})
+			}
+		}
+	}
+	for _, vm := range dirsIn(filepath.Join(dataDir, "vms")) {
+		link1(link{ID: "vm-" + vm + "-model", From: "vm-" + vm, To: "model", Kind: "blocked",
+			Label: "no network device yet"})
+	}
+	return s
+}
+
+func systemdUnits() map[string]string {
+	out := map[string]string{}
+	cmd := exec.Command("systemctl", "--user", "list-units", "torhaus-*", "--all", "--no-legend", "--plain", "--no-pager")
+	b, err := cmd.Output()
+	if err != nil {
+		return out
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 4 {
+			out[f[0]] = f[2] // active / inactive / failed
+		}
+	}
+	return out
+}
+
+func unitState(units map[string]string, unit string) string {
+	switch units[unit] {
+	case "active":
+		return "up"
+	case "":
+		return "unknown"
+	case "failed":
+		return "failed"
+	default:
+		return "down"
+	}
+}
+
+// ---- small helpers ------------------------------------------------------------
+
+func readJSON(path string) map[string]any {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var m map[string]any
+	if json.Unmarshal(b, &m) != nil {
+		return nil
+	}
+	return m
+}
+
+func dirsIn(path string) []string {
+	var out []string
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func filesIn(path, suffix string) []string {
+	var out []string
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), suffix) {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+func countLines(path string) int {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.TrimSpace(l) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+func str(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", " ")
+	_ = enc.Encode(v)
+}
+
+func logEvent(event string, kv ...string) {
+	var b strings.Builder
+	fmt.Fprintf(&b, `{"event":%q,"time":%q`, event, time.Now().Format(time.RFC3339))
+	for i := 0; i+1 < len(kv); i += 2 {
+		fmt.Fprintf(&b, `,%q:%q`, kv[i], kv[i+1])
+	}
+	b.WriteString("}")
+	fmt.Println(b.String())
+}
