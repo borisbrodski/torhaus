@@ -1,0 +1,48 @@
+#!/bin/bash
+# Can an agent actually work in here?
+#
+# Not "is the file present" — each check does the thing: the harness reports
+# itself, a workspace write survives a read, git makes a commit, the
+# interpreter runs. Printed as one line per check plus a verdict line the test
+# framework greps for.
+set -u
+fails=0
+
+check() {  # description command...
+  local what="$1"; shift
+  if out=$("$@" 2>&1); then
+    echo "  ok    $what${out:+ — ${out%%$'\n'*}}"
+  else
+    echo "  FAIL  $what — ${out%%$'\n'*}"
+    fails=$((fails+1))
+  fi
+}
+
+echo "agent self-check"
+check "the harness answers"        bash -c 'hermes --version | head -1'
+check "python runs"                bash -c 'python3 -c "print(\"python\", __import__(\"sys\").version.split()[0])"'
+check "node runs"                  bash -c 'node -e "console.log(\"node\", process.version)"'
+check "ripgrep runs"               bash -c 'rg --version | head -1'
+check "the workspace is writable"  bash -c 'echo hello > /workspace/.probe && grep -q hello /workspace/.probe && rm -f /workspace/.probe && echo "/workspace"'
+check "git can make a commit"      bash -c '
+  set -e
+  d=$(mktemp -d); cd "$d"
+  git init -q .
+  git config user.email a@b; git config user.name agent
+  echo x > f; git add f; git commit -qm t
+  git log --oneline | head -1
+  cd /; rm -rf "$d"'
+check "the harness has its config"  bash -c 'test -f /etc/torhaus/hermes-config.yaml && echo /etc/torhaus/hermes-config.yaml'
+check "no credentials were baked in" bash -c '
+  if grep -rlsIE "syt_[A-Za-z0-9]{20}|-----BEGIN (RSA |EC )?PRIVATE KEY" /etc /opt /home 2>/dev/null | head -1 | grep -q .; then
+    echo "found something that looks like a credential"; exit 1
+  fi
+  echo "none found"'
+
+echo
+if [ "$fails" = 0 ]; then
+  echo "TORHAUS-CHECK: ok"
+else
+  echo "TORHAUS-CHECK: $fails failed"
+fi
+[ "$fails" = 0 ]

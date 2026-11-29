@@ -1,0 +1,82 @@
+# Shared helpers for the Torhaus test scenarios.
+#
+# A scenario is a plain shell script that runs commands in a throw-away
+# installation and makes assertions about what came back. Nothing here knows
+# about a particular scenario, and no scenario talks to anything but its own
+# test user.
+
+set -uo pipefail
+
+: "${TEST_USER:?lib.sh needs TEST_USER}"
+: "${TEST_LOG:?lib.sh needs TEST_LOG}"
+TEST_HOST="${TEST_HOST:-localhost}"
+TEST_CHECKOUT="${TEST_CHECKOUT:-/home/$TEST_USER/torhaus}"
+
+_t_pass=0
+_t_fail=0
+
+if [ -t 1 ]; then _G=$'\e[32m'; _R=$'\e[31m'; _Y=$'\e[33m'; _B=$'\e[1m'; _N=$'\e[0m'
+else _G=""; _R=""; _Y=""; _B=""; _N=""; fi
+
+log()  { printf '%s\n' "$*" | tee -a "$TEST_LOG" >/dev/null; }
+say()  { printf '%s\n' "$*"; log "$*"; }
+head1(){ printf '\n%s%s%s\n' "$_B" "$*" "$_N"; log ""; log "== $*"; }
+
+pass() { _t_pass=$((_t_pass+1)); printf '  %sok%s   %s\n' "$_G" "$_N" "$1"; log "ok   $1"; }
+fail() { _t_fail=$((_t_fail+1)); printf '  %sFAIL%s %s\n' "$_R" "$_N" "$1"; log "FAIL $1"; [ -n "${2:-}" ] && printf '       %s\n' "$2" && log "     $2"; }
+skip() { printf '  %sskip%s %s\n' "$_Y" "$_N" "$1"; log "skip $1"; }
+
+# Run a command inside the installation, as its own user. Everything a
+# scenario does goes through here, so a scenario can never touch the host by
+# accident.
+as_user() {
+  ssh -o BatchMode=yes -o ConnectTimeout=10 "$TEST_USER@$TEST_HOST" \
+    "cd '$TEST_CHECKOUT' 2>/dev/null || cd ~; $*" 2>&1
+}
+
+torhaus() { as_user "./install/torhaus $*"; }
+
+# --- assertions ---------------------------------------------------------------
+
+assert_ok() {       # description command...
+  local what="$1"; shift
+  local out rc
+  out="$(as_user "$@")"; rc=$?
+  if [ $rc -eq 0 ]; then pass "$what"; else fail "$what" "exit $rc: $(printf '%s' "$out" | tail -3 | tr '\n' ' ')"; fi
+  printf '%s' "$out" >> "$TEST_LOG"
+}
+
+assert_fails() {    # description command...   (the command MUST fail)
+  local what="$1"; shift
+  local out rc
+  out="$(as_user "$@")"; rc=$?
+  if [ $rc -ne 0 ]; then pass "$what"; else fail "$what" "it succeeded, which it must not"; fi
+  printf '%s' "$out" >> "$TEST_LOG"
+}
+
+assert_contains() { # description haystack needle
+  local what="$1" hay="$2" needle="$3"
+  case "$hay" in
+    *"$needle"*) pass "$what" ;;
+    *) fail "$what" "did not contain: $needle" ;;
+  esac
+}
+
+assert_missing() {  # description haystack needle   (needle must NOT appear)
+  local what="$1" hay="$2" needle="$3"
+  case "$hay" in
+    *"$needle"*) fail "$what" "found what must not be there: $needle" ;;
+    *) pass "$what" ;;
+  esac
+}
+
+assert_file() {     # description path
+  if as_user "test -e '$2'" >/dev/null; then pass "$1"; else fail "$1" "missing: $2"; fi
+}
+
+assert_no_file() {
+  if as_user "test -e '$2'" >/dev/null; then fail "$1" "still there: $2"; else pass "$1"; fi
+}
+
+scenario_result() { [ "$_t_fail" -eq 0 ]; }
+scenario_counts() { printf '%d %d' "$_t_pass" "$_t_fail"; }

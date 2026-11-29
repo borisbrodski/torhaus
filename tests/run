@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+#
+# tests/run — wipe a test installation, build it again from scratch, and check
+# that an agent can actually work in it.
+#
+#   tests/run --user torhaus-t2                 # everything
+#   tests/run --user torhaus-t2 030             # one scenario (prefix match)
+#   tests/run --user torhaus-t2 --from git      # test the pushed code, not the worktree
+#   tests/run --user torhaus-t2 --keep          # leave the installation behind
+#
+# It refuses any user that is not called torhaus-t<n>. That rule is what makes
+# "clear everything" safe to automate.
+#
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/.." && pwd)"
+
+USER_T=""
+FROM="worktree"
+KEEP=0
+PATTERNS=()
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --user) USER_T="$2"; shift ;;
+    --from) FROM="$2"; shift ;;
+    --keep) KEEP=1 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    *) PATTERNS+=("$1") ;;
+  esac
+  shift
+done
+
+[ -n "$USER_T" ] || { echo "tests/run needs --user torhaus-t<n>"; exit 2; }
+case "$USER_T" in
+  torhaus-t[0-9]|torhaus-t[0-9][0-9]) ;;
+  *) echo "refusing to run against '$USER_T': only torhaus-t<n> users may be wiped"; exit 2 ;;
+esac
+id "$USER_T" >/dev/null 2>&1 || { echo "no such user: $USER_T (see install/ROOT-STEPS.md)"; exit 2; }
+
+STAMP="$(date +%Y%m%d-%H%M%S)"
+RESULTS="${TORHAUS_TEST_RESULTS:-$HOME/.cache/torhaus/test-runs}/$STAMP"
+mkdir -p "$RESULTS"
+export TEST_USER="$USER_T" TEST_HOST="${TEST_HOST:-localhost}" TEST_CHECKOUT="/home/$USER_T/torhaus"
+export TORHAUS_TEST_FROM="$FROM" TORHAUS_TEST_REPO="$REPO" TORHAUS_TEST_RESULTS_DIR="$RESULTS"
+
+B=$'\e[1m'; N=$'\e[0m'; G=$'\e[32m'; R=$'\e[31m'
+echo "${B}torhaus test run${N}  user=$USER_T  source=$FROM  results=$RESULTS"
+echo "  host memory available: $(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo) MB"
+
+total_pass=0; total_fail=0; failed_scenarios=()
+started=$(date +%s)
+
+for s in "$HERE"/scenarios/*.sh; do
+  name="$(basename "$s" .sh)"
+  if [ ${#PATTERNS[@]} -gt 0 ]; then
+    match=0
+    for p in "${PATTERNS[@]}"; do case "$name" in "$p"*) match=1 ;; esac; done
+    [ "$match" = 1 ] || continue
+  fi
+  export TEST_LOG="$RESULTS/$name.log"
+  : > "$TEST_LOG"
+  t0=$(date +%s)
+  echo
+  echo "${B}── $name ${N}"
+  out="$(bash "$s" 2>&1)"; rc=$?
+  printf '%s\n' "$out"
+  p="$(printf '%s' "$out" | grep -c '^  ok   ' || true)"
+  f="$(printf '%s' "$out" | grep -c '^  FAIL ' || true)"
+  total_pass=$((total_pass + p)); total_fail=$((total_fail + f))
+  [ "$rc" = 0 ] || failed_scenarios+=("$name")
+  echo "   ${name}: $p ok, $f failed, $(( $(date +%s) - t0 ))s"
+done
+
+echo
+echo "${B}summary${N}  $total_pass ok, $total_fail failed, $(( $(date +%s) - started ))s total"
+echo "  logs: $RESULTS"
+if [ "$KEEP" = 0 ]; then
+  echo "  (the installation under $USER_T is left in place; tests/run --keep is the default behaviour for now)"
+fi
+if [ ${#failed_scenarios[@]} -gt 0 ]; then
+  echo "${R}failed scenarios:${N} ${failed_scenarios[*]}"
+  exit 1
+fi
+echo "${G}all scenarios passed${N}"

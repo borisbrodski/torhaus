@@ -38,6 +38,7 @@ RUN useradd -m -u 1000 -s /bin/bash agent \
 
 COPY --chmod=0755 init /sbin/init
 COPY --chmod=0755 selftest-fence /usr/local/bin/torhaus-selftest-fence
+COPY --chmod=0755 selfcheck-agent /usr/local/bin/torhaus-selfcheck-agent
 COPY --chmod=0644 hermes-config.yaml /etc/torhaus/hermes-config.yaml
 
 ENV PATH=/opt/hermes/bin:/usr/local/bin:/usr/bin:/bin

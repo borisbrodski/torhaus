@@ -1,0 +1,61 @@
+# tests
+
+A test run takes a throw-away user, **deletes everything that belongs to the
+installation**, builds it again from nothing, and then asks the result whether
+an agent can actually work in it.
+
+```sh
+tests/run --user torhaus-t2            # all scenarios, against the working tree
+tests/run --user torhaus-t2 030        # one scenario, by prefix
+tests/run --user torhaus-t2 --from git # against what is pushed, not what is local
+```
+
+The runner refuses any user not named `torhaus-t<n>`. That single rule is what
+makes "clear everything" safe to automate; every command a scenario runs goes
+through `as_user`, so a scenario cannot touch the host by accident.
+
+## What a scenario is
+
+A shell script in `scenarios/` that sources `lib.sh` and makes assertions:
+
+```sh
+. "$(dirname "$0")/../lib.sh"
+
+head1 "install"
+out="$(torhaus install)"
+assert_contains "firecracker was verified" "$out" "verified firecracker"
+assert_file "the kernel is there" "/home/$TEST_USER/.local/share/torhaus/kernels/vmlinux-6.1.141"
+scenario_result
+```
+
+Helpers: `as_user`, `torhaus`, `assert_ok`, `assert_fails`, `assert_contains`,
+`assert_missing`, `assert_file`, `assert_no_file`, `pass`, `fail`, `skip`.
+Output is one line per assertion; logs land in
+`~/.cache/torhaus/test-runs/<timestamp>/`.
+
+## The scenarios so far
+
+| Scenario | What it establishes |
+|---|---|
+| `010-clean-install` | a wiped user installs from scratch, every download verified against its pinned hash, nothing system-wide, and the installer contains no path to root at all |
+| `020-image-build` | the agent image builds, re-builds, has a sane size, and carries no sudo, no sshd and no credentials |
+| `030-vm-boot` | the VM boots, the fence self-test passes 6/6, and the in-guest agent self-check passes — the harness answers, git commits, the workspace is writable |
+| `040-update-idempotent` | a second install changes nothing the operator edited, nothing is downloaded twice, and a tampered cache entry is caught by its hash and replaced |
+
+## Where this is going
+
+The suite is meant to grow until it covers the installation, the update and the
+work the agents do:
+
+- the gateway: pinned model, injected briefing, audit log, blocked calls
+- the human-in-the-loop channel (the Matrix hold already has its own end-to-end
+  test; it moves in here as a scenario)
+- client certificates: a client without one is refused, a revoked one stops
+  working
+- the fence with a network device, once the root helper exists: the same
+  self-test, with the gateway as the only reachable address
+- an agent completing a real task with no way out except the gateway
+- upgrades between versions, and downgrades that must refuse
+
+A scenario that cannot run yet should `skip` with a reason rather than be left
+out, so the gap is visible in every run.

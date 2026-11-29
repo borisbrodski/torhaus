@@ -43,8 +43,18 @@ echo
 case "$MODE" in
   selftest)
     /usr/local/bin/torhaus-selftest-fence
-    rc=$?
-    echo "selftest exit=$rc"
+    echo "selftest exit=$?"
+    ;;
+  check)
+    # Both halves of "the VM is usable": the fence holds, and an agent could
+    # actually work in here.
+    /usr/local/bin/torhaus-selftest-fence
+    echo "selftest exit=$?"
+    echo
+    setpriv --reuid=1000 --regid=1000 --init-groups \
+      env HOME=/home/agent PATH=/opt/hermes/bin:/usr/local/bin:/usr/bin:/bin \
+      /usr/local/bin/torhaus-selfcheck-agent
+    echo "selfcheck exit=$?"
     ;;
   agent)
     install -d -o agent -g agent /workspace
