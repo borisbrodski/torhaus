@@ -43,7 +43,16 @@ deliver_source() {
   case "${TORHAUS_TEST_FROM:-worktree}" in
     worktree)
       rsync -a --delete --exclude .git --exclude 'poc/matrix-e2ee/target' \
-        "$TORHAUS_TEST_REPO/" "$TEST_USER@$TEST_HOST:torhaus/" >/dev/null 2>&1
+        "$TORHAUS_TEST_REPO/" "$TEST_USER@$TEST_HOST:torhaus/" >/dev/null 2>&1 || return 1
+      # The Rust parts are built where cargo is, which is not the test machine.
+      # They travel as binaries, into the place the installer looks for them.
+      local rel="$TORHAUS_TEST_REPO/poc/matrix-e2ee/target/release"
+      if [ -x "$rel/torhaus-e2ee" ]; then
+        ssh -o BatchMode=yes "$TEST_USER@$TEST_HOST" \
+          'mkdir -p ~/torhaus/poc/matrix-e2ee/target/release' >/dev/null 2>&1
+        rsync -a "$rel/torhaus-e2ee" "$rel/recovery" \
+          "$TEST_USER@$TEST_HOST:torhaus/poc/matrix-e2ee/target/release/" >/dev/null 2>&1
+      fi
       ;;
     git)
       ssh -o BatchMode=yes "$TEST_USER@$TEST_HOST" \

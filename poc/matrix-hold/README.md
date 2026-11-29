@@ -14,7 +14,7 @@ a human is asked in the room and decides with a reaction: ✅ delivers, ❌ dele
 
 ## Parts
 - `proxy.go`: the proxy. Agent socket with an allowlist of four calls (versions,
-  whoami, filtered sync, send text); human socket that passes everything through
+  whoami, filtered sync, send text); a human side that passes everything through
   but refuses agent credentials; the approval loop that reads reactions.
 - `bot.go`: the two bots and their script. Agent a's second line trips the rule.
 - `setup.go`: creates the accounts (torhaus, human, agent-a, agent-b) and the room.
@@ -29,27 +29,25 @@ Go standard library only. Synapse runs as a rootless Podman container with
     deploy/deploy.sh uninstall torhaus-t1
 
 Everything lives in `~/torhaus-demo` of the test user:
-`run/agents.sock`, `run/human.sock`, `state/` (tokens, hold state),
+`run/agents.sock`, `state/` (tokens, hold state),
 `secrets/human-password.txt`. Audit log: `journalctl --user -u torhaus-demo-proxy`.
 
 ## Reaching it with Element
-Test installations hold no real data, so the proxy may open ports for humans.
-`~/torhaus-demo/proxy.env` of the test user sets them:
+The human side is one TLS listener on loopback that demands a client
+certificate from the installation's CA, and the door in front of it:
 
-    PROXY_FLAGS=-human-tcp 0.0.0.0:18008 -human-tls 0.0.0.0:18448
+    https://<host>:18443          the door, TLS, nothing asked of your client
+    127.0.0.1:18448               the listener behind it, certificate required
 
-`-human-tcp` is plain HTTP, `-human-tls` is HTTPS with a self-signed test
-certificate (created in `~/torhaus-demo/tls`). Both are IPv4 only, on purpose:
-the local network can reach them, the internet cannot. Sign in with the address
-and login from the vault page "Test accounts", then write `!start` in the room
+Sign in with the address and login from the vault page "Test accounts", trust
+the installation's `ca.crt` once on the device, then write `!start` in the room
 "Torhaus demo".
 
-Without the flags only the Unix socket `run/human.sock` exists; forward it with
-`ssh -N -L 8008:/home/torhaus-t1/torhaus-demo/run/human.sock torhaus-t1@<host>`.
+There is no Unix socket and no plaintext port on the human side. Both were a
+way around the certificate for anything running as this Linux user, agent
+processes included — see [../../install/MATRIX.md](../../install/MATRIX.md).
 
-## Known limits
-- Demo rules are two regular expressions (`demoRules` in `proxy.go`).
-- The sending agent is not told that its message is held.
-- Messages sent after a held one are delivered; an approved message arrives late.
-- An approved message reaches the other agent with its next sync, within 10 s.
-- Tokens come from plain registration, not yet from the Matrix Authentication Service.
+## Installing it
+`torhaus matrix install` builds this whole channel from scratch, with the
+hardening the scripts in `deploy/` never had. `deploy/deploy.sh` remains for
+building and pushing the binary alone while working on it.

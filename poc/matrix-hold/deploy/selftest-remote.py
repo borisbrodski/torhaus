@@ -1,19 +1,50 @@
 #!/usr/bin/env python3
 """End-to-end test of the demo. Runs as the test user and plays the human."""
-import http.client, json, os, socket, sys, time, urllib.parse, uuid
+import http.client, json, os, socket, ssl, sys, time, urllib.parse, uuid
 
 D = os.path.expanduser("~/torhaus-demo")
+CA = os.path.expanduser("~/.local/share/torhaus/ca")
+def matrix_address():
+    """Where the human side of this installation listens.
+
+    The ports are chosen once per installation (several share a machine), so
+    they are read from the installation rather than assumed."""
+    env = os.path.expanduser("~/.config/torhaus/ports.env")
+    port = "18448"
+    if os.path.exists(env):
+        for line in open(env):
+            if line.startswith("PORT_MATRIX="):
+                port = line.split("=", 1)[1].split("#")[0].strip()
+    return os.environ.get("TORHAUS_MATRIX", "127.0.0.1:" + port)
+
+MATRIX = matrix_address()
 setup = json.load(open(f"{D}/state/setup.json"))
 ROOM = setup["room_id"]; HUMAN = setup["approvers"][0]
 AG = setup["agents"]
+
+# The human side has no Unix socket and no plaintext port any more: it is a TLS
+# listener that wants a certificate from this installation's CA. So the test
+# plays the human the way a human's client has to — with a certificate — and
+# that is a property worth testing rather than working around.
+def human_ctx():
+    ctx = ssl.create_default_context(cafile=f"{CA}/ca.crt")
+    ctx.load_cert_chain(f"{CA}/clients/selftest/cert.pem", f"{CA}/clients/selftest/key.pem")
+    ctx.check_hostname = False
+    return ctx
 
 class UConn(http.client.HTTPConnection):
     def __init__(self, path): super().__init__("localhost", timeout=30); self.path = path
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX); self.sock.settimeout(30); self.sock.connect(self.path)
 
+def connection(sock):
+    if sock == "human":
+        host, port = MATRIX.split(":")
+        return http.client.HTTPSConnection(host, int(port), context=human_ctx(), timeout=30)
+    return UConn(f"{D}/run/{sock}.sock")
+
 def call(sock, method, path, token=None, body=None):
-    c = UConn(f"{D}/run/{sock}.sock")
+    c = connection(sock)
     h = {"Content-Type": "application/json"}
     if token: h["Authorization"] = "Bearer " + token
     c.request(method, path, json.dumps(body) if body is not None else None, h)
@@ -39,7 +70,7 @@ if st == 429:
     st, r = call("human", "POST", f"/_synapse/admin/v1/users/{q(HUMAN)}/login", setup["torhaus"]["token"], {})
     ok(st == 200, "test session for the human")
 else:
-    ok(st == 200, "human can log in through the human socket")
+    ok(st == 200, "the human logs in with a client certificate")
 tok = r.get("access_token")
 
 def say(text):
@@ -58,9 +89,9 @@ def bodies(evs): return [(e["sender"].split(":")[0], e.get("content", {}).get("b
 
 print("== fences")
 st, _ = call("human", "GET", "/_matrix/client/v3/account/whoami", AG["a"]["token"])
-ok(st == 403, "agent token is refused on the human socket")
+ok(st == 403, "an agent token is refused on the human side")
 st, _ = call("human", "POST", "/_matrix/client/v3/login", body={"type": "m.login.password", "identifier": {"type": "m.id.user", "user": "agent-a"}, "password": "x"})
-ok(st == 403, "agent login is refused on the human socket")
+ok(st == 403, "an agent login is refused on the human side")
 st, _ = call("agents", "GET", f"/_matrix/client/v3/rooms/{q(ROOM)}/messages?dir=b&limit=5", AG["b"]["token"])
 ok(st == 403, "agent cannot read room history")
 st, _ = call("agents", "GET", f"/_matrix/client/v3/rooms/{q(ROOM)}/event/whatever", AG["b"]["token"])

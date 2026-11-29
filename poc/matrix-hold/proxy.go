@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -102,8 +101,7 @@ func (p *proxy) save() {
 func runProxy(args []string) error {
 	fs := flag.NewFlagSet("proxy", flag.ExitOnError)
 	dir := fs.String("dir", "", "demo directory")
-	humanTCP := fs.String("human-tcp", "", "optional extra TCP listener for humans, e.g. 127.0.0.1:18008")
-	humanTLS := fs.String("human-tls", "", "optional extra HTTPS listener for humans with a self-signed test certificate, e.g. 0.0.0.0:18448")
+	humanTLS := fs.String("human-tls", "", "HTTPS listener for humans, e.g. 127.0.0.1:18448; without it the proxy has no human side at all")
 	cryptoSock := fs.String("crypto", "", "socket of the torhaus-e2ee process; set this for encrypted rooms")
 	upstream := fs.String("upstream", "", "homeserver socket; default <dir>/synapse/run/main.sock")
 	tlsCert := fs.String("tls-cert", "", "server certificate for the HTTPS listener, issued by the installation's CA")
@@ -163,22 +161,18 @@ func runProxy(args []string) error {
 	if err != nil {
 		return err
 	}
-	humanL, err := listenUnix(filepath.Join(*dir, "run", "human.sock"))
-	if err != nil {
-		return err
-	}
 	errc := make(chan error, 4)
 	go func() { errc <- http.Serve(agentL, http.HandlerFunc(p.agentHandler)) }()
 	hh := p.humanHandler(sock)
-	go func() { errc <- http.Serve(humanL, hh) }()
-	if *humanTCP != "" {
-		l, err := net.Listen("tcp", *humanTCP)
-		if err != nil {
-			return err
-		}
-		logJSON("human_tcp_listener", "addr", *humanTCP, "note", "test installations only; login still required")
-		go func() { errc <- http.Serve(l, hh) }()
-	}
+	// There is deliberately no Unix socket and no plaintext port on the human
+	// side. Both used to exist, and both were a way around the client
+	// certificate for anything running as this Linux user — an agent process
+	// included, since file permissions do not separate one process of a user
+	// from another. The human side is now reachable one way only: a TLS
+	// listener that demands a certificate from the installation's CA. Agent
+	// processes are started so that they cannot open a TCP socket at all
+	// (RestrictAddressFamilies=AF_UNIX), so for them this listener does not
+	// exist.
 	if *humanTLS != "" {
 		var cfg *tls.Config
 		switch {

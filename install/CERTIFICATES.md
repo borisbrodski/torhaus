@@ -74,14 +74,15 @@ and browsers, and a phone has no key store we can fill. They therefore reach
 the installation through `torhaus-edge`, which holds a client certificate on
 their behalf (`CN=edge-from-outside`) and presents it to the internal listener.
 
-The door listens two ways at once, and over neither does it ask the caller for
-a certificate:
+The door can listen both ways, and over neither does it ask the caller for a
+certificate. An installation built by `torhaus matrix install` gives it the TLS
+listener only: a password or an access token has no business crossing a network
+in the clear, and the plaintext one existed to move clients over.
 
 ```sh
 torhaus ca server edge-outside "spark.fritz.box,localhost" "192.168.1.10,127.0.0.1"
 
 torhaus-edge \
-  -listen     0.0.0.0:18000 \
   -listen-tls 0.0.0.0:18443 \
   -tls-cert ~/.local/share/torhaus/ca/servers/edge-outside/cert.pem \
   -tls-key  ~/.local/share/torhaus/ca/servers/edge-outside/key.pem \
@@ -92,6 +93,9 @@ torhaus-edge \
   -route /.well-known/matrix=https://127.0.0.1:18448 \
   -route /admin=https://127.0.0.1:18444
 ```
+
+Both routed services listen on loopback only and demand a certificate, so the
+door is not a shortcut past them: it is the one caller that has one.
 
 `-listen-tls`, `-tls-cert` and `-tls-key` belong together; the door refuses to
 start with some of them. Either listener may be left out, so an installation
@@ -129,10 +133,13 @@ needs a real hostname; that is a later decision, not a design change.
 
 - **Not every client can present one**, and that is no longer a hole: the door
   answers it. Phones and browsers come in through the door over HTTPS with no
-  certificate of their own, and the inside is reached only with one. What is
-  still open is the plain-HTTP listener next to it — convenient while a client
-  is being moved over, and nothing more. An installation that has moved should
-  drop `-listen` and keep `-listen-tls`.
+  certificate of their own, and the inside is reached only with one. The
+  plaintext listener that used to sit next to it is gone from installed
+  systems; `-listen` remains in the binary for moving a client over.
+- **A certificate separates machines, not processes of one user.** Anything
+  running as the installation's user can read the client certificates in
+  `clients/`, so inside an installation the certificate is not what keeps the
+  agent side away from the human side — see [MATRIX.md](MATRIX.md).
 - Certificates expire. There is no renewal machinery yet; `ca client` reissues.
 - The revocation list is per installation, which is the right scope: the CA is
   per installation too.

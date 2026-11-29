@@ -22,9 +22,8 @@ use matrix_sdk::{
     ruma::api::client::uiaa,
     Client,
 };
-use std::{error::Error, process::exit};
-
-type R<T> = Result<T, Box<dyn Error>>;
+use std::process::exit;
+use torhaus_e2ee::{start_forwarder, R};
 
 fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
@@ -38,24 +37,39 @@ async fn main() {
     }
 }
 
+fn usage() -> ! {
+    eprintln!(
+        "usage: torhaus-recovery (-homeserver URL | -socket PATH) -user LOCALPART -password PW\n\
+         \t[--show | --reset] [-store DIR]\n\
+         \n\
+         --show  makes a recovery key for an account that has no identity yet.\n\
+         --reset replaces an existing identity and deletes the old key backup with it."
+    );
+    exit(2);
+}
+
 async fn run() -> R<()> {
     let args: Vec<String> = std::env::args().collect();
     let home = arg(&args, "-homeserver");
+    let socket = arg(&args, "-socket");
     let user = arg(&args, "-user");
     let pass = arg(&args, "-password");
     let store = arg(&args, "-store").unwrap_or_else(|| "/tmp/torhaus-recovery-store".into());
     let reset = args.iter().any(|a| a == "--reset");
-    let (home, user, pass) = match (home, user, pass) {
-        (Some(h), Some(u), Some(p)) => (h, u, p),
-        _ => {
-            eprintln!(
-                "usage: torhaus-recovery -homeserver URL -user LOCALPART -password PW [--reset] [-store DIR]\n\
-                 \n\
-                 without --reset it refuses to touch an account that already has an identity,\n\
-                 because resetting one throws away the old key backup."
-            );
-            exit(2);
+    let (user, pass) = match (user, pass) {
+        (Some(u), Some(p)) => (u, p),
+        _ => usage(),
+    };
+    // An installation's homeserver listens on a Unix socket and has no port at
+    // all, so -socket is the normal way to run this at install time: the bridge
+    // belongs to this process and is gone when it exits.
+    let home = match (home, socket) {
+        (Some(h), None) => h,
+        (None, Some(path)) => {
+            let port = start_forwarder(path).await?;
+            format!("http://127.0.0.1:{port}")
         }
+        _ => usage(),
     };
 
     let client = Client::builder()

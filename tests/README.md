@@ -41,6 +41,10 @@ Output is one line per assertion; logs land in
 | `020-image-build` | the agent image builds, re-builds, has a sane size, and carries no sudo, no sshd and no credentials |
 | `030-vm-boot` | the VM boots, the fence self-test passes 6/6, and the in-guest agent self-check passes — the harness answers, git commits, the workspace is writable |
 | `040-update-idempotent` | a second install changes nothing the operator edited, nothing is downloaded twice, and a tampered cache entry is caught by its hash and replaced |
+| `050-client-certs` | the installation's CA issues, enforces and revokes: no certificate means no connection, a revoked one stops working at the next handshake |
+| `060-edge-door` | the door lets the outside in over plain HTTP and HTTPS without a certificate, asks for none, strips everything a caller claims about itself, and forwards only configured routes |
+| `070-admin-ui` | the admin view answers nobody without a certificate, shows this installation, and has no endpoint that changes anything |
+| `080-matrix-channel` | `torhaus matrix install` builds the whole human-in-the-loop channel from scratch; the human side has no Unix socket and no plaintext port; an agent process cannot open a TCP socket at all, so neither the Matrix listener, the admin UI, the door nor the internet exists for it; exactly one listener faces the network; and both hold selftests pass, so agents can really work in it |
 
 ## Where this is going
 
@@ -48,10 +52,7 @@ The suite is meant to grow until it covers the installation, the update and the
 work the agents do:
 
 - the gateway: pinned model, injected briefing, audit log, blocked calls
-- the human-in-the-loop channel (the Matrix hold already has its own end-to-end
-  test; it moves in here as a scenario)
-- client certificates: a client without one is refused, a revoked one stops
-  working
+- the gateway as the agents' only way out, once it exists
 - the fence with a network device, once the root helper exists: the same
   self-test, with the gateway as the only reachable address
 - an agent completing a real task with no way out except the gateway

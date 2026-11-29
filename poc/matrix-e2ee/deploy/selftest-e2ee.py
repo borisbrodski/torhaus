@@ -7,9 +7,25 @@ What is checked, beyond the step-1 tests:
   * the hold still works: the flagged message never reaches the other agent
     until a human reacts, although nobody in the sandbox can read the room
 """
-import http.client, json, os, socket, sys, time, urllib.parse, uuid
+import http.client, json, os, socket, ssl, sys, time, urllib.parse, uuid
 
 D = os.path.expanduser("~/torhaus-e2ee")
+BASE = os.path.expanduser("~/torhaus-demo")
+CA = os.path.expanduser("~/.local/share/torhaus/ca")
+def matrix_address():
+    """Where the human side of this installation listens.
+
+    The ports are chosen once per installation (several share a machine), so
+    they are read from the installation rather than assumed."""
+    env = os.path.expanduser("~/.config/torhaus/ports.env")
+    port = "18448"
+    if os.path.exists(env):
+        for line in open(env):
+            if line.startswith("PORT_MATRIX="):
+                port = line.split("=", 1)[1].split("#")[0].strip()
+    return os.environ.get("TORHAUS_MATRIX", "127.0.0.1:" + port)
+
+MATRIX = matrix_address()
 setup = json.load(open(f"{D}/state/setup.json"))
 ROOM = setup["room_id"]; APPROVALS = setup["approvals_room_id"]; HUMAN = setup["approvers"][0]
 AG = setup["agents"]
@@ -20,8 +36,23 @@ class UConn(http.client.HTTPConnection):
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX); self.sock.settimeout(40); self.sock.connect(self.path)
 
+# The human side of an installation is one TLS listener that wants a certificate
+# from the installation's CA — no Unix socket, no plaintext port, nothing an
+# agent process could reach. The test therefore arrives the way a human does.
+def human_ctx():
+    ctx = ssl.create_default_context(cafile=f"{CA}/ca.crt")
+    ctx.load_cert_chain(f"{CA}/clients/selftest/cert.pem", f"{CA}/clients/selftest/key.pem")
+    ctx.check_hostname = False
+    return ctx
+
+def connection(sock):
+    if sock == "human":
+        host, port = MATRIX.split(":")
+        return http.client.HTTPSConnection(host, int(port), context=human_ctx(), timeout=40)
+    return UConn(f"{D}/run/{sock}.sock")
+
 def call(sock, method, path, token=None, body=None):
-    c = UConn(f"{D}/run/{sock}.sock")
+    c = connection(sock)
     h = {"Content-Type": "application/json", "X-Forwarded-For": "127.0.0.1"}
     if token: h["Authorization"] = "Bearer " + token
     c.request(method, path, json.dumps(body) if body is not None else None, h)
@@ -47,12 +78,14 @@ def bodies(evs):
     return [(e["sender"].split(":")[0], e.get("content", {}).get("body", "<deleted>"))
             for e in evs if e.get("type") == "m.room.message"]
 
-# The test session is minted through the admin API, not through a login: Synapse
-# rate-limits logins hard, and a test that fails on the rate limit says nothing
-# about the hold. The password login itself is tested in the step-1 suite.
-st, r = call("human", "POST", f"/_synapse/admin/v1/users/{q(HUMAN)}/login",
-             setup["torhaus"]["token"], {})
-ok(st == 200 and bool(r.get("access_token")), f"test session for the human (status {st})")
+# The human logs in the way a human does: through the TLS listener, with a
+# client certificate and the account's password.
+st, r = call("human", "POST", "/_matrix/client/v3/login",
+             body={"type": "m.login.password",
+                   "identifier": {"type": "m.id.user", "user": HUMAN.split(":")[0].lstrip("@")},
+                   "password": open(f"{BASE}/secrets/human-password.txt").read().strip(),
+                   "initial_device_display_name": "selftest-e2ee"})
+ok(st == 200 and bool(r.get("access_token")), f"the human logs in with a client certificate (status {st})")
 tok = r.get("access_token")
 if not tok:
     sys.exit(1)
@@ -90,7 +123,7 @@ st, _ = call("agents", "PUT", f"/_matrix/client/v3/rooms/{q(ROOM)}/send/m.room.e
              AG["a"]["token"], {"algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "x"})
 ok(st == 403, "agent cannot send an encrypted event itself")
 st, _ = call("human", "GET", "/_matrix/client/v3/account/whoami", AG["a"]["token"])
-ok(st == 403, "agent token is refused on the human socket")
+ok(st == 403, "an agent token is refused on the human side")
 
 def run(decision):
     print(f"== conversation, human answers {decision}")

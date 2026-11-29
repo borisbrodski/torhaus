@@ -51,15 +51,13 @@ echo "  host memory available: $(awk '/^MemAvailable:/ {print int($2/1024)}' /pr
 
 # Every scenario runs against the current source, whether or not the wipe
 # scenario is part of this run.
-if [ "$FROM" = worktree ]; then
-  rsync -a --delete --exclude .git --exclude 'poc/matrix-e2ee/target' \
-    "$REPO/" "$USER_T@${TEST_HOST:-localhost}:torhaus/" >/dev/null 2>&1 \
-    && echo "  source: working tree copied to $USER_T" \
-    || { echo "  could not copy the working tree to $USER_T"; exit 2; }
+# One delivery path for the runner and for a scenario run on its own, so what
+# is tested is the same either way.
+TEST_LOG="$RESULTS/delivery.log" . "$HERE/lib.sh"
+if deliver_source; then
+  echo "  source: $FROM -> $USER_T"
 else
-  ssh -o BatchMode=yes "$USER_T@${TEST_HOST:-localhost}" \
-    'rm -rf ~/torhaus && git clone -q https://github.com/borisbrodski/torhaus.git ~/torhaus' \
-    && echo "  source: cloned from github" || exit 2
+  echo "  could not put the source in front of $USER_T"; exit 2
 fi
 
 total_pass=0; total_fail=0; failed_scenarios=()

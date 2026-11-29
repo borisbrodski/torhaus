@@ -14,7 +14,7 @@
 // Only the reader account (the Torhaus account) feeds the event log; it is a
 // member of both rooms, so senders share their room keys with its device.
 
-use std::{collections::HashMap, error::Error, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 use matrix_sdk::{
     authentication::{matrix::MatrixSession, SessionTokens},
@@ -27,11 +27,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, UnixListener, UnixStream},
+    net::{UnixListener, UnixStream},
     sync::{Mutex, Notify},
 };
 
-type R<T> = Result<T, Box<dyn Error + Send + Sync>>;
+use torhaus_e2ee::{find, start_forwarder, R};
 
 #[derive(Deserialize, Clone)]
 struct AccountCfg {
@@ -68,78 +68,6 @@ fn log_line(event: &str, fields: &[(&str, String)]) {
         m.insert((*k).into(), json!(v));
     }
     println!("{}", Value::Object(m));
-}
-
-// ---- the homeserver listens on a Unix socket, reqwest speaks TCP ---------------
-//
-// A tiny forwarder bridges the two and adds X-Forwarded-For, which Synapse needs
-// when it has no TCP listener at all (its login fails without it). The port is on
-// the loopback interface only; localhost is not a security boundary, so the test
-// installation accepts that and the real one will use a socket-aware client.
-
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
-}
-
-async fn start_forwarder(unix_path: String) -> R<u16> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let port = listener.local_addr()?.port();
-    tokio::spawn(async move {
-        loop {
-            let (mut tcp, _) = match listener.accept().await {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
-            let path = unix_path.clone();
-            tokio::spawn(async move {
-                let mut buf: Vec<u8> = Vec::with_capacity(8192);
-                let mut tmp = [0u8; 8192];
-                let head_end = loop {
-                    match tcp.read(&mut tmp).await {
-                        Ok(0) => return,
-                        Ok(n) => buf.extend_from_slice(&tmp[..n]),
-                        Err(_) => return,
-                    }
-                    if let Some(i) = find(&buf, b"\r\n\r\n") {
-                        break i + 4;
-                    }
-                    if buf.len() > 1 << 20 {
-                        return;
-                    }
-                };
-                let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
-                let mut out = String::with_capacity(head.len() + 64);
-                for (i, line) in head.split("\r\n").enumerate() {
-                    if line.is_empty() {
-                        continue;
-                    }
-                    let low = line.to_ascii_lowercase();
-                    if i > 0 && (low.starts_with("connection:") || low.starts_with("x-forwarded-for:")) {
-                        continue;
-                    }
-                    out.push_str(line);
-                    out.push_str("\r\n");
-                    if i == 0 {
-                        out.push_str("X-Forwarded-For: 127.0.0.1\r\n");
-                        out.push_str("Connection: close\r\n");
-                    }
-                }
-                out.push_str("\r\n");
-                let mut ux = match UnixStream::connect(&path).await {
-                    Ok(v) => v,
-                    Err(_) => return,
-                };
-                if ux.write_all(out.as_bytes()).await.is_err() {
-                    return;
-                }
-                if ux.write_all(&buf[head_end..]).await.is_err() {
-                    return;
-                }
-                let _ = tokio::io::copy_bidirectional(&mut tcp, &mut ux).await;
-            });
-        }
-    });
-    Ok(port)
 }
 
 // ---- clients ------------------------------------------------------------------

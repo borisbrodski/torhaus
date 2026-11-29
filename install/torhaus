@@ -626,6 +626,437 @@ cmd_uninstall() {
   ok "removed"
 }
 
+# ---- the Matrix channel ------------------------------------------------------
+#
+# This is the human-in-the-loop channel: a homeserver with no network, a proxy
+# that holds flagged agent messages until a human reacts, two demo agents, and
+# the door. It is installed from scratch by one command so that an installation
+# is something anyone can rebuild, not something that grew.
+#
+# The shape of it is a rule, not a convention:
+#
+#   human side   TLS only, client certificate from this installation's CA
+#                required, bound to loopback. The door is the only listener
+#                the network can see.
+#   agent side   a Unix socket, and the agent processes are started with
+#                RestrictAddressFamilies=AF_UNIX, so they cannot open a TCP
+#                socket at all. For them the human listener does not exist.
+#
+# Both halves are enforced outside the processes they constrain: by the kernel
+# (seccomp, network namespaces) and by TLS, never by what a program decides to
+# do. That is the whole point.
+
+MDIR="${TORHAUS_MATRIX_DIR:-$HOME/torhaus-demo}"       # plain rooms + homeserver
+EDIR="${TORHAUS_E2EE_DIR:-$HOME/torhaus-e2ee}"         # encrypted rooms
+UNITS="$HOME/.config/systemd/user"
+
+# The ports an installation uses. Only EDGE_TLS is reachable from the network.
+# Several installations share a machine (one per Linux user), so the first free
+# block is taken at install time and then written down: the addresses a human
+# has bookmarked must not move under them on the next start.
+PORTS_FILE="$CONF/ports.env"
+PORT_BASE_DEFAULT=18440
+
+port_in_use() { ss -ltnH 2>/dev/null | awk '{print $4}' | grep -qE "(:|\.)$1\$"; }
+
+matrix_ports() {
+  if [ -f "$PORTS_FILE" ]; then
+    # shellcheck source=/dev/null
+    . "$PORTS_FILE"
+  fi
+  PORT_EDGE_TLS="${TORHAUS_PORT_EDGE:-${PORT_EDGE_TLS:-}}"
+  PORT_MATRIX="${TORHAUS_PORT_MATRIX:-${PORT_MATRIX:-}}"
+  PORT_ADMIN="${TORHAUS_PORT_ADMIN:-${PORT_ADMIN:-}}"
+  [ -n "$PORT_EDGE_TLS" ] && [ -n "$PORT_MATRIX" ] && [ -n "$PORT_ADMIN" ] && return 0
+  local base="$PORT_BASE_DEFAULT"
+  while [ "$base" -lt $((PORT_BASE_DEFAULT + 200)) ]; do
+    if ! port_in_use $((base+3)) && ! port_in_use $((base+4)) && ! port_in_use $((base+8)); then
+      PORT_EDGE_TLS=$((base+3)); PORT_ADMIN=$((base+4)); PORT_MATRIX=$((base+8))
+      install -d -m 0700 "$CONF"
+      cat > "$PORTS_FILE" <<PORTS
+# Chosen when this installation was first set up, and kept from then on.
+PORT_EDGE_TLS=$PORT_EDGE_TLS   # the door; the only one the network sees
+PORT_ADMIN=$PORT_ADMIN         # admin UI, loopback, client certificate required
+PORT_MATRIX=$PORT_MATRIX       # Matrix, loopback, client certificate required
+PORTS
+      chmod 0600 "$PORTS_FILE"
+      return 0
+    fi
+    base=$((base+10))
+  done
+  die "no free port block for this installation between $PORT_BASE_DEFAULT and $((PORT_BASE_DEFAULT+200))"
+}
+
+sysd() { systemctl --user "$@"; }
+
+unit_write() { # unit_write NAME <<'UNIT'
+  install -d -m 0700 "$UNITS"
+  cat > "$UNITS/$1.service"
+  chmod 0600 "$UNITS/$1.service"
+}
+
+lan_ip() { ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1; }
+
+podman_user_args() { printf -- '--userns=keep-id --user %s:%s' "$(id -u)" "$(id -g)"; }
+
+matrix_require() {
+  have podman || die "podman is needed for the homeserver"
+  [ -f "$CA_CRT" ] || cmd_ca_init
+}
+
+# The agent side of the installation. Every process that touches agent traffic
+# is started through this, and the two lines that matter are the last two.
+unit_agent_side() { # unit_agent_side NAME DESCRIPTION AFTER EXECSTART
+  unit_write "$1" <<UNIT
+[Unit]
+Description=$2
+After=$3
+
+[Service]
+ExecStart=$4
+Restart=on-failure
+RestartSec=3
+# This process speaks to Torhaus through a Unix socket and must never reach
+# anything else: not the human listener on loopback, not the door, not the
+# network. The kernel enforces it — a TCP socket cannot even be created.
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=~@debug @mount @obsolete @swap
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+UNIT
+}
+
+cmd_matrix_install() {
+  local human="boris" server_name="" force=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --human) human="$2"; shift ;;
+      --server-name) server_name="$2"; shift ;;
+      --force) force=1 ;;
+      *) die "unknown option: $1" ;;
+    esac
+    shift
+  done
+  [ -n "$server_name" ] || server_name="$(id -un).torhaus.test"
+  matrix_require
+
+  if [ -e "$MDIR/state/setup.json" ]; then
+    [ "$force" = 1 ] || die "already installed in $MDIR (use --force to wipe it and start again)"
+    cmd_matrix_uninstall --yes
+  fi
+  # After the old services are gone, so a reinstall takes its own ports back.
+  matrix_ports
+  require_mem 1536 "installing the Matrix channel"
+
+  local uid gid ip
+  uid="$(id -u)"; gid="$(id -g)"; ip="$(lan_ip)"
+
+  step "binaries"
+  cmd_toolchain >/dev/null
+  local go; go="$(go_bin)"
+  install -d -m 0700 "$MDIR"/{bin,synapse/run,run,state,secrets} "$EDIR"/{bin,run,state,crypto}
+  ( cd "$REPO/poc/matrix-hold" && CGO_ENABLED=0 GOFLAGS=-mod=mod GOCACHE="$CACHE/go-build" \
+      "$go" build -trimpath -o "$MDIR/bin/torhaus-demo" . ) || die "building the proxy failed"
+  ok "$MDIR/bin/torhaus-demo"
+  cp -f "$MDIR/bin/torhaus-demo" "$EDIR/bin/torhaus-demo"
+  cmd_build
+
+  # The crypto process and the recovery tool are Rust. A test machine has no
+  # cargo, so a prebuilt binary that came with the source is used when there is
+  # one; otherwise the encrypted rooms are skipped and said so, rather than
+  # half-installed.
+  local e2ee_bin="" recovery_bin=""
+  if [ -x "$REPO/poc/matrix-e2ee/target/release/torhaus-e2ee" ]; then
+    e2ee_bin="$EDIR/bin/torhaus-e2ee"
+    install -m 0700 "$REPO/poc/matrix-e2ee/target/release/torhaus-e2ee" "$e2ee_bin"
+    ok "$e2ee_bin"
+  fi
+  if [ -x "$REPO/poc/matrix-e2ee/target/release/recovery" ]; then
+    recovery_bin="$MDIR/bin/torhaus-recovery"
+    install -m 0700 "$REPO/poc/matrix-e2ee/target/release/recovery" "$recovery_bin"
+  fi
+
+  step "certificates"
+  cmd_ca_server matrix "localhost,$(hostname -f 2>/dev/null || hostname)" "127.0.0.1${ip:+,$ip}" >/dev/null
+  cmd_ca_server admin "localhost" "127.0.0.1" >/dev/null
+  cmd_ca_server edge-outside "localhost,$(hostname -f 2>/dev/null || hostname),$server_name" "127.0.0.1${ip:+,$ip}" >/dev/null
+  cmd_ca_client edge-from-outside >/dev/null
+  cmd_ca_client selftest >/dev/null
+  ok "server: matrix, admin, edge-outside — client: edge-from-outside, selftest"
+
+  step "homeserver $TORHAUS_SYNAPSE_IMAGE"
+  podman pull -q "$TORHAUS_SYNAPSE_IMAGE" >/dev/null || die "could not pull the homeserver image"
+  head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$MDIR/secrets/registration-secret"
+  chmod 0600 "$MDIR/secrets/registration-secret"
+  local macaroon form
+  macaroon="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  form="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  podman run --rm --network=none $(podman_user_args) -v "$MDIR/synapse:/data" \
+    -e SYNAPSE_SERVER_NAME="$server_name" -e SYNAPSE_REPORT_STATS=no \
+    "$TORHAUS_SYNAPSE_IMAGE" generate >/dev/null 2>&1 || die "synapse generate failed"
+  cat > "$MDIR/synapse/homeserver.yaml" <<YAML
+server_name: "$server_name"
+pid_file: /data/homeserver.pid
+listeners:
+  - path: /data/run/main.sock
+    type: http
+    x_forwarded: true
+    resources:
+      - names: [client]
+        compress: false
+database:
+  name: sqlite3
+  args:
+    database: /data/homeserver.db
+log_config: "/data/$server_name.log.config"
+media_store_path: /data/media_store
+signing_key_path: "/data/$server_name.signing.key"
+registration_shared_secret: "$(cat "$MDIR/secrets/registration-secret")"
+macaroon_secret_key: "$macaroon"
+form_secret: "$form"
+report_stats: false
+enable_registration: false
+federation_domain_whitelist: []
+trusted_key_servers: []
+encryption_enabled_by_default_for_room_type: "off"
+url_preview_enabled: false
+rc_message:
+  per_second: 50
+  burst_count: 200
+rc_login:
+  address:
+    per_second: 1
+    burst_count: 20
+  account:
+    per_second: 1
+    burst_count: 20
+YAML
+  chmod 0600 "$MDIR/synapse/homeserver.yaml"
+  ok "configured: no network, one Unix socket, no federation"
+
+  unit_write torhaus-demo-synapse <<UNIT
+[Unit]
+Description=Torhaus demo: Synapse (no network, Unix socket only)
+
+[Service]
+ExecStartPre=-/usr/bin/podman rm -f torhaus-demo-synapse
+ExecStart=/usr/bin/podman run --rm --name torhaus-demo-synapse --network=none $(podman_user_args) -v $MDIR/synapse:/data $TORHAUS_SYNAPSE_IMAGE
+ExecStop=/usr/bin/podman stop -t 10 torhaus-demo-synapse
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+  sysd daemon-reload
+  sysd enable -q --now torhaus-demo-synapse.service
+  local i=0
+  while [ $i -lt 90 ]; do
+    curl -fsS --unix-socket "$MDIR/synapse/run/main.sock" http://hs/_matrix/client/versions >/dev/null 2>&1 && break
+    sleep 1; i=$((i+1))
+  done
+  curl -fsS --unix-socket "$MDIR/synapse/run/main.sock" http://hs/_matrix/client/versions >/dev/null 2>&1 \
+    || die "the homeserver did not come up; journalctl --user -u torhaus-demo-synapse"
+  ok "running"
+
+  step "accounts and rooms"
+  "$MDIR/bin/torhaus-demo" setup -dir "$MDIR" -server-name "$server_name" -human "$human" >/dev/null \
+    || die "creating the accounts failed"
+  ok "accounts, the agents' room and the approvals room"
+  if [ -n "$e2ee_bin" ]; then
+    python3 "$HERE/matrix-rooms.py" --base "$MDIR" --dir "$EDIR" >/dev/null || die "creating the encrypted rooms failed"
+    ok "the same two rooms again, encrypted"
+  else
+    warn "no torhaus-e2ee binary in the source: the encrypted rooms are not installed"
+    hint "build it with: cd poc/matrix-e2ee && cargo build --release"
+  fi
+
+  # Before the human's first login, while the account has no identity and
+  # nothing can be lost. Afterwards it costs a reset — see install/MATRIX.md.
+  if [ -n "$recovery_bin" ]; then
+    step "recovery key for @$human"
+    local pw; pw="$(cat "$MDIR/secrets/human-password.txt")"
+    "$recovery_bin" -socket "$MDIR/synapse/run/main.sock" -user "$human" -password "$pw" --show \
+      > "$MDIR/secrets/recovery-key.txt" 2>"$MDIR/secrets/recovery-key.err" \
+      && chmod 0600 "$MDIR/secrets/recovery-key.txt" \
+      && ok "$MDIR/secrets/recovery-key.txt" \
+      || { warn "could not create the recovery key"; hint "$(tail -2 "$MDIR/secrets/recovery-key.err")"; }
+  fi
+
+  step "services"
+  unit_write torhaus-demo-proxy <<UNIT
+[Unit]
+Description=Torhaus demo: Matrix proxy
+After=torhaus-demo-synapse.service
+
+[Service]
+ExecStart=$MDIR/bin/torhaus-demo proxy -dir $MDIR -human-tls 127.0.0.1:$PORT_MATRIX -tls-cert $CA_DIR/servers/matrix/cert.pem -tls-key $CA_DIR/servers/matrix/key.pem -tls-ca $CA_CRT -tls-revoked $CA_DIR/revoked
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+UNIT
+  local n
+  for n in a b; do
+    unit_agent_side "torhaus-demo-bot-$n" "Torhaus demo: bot agent-$n" "torhaus-demo-proxy.service" \
+      "$MDIR/bin/torhaus-demo bot -dir $MDIR -name $n"
+  done
+
+  if [ -n "$e2ee_bin" ]; then
+    # The crypto process holds the agents' Matrix devices and keys, and it
+    # needs a loopback of its own for the HTTP client inside it. It gets one
+    # that belongs to nobody else: a network namespace with no route out, so
+    # "localhost" there is not this machine's localhost. The trust store is
+    # mounted read-only because the HTTP client refuses to be built without
+    # one, not because anything here is reached over TLS.
+    unit_write torhaus-e2ee-crypto <<UNIT
+[Unit]
+Description=Torhaus demo (encrypted): crypto process, holds the Matrix devices and keys
+After=torhaus-demo-synapse.service
+
+[Service]
+ExecStartPre=-/usr/bin/podman rm -f torhaus-e2ee-crypto
+ExecStart=/usr/bin/podman run --rm --name torhaus-e2ee-crypto --network=none $(podman_user_args) -v $EDIR:$EDIR -v $MDIR/synapse/run:$MDIR/synapse/run -v /etc/ssl/certs:/etc/ssl/certs:ro $TORHAUS_RUNTIME_IMAGE $e2ee_bin -config $EDIR/state/crypto.json
+ExecStop=/usr/bin/podman stop -t 10 torhaus-e2ee-crypto
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+    unit_agent_side torhaus-e2ee-proxy "Torhaus demo (encrypted): hold proxy" "torhaus-e2ee-crypto.service" \
+      "$EDIR/bin/torhaus-demo proxy -dir $EDIR -upstream $MDIR/synapse/run/main.sock -crypto $EDIR/run/crypto.sock"
+    for n in a b; do
+      unit_agent_side "torhaus-e2ee-bot-$n" "Torhaus demo (encrypted): agent $n" "torhaus-e2ee-proxy.service" \
+        "$EDIR/bin/torhaus-demo bot -dir $EDIR -name $n"
+    done
+  fi
+
+  unit_write torhaus-admin <<UNIT
+[Unit]
+Description=Torhaus admin: the view an installation has of itself
+
+[Service]
+ExecStart=$BIN/torhaus-admin -listen 127.0.0.1:$PORT_ADMIN -base-path /admin -static $REPO/ui/admin/dist -tls-cert $CA_DIR/servers/admin/cert.pem -tls-key $CA_DIR/servers/admin/key.pem -tls-ca $CA_CRT -tls-revoked $CA_DIR/revoked
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+
+  # The one listener the network can see. No plaintext port: a password or an
+  # access token would otherwise cross the LAN in the clear.
+  unit_write torhaus-edge <<UNIT
+[Unit]
+Description=Torhaus edge: the one door from outside into the installation
+After=torhaus-demo-proxy.service
+
+[Service]
+ExecStart=$BIN/torhaus-edge -listen-tls 0.0.0.0:$PORT_EDGE_TLS -tls-cert $CA_DIR/servers/edge-outside/cert.pem -tls-key $CA_DIR/servers/edge-outside/key.pem -ca $CA_CRT -client-cert $CA_DIR/clients/edge-from-outside/cert.pem -client-key $CA_DIR/clients/edge-from-outside/key.pem -route /_matrix=https://127.0.0.1:$PORT_MATRIX -route /.well-known/matrix=https://127.0.0.1:$PORT_MATRIX -route /admin=https://127.0.0.1:$PORT_ADMIN
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+
+  sysd daemon-reload
+  sysd enable -q --now torhaus-demo-proxy.service
+  sleep 1
+  sysd enable -q --now torhaus-demo-bot-a.service torhaus-demo-bot-b.service
+  if [ -n "$e2ee_bin" ]; then
+    sysd enable -q --now torhaus-e2ee-crypto.service
+    sleep 3
+    sysd enable -q --now torhaus-e2ee-proxy.service
+    sleep 1
+    sysd enable -q --now torhaus-e2ee-bot-a.service torhaus-e2ee-bot-b.service
+  fi
+  [ -d "$REPO/ui/admin/dist" ] && sysd enable -q --now torhaus-admin.service
+  sysd enable -q --now torhaus-edge.service
+  sleep 2
+  ok "$(sysd list-units 'torhaus-*' --state=running --no-legend --plain | wc -l) services running"
+
+  cmd_matrix_status
+}
+
+cmd_matrix_status() {
+  local human pw
+  matrix_ports
+  say ""
+  step "the way in"
+  local ip; ip="$(lan_ip)"
+  say "  Matrix and the admin UI:  https://${ip:-127.0.0.1}:$PORT_EDGE_TLS"
+  say "  trust once on the device: $CA_CRT"
+  if [ -f "$MDIR/state/setup.json" ]; then
+    human="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["approvers"][0])' "$MDIR/state/setup.json" 2>/dev/null || true)"
+    say "  user:                     $human"
+    [ -f "$MDIR/secrets/human-password.txt" ] && say "  password:                 $(cat "$MDIR/secrets/human-password.txt")"
+    if [ -f "$MDIR/secrets/recovery-key.txt" ]; then
+      say "  recovery key:             $(grep -oE '([A-Za-z0-9]{4} ){11}[A-Za-z0-9]{4}' "$MDIR/secrets/recovery-key.txt" | head -1)"
+    fi
+  fi
+  say ""
+  step "listeners of this installation"
+  if have ss; then
+    local addr
+    for addr in "0.0.0.0:$PORT_EDGE_TLS" "127.0.0.1:$PORT_MATRIX" "127.0.0.1:$PORT_ADMIN"; do
+      local port="${addr##*:}" state="not listening"
+      ss -ltnH 2>/dev/null | awk '{print $4}' | grep -qE "(^|:)[^ ]*:$port$" && state="listening"
+      case "$port" in
+        "$PORT_EDGE_TLS") say "  $addr  $state — the door: TLS, and it asks the outside for nothing" ;;
+        "$PORT_MATRIX")   say "  $addr  $state — Matrix: loopback only, client certificate required" ;;
+        "$PORT_ADMIN")    say "  $addr  $state — admin UI: loopback only, client certificate required" ;;
+      esac
+    done
+  fi
+  say ""
+  step "the agent side"
+  say "  $MDIR/run/agents.sock   a Unix socket, and nothing else"
+  [ -d "$EDIR/run" ] && say "  $EDIR/run/agents.sock   the same for the encrypted rooms"
+  say "  the agents' processes run with RestrictAddressFamilies=AF_UNIX:"
+  say "  they cannot open a TCP socket at all, so no listener above exists for them."
+  say ""
+}
+
+cmd_matrix_uninstall() {
+  local yes=0
+  [ "${1:-}" = "--yes" ] && yes=1
+  if [ "$yes" != 1 ]; then
+    say "This removes the Matrix channel of this installation:"
+    say "  $MDIR"
+    say "  $EDIR"
+    say "and its services. The CA in $CA_DIR stays."
+    read -r -p "Type 'remove' to go ahead: " answer
+    [ "$answer" = "remove" ] || { say "nothing removed"; return 0; }
+  fi
+  step "stopping"
+  # One at a time: systemctl gives up on the whole list when one unit of it was
+  # never installed, and a homeserver left running over a deleted data
+  # directory is a confusing way to find that out.
+  local u
+  for u in torhaus-demo-bot-a torhaus-demo-bot-b torhaus-demo-proxy torhaus-demo-synapse \
+           torhaus-e2ee-bot-a torhaus-e2ee-bot-b torhaus-e2ee-proxy torhaus-e2ee-crypto \
+           torhaus-edge torhaus-admin; do
+    sysd disable -q --now "$u.service" >/dev/null 2>&1 || true
+  done
+  podman rm -f torhaus-demo-synapse torhaus-e2ee-crypto >/dev/null 2>&1 || true
+  # The directories go only once nothing is still reading them.
+  local i=0
+  while [ $i -lt 30 ] && podman ps --format '{{.Names}}' 2>/dev/null | grep -qE '^torhaus-(demo-synapse|e2ee-crypto)$'; do
+    sleep 1; i=$((i+1))
+  done
+  rm -f "$UNITS"/torhaus-demo-*.service "$UNITS"/torhaus-e2ee-*.service \
+        "$UNITS/torhaus-edge.service" "$UNITS/torhaus-admin.service"
+  sysd daemon-reload || true
+  podman rm -f torhaus-demo-synapse torhaus-e2ee-crypto >/dev/null 2>&1 || true
+  rm -rf "$MDIR" "$EDIR"
+  ok "removed"
+}
+
 usage() {
   cat <<EOF
 torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
@@ -642,6 +1073,10 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
   torhaus ca server NAME [dns,..] [ip,..]
   torhaus ca client NAME         a certificate for one device or agent (+ .p12)
   torhaus ca list | ca revoke NAME
+  torhaus matrix install [--human NAME] [--force]
+                                 the human-in-the-loop channel: homeserver,
+                                 hold proxy, demo agents, admin UI and the door
+  torhaus matrix status | matrix uninstall
   torhaus build                  build the Torhaus services with a pinned Go
   torhaus toolchain [--force]    fetch that Go toolchain
   torhaus update                 report what is behind the pinned versions
@@ -675,6 +1110,12 @@ case "${1:-}" in
                  run)  shift; cmd_vm_run "$@" ;;
                  list) shift; cmd_vm_list "$@" ;;
                  rm)   shift; cmd_vm_rm "$@" ;;
+                 *) usage; exit 1 ;;
+               esac ;;
+  matrix)      shift; case "${1:-}" in
+                 install)   shift; cmd_matrix_install "$@" ;;
+                 status)    shift; cmd_matrix_status "$@" ;;
+                 uninstall) shift; cmd_matrix_uninstall "$@" ;;
                  *) usage; exit 1 ;;
                esac ;;
   update)      shift; cmd_update "$@" ;;
