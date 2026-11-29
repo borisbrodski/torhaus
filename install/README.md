@@ -40,6 +40,18 @@ Nothing younger than the 14-day cooldown goes in there.
 ./install/torhaus update                 # refetch anything behind the pinned versions
 ```
 
+## Client certificates
+
+Every installation has its own CA, and every HTTPS client has to present a
+certificate from it — see [CERTIFICATES.md](CERTIFICATES.md).
+
+```sh
+torhaus ca init
+torhaus ca server matrix "localhost,host.example" "127.0.0.1,10.0.0.5"
+torhaus ca client boris-laptop     # writes a .p12 for the device
+torhaus ca revoke boris-laptop     # takes effect at the next handshake
+```
+
 ## Memory
 
 This is written for a machine that is also serving models. Every expensive step

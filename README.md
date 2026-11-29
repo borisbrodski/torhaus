@@ -39,6 +39,7 @@ for production, and the design still changes.
 |---|---|
 | `install/` | `torhaus`, the installer and updater: a small root part for Firecracker, the guest kernel and KVM access, and a rootless part for everything else. Every download pinned and hash-checked. |
 | `images/agent/` | The agent VM's filesystem: Debian, a pinned Hermes in its own venv, one init script, no ssh and no credentials. |
+| `tests/` | `tests/run` — wipes a throw-away user, installs from nothing, and checks that an agent can actually work in the result. |
 | `poc/matrix-hold/` | The human-in-the-loop channel: a Matrix proxy in Go (standard library only) that holds flagged agent messages until a human reacts ✅ or ❌. |
 | `poc/matrix-e2ee/` | The same hold in end-to-end encrypted rooms. A small Rust process owns the Matrix devices and the keys; the agents hold none. |
 | `tools/` | Helpers for the test machine. |
@@ -86,6 +87,17 @@ Nothing in the installer runs as root or calls `sudo`. A machine needs exactly
 three root commands — a user, its lingering, membership in `kvm` — each
 documented with what it changes and how to undo it in
 [install/ROOT-STEPS.md](install/ROOT-STEPS.md).
+
+## Testing
+
+```sh
+tests/run --user torhaus-t2        # wipe that user, install from scratch, check everything
+tests/run --user torhaus-t2 030    # one scenario
+```
+
+68 assertions today, across a clean install, the image build, a VM boot with
+the fence and in-guest agent self-checks, idempotent updates with a deliberately
+tampered download, and the certificate authority. See [tests/README.md](tests/README.md).
 
 ## Running the prototypes
 

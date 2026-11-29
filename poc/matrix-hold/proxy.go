@@ -106,6 +106,10 @@ func runProxy(args []string) error {
 	humanTLS := fs.String("human-tls", "", "optional extra HTTPS listener for humans with a self-signed test certificate, e.g. 0.0.0.0:18448")
 	cryptoSock := fs.String("crypto", "", "socket of the torhaus-e2ee process; set this for encrypted rooms")
 	upstream := fs.String("upstream", "", "homeserver socket; default <dir>/synapse/run/main.sock")
+	tlsCert := fs.String("tls-cert", "", "server certificate for the HTTPS listener, issued by the installation's CA")
+	tlsKey := fs.String("tls-key", "", "key for -tls-cert")
+	tlsCA := fs.String("tls-ca", "", "the installation's CA; set it and every HTTPS client must present a certificate from it")
+	tlsRevoked := fs.String("tls-revoked", "", "file of revoked serial numbers, read on every handshake")
 	fs.Parse(args)
 	if *dir == "" {
 		return errors.New("-dir is required")
@@ -176,15 +180,29 @@ func runProxy(args []string) error {
 		go func() { errc <- http.Serve(l, hh) }()
 	}
 	if *humanTLS != "" {
-		cert, err := selfSigned(filepath.Join(*dir, "tls"))
+		var cfg *tls.Config
+		switch {
+		case *tlsCA != "":
+			// The installation has a CA: nobody gets in without a certificate
+			// from it, whatever else they know.
+			cfg, err = clientCertAuth(*tlsCert, *tlsKey, *tlsCA, *tlsRevoked)
+			if err != nil {
+				return fmt.Errorf("client certificates: %w", err)
+			}
+			logJSON("human_tls_listener", "addr", *humanTLS, "client_certificates", "required", "ca", *tlsCA)
+		default:
+			cert, err := selfSigned(filepath.Join(*dir, "tls"))
+			if err != nil {
+				return err
+			}
+			cfg = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+			logJSON("human_tls_listener", "addr", *humanTLS, "client_certificates", "NOT required",
+				"note", "self-signed test certificate; pass -tls-ca to require client certificates")
+		}
+		l, err := tls.Listen("tcp", *humanTLS, cfg)
 		if err != nil {
 			return err
 		}
-		l, err := tls.Listen("tcp", *humanTLS, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
-		if err != nil {
-			return err
-		}
-		logJSON("human_tls_listener", "addr", *humanTLS, "note", "test installations only; self-signed certificate")
 		go func() { errc <- http.Serve(l, hh) }()
 	}
 	if p.crypto != nil {

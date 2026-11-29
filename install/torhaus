@@ -253,6 +253,9 @@ cmd_install() {
 
   cmd_fetch
 
+  step "certificate authority"
+  cmd_ca_init
+
   say
   if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
     ok "installation ready. Next: $0 image build"
@@ -409,6 +412,136 @@ cmd_vm_rm() {
   ok "removed VM '$name'"
 }
 
+# ---- the installation's own certificate authority ----------------------------
+#
+# Every installation has its own CA, and every HTTPS client has to present a
+# certificate from it. A password can be read over a shoulder, copied out of a
+# vault or phished; a client certificate cannot be used without the key file
+# that goes with it, and we can name and revoke each one.
+#
+# The CA key never leaves $CA_DIR (0700, inside the installation's own home),
+# and nothing in Torhaus ever sends it anywhere.
+
+CA_DIR="$DATA/ca"
+CA_KEY="$CA_DIR/ca.key"
+CA_CRT="$CA_DIR/ca.crt"
+CA_SERIAL="$CA_DIR/serial"
+CA_REVOKED="$CA_DIR/revoked"          # one serial per line; the proxies read it
+
+ca_require() { [ -f "$CA_CRT" ] || die "no CA yet — run: $0 ca init"; }
+
+ca_next_serial() {
+  local n
+  n="$(cat "$CA_SERIAL" 2>/dev/null || echo 1)"
+  printf '%d' $((n + 1)) > "$CA_SERIAL"
+  printf '%d' "$n"
+}
+
+cmd_ca_init() {
+  install -d -m 0700 "$CA_DIR"
+  if [ -f "$CA_CRT" ]; then
+    ok "CA already exists: $(openssl x509 -in "$CA_CRT" -noout -subject | sed 's/^subject=//')"
+    hint "valid until $(openssl x509 -in "$CA_CRT" -noout -enddate | cut -d= -f2)"
+    return 0
+  fi
+  local name="${1:-Torhaus $(id -un)@$(hostname -s)}"
+  step "creating the installation's CA"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -sha256 \
+    -days 3650 -nodes -keyout "$CA_KEY" -out "$CA_CRT" \
+    -subj "/CN=$name CA" \
+    -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null \
+    || die "openssl could not create the CA"
+  chmod 0600 "$CA_KEY"; chmod 0644 "$CA_CRT"
+  printf '2' > "$CA_SERIAL"; : > "$CA_REVOKED"; chmod 0600 "$CA_SERIAL" "$CA_REVOKED"
+  ok "$CA_CRT (10 years, P-256)"
+  hint "the key is $CA_KEY, 0600, and never leaves this directory"
+}
+
+# ca server NAME [dns,dns,...] [ip,ip,...]
+cmd_ca_server() {
+  ca_require
+  local name="${1:?usage: torhaus ca server NAME [dns1,dns2] [ip1,ip2]}"
+  local dns="${2:-$name}" ips="${3:-127.0.0.1}"
+  local dir="$CA_DIR/servers/$name"
+  install -d -m 0700 "$CA_DIR/servers" "$dir"
+  local san="" i=1
+  IFS=','; for d in $dns; do [ -n "$d" ] && san="${san}DNS.$i:$d,"; i=$((i+1)); done
+  i=1; for a in $ips; do [ -n "$a" ] && san="${san}IP.$i:$a,"; i=$((i+1)); done
+  unset IFS
+  san="${san%,}"
+  step "server certificate for '$name'"
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -keyout "$dir/key.pem" -out "$dir/csr.pem" -subj "/CN=$name" 2>/dev/null
+  openssl x509 -req -in "$dir/csr.pem" -CA "$CA_CRT" -CAkey "$CA_KEY" \
+    -set_serial "$(ca_next_serial)" -days 825 -sha256 \
+    -extfile <(printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=%s\n' "$san") \
+    -out "$dir/cert.pem" 2>/dev/null || die "could not sign the server certificate"
+  rm -f "$dir/csr.pem"; chmod 0600 "$dir/key.pem"; chmod 0644 "$dir/cert.pem"
+  ok "$dir/cert.pem  ($san)"
+}
+
+# ca client NAME — one per device or per agent; the .p12 goes to that device
+cmd_ca_client() {
+  ca_require
+  local name="${1:?usage: torhaus ca client NAME}"
+  local dir="$CA_DIR/clients/$name"
+  install -d -m 0700 "$CA_DIR/clients" "$dir"
+  local serial; serial="$(ca_next_serial)"
+  step "client certificate for '$name'"
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -keyout "$dir/key.pem" -out "$dir/csr.pem" -subj "/CN=$name" 2>/dev/null
+  openssl x509 -req -in "$dir/csr.pem" -CA "$CA_CRT" -CAkey "$CA_KEY" \
+    -set_serial "$serial" -days 825 -sha256 \
+    -extfile <(printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n') \
+    -out "$dir/cert.pem" 2>/dev/null || die "could not sign the client certificate"
+  rm -f "$dir/csr.pem"; chmod 0600 "$dir/key.pem"
+  printf '%s' "$serial" > "$dir/serial"
+
+  # A phone or a browser wants one file with both halves in it.
+  local pass; pass="$(openssl rand -hex 12)"
+  openssl pkcs12 -export -inkey "$dir/key.pem" -in "$dir/cert.pem" -certfile "$CA_CRT" \
+    -name "$name" -out "$dir/$name.p12" -passout "pass:$pass" 2>/dev/null \
+    || die "could not build the .p12 bundle"
+  printf '%s\n' "$pass" > "$dir/p12-password.txt"
+  chmod 0600 "$dir/$name.p12" "$dir/p12-password.txt"
+  ok "$dir/$name.p12  (serial $serial)"
+  say "    import password: $pass"
+  hint "it is also in $dir/p12-password.txt"
+  hint "the device must trust $CA_CRT as well"
+}
+
+cmd_ca_list() {
+  ca_require
+  say "${B}CA${R}  $(openssl x509 -in "$CA_CRT" -noout -subject | sed 's/^subject=//')"
+  say "    until $(openssl x509 -in "$CA_CRT" -noout -enddate | cut -d= -f2)"
+  local d
+  for d in "$CA_DIR"/servers/*/; do
+    [ -d "$d" ] || continue
+    say "  server  $(basename "$d")  until $(openssl x509 -in "$d/cert.pem" -noout -enddate | cut -d= -f2)"
+  done
+  for d in "$CA_DIR"/clients/*/; do
+    [ -d "$d" ] || continue
+    local serial state
+    serial="$(cat "$d/serial" 2>/dev/null || echo '?')"
+    state="active"
+    grep -qx "$serial" "$CA_REVOKED" 2>/dev/null && state="${RED}revoked${R}"
+    say "  client  $(basename "$d")  serial $serial  $state"
+  done
+}
+
+cmd_ca_revoke() {
+  ca_require
+  local name="${1:?usage: torhaus ca revoke NAME}"
+  local serial
+  serial="$(cat "$CA_DIR/clients/$name/serial" 2>/dev/null)" || true
+  [ -n "$serial" ] || die "no client certificate called '$name'"
+  grep -qx "$serial" "$CA_REVOKED" 2>/dev/null && { ok "'$name' was already revoked"; return 0; }
+  printf '%s\n' "$serial" >> "$CA_REVOKED"
+  ok "revoked '$name' (serial $serial)"
+  hint "the listeners read $CA_REVOKED on every handshake; no restart needed"
+}
+
 # ---- update ------------------------------------------------------------------
 
 cmd_update() {
@@ -463,6 +596,10 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
   torhaus vm run [--name N]      boot the agent VM on its console
             [--mode shell|selftest|agent] [--mem MB] [--vcpus N]
   torhaus vm list | vm rm NAME
+  torhaus ca init                the installation's own certificate authority
+  torhaus ca server NAME [dns,..] [ip,..]
+  torhaus ca client NAME         a certificate for one device or agent (+ .p12)
+  torhaus ca list | ca revoke NAME
   torhaus update                 report what is behind the pinned versions
   torhaus status                 what is installed and how much room is left
   torhaus uninstall              remove the per-user part
@@ -480,6 +617,14 @@ case "${1:-}" in
   fetch)       shift; cmd_fetch "$@" ;;
   install)     shift; cmd_install "$@" ;;
   image)       shift; case "${1:-}" in build) shift; cmd_image_build "$@" ;; *) usage; exit 1 ;; esac ;;
+  ca)          shift; case "${1:-}" in
+                 init)   shift; cmd_ca_init "$@" ;;
+                 server) shift; cmd_ca_server "$@" ;;
+                 client) shift; cmd_ca_client "$@" ;;
+                 list)   shift; cmd_ca_list "$@" ;;
+                 revoke) shift; cmd_ca_revoke "$@" ;;
+                 *) usage; exit 1 ;;
+               esac ;;
   vm)          shift; case "${1:-}" in
                  run)  shift; cmd_vm_run "$@" ;;
                  list) shift; cmd_vm_list "$@" ;;

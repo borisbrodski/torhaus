@@ -8,10 +8,13 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -64,4 +67,73 @@ func selfSigned(dir string) (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 	return tls.LoadX509KeyPair(certFile, keyFile)
+}
+
+// ---- the installation's own CA ------------------------------------------------
+
+// clientCertAuth builds the TLS config for a listener that accepts only clients
+// holding a certificate from this installation's CA.
+//
+// Why a client certificate at all: a password travels — it can be read over a
+// shoulder, copied out of a password manager, phished. A client certificate
+// cannot be used without the key file that goes with it, every one of them has
+// a name we chose, and any single one can be taken away without touching the
+// others.
+//
+// Revocation is a file of serial numbers, read on every handshake. No CRL
+// distribution, no OCSP responder, nothing to be unreachable at the wrong
+// moment: the listener either sees the serial in the file or it does not.
+func clientCertAuth(certFile, keyFile, caFile, revokedFile string) (*tls.Config, error) {
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("server certificate: %w", err)
+	}
+	caPEM, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("CA certificate: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, errors.New("CA certificate: nothing usable in " + caFile)
+	}
+	return &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+		ClientCAs:    pool,
+		VerifyPeerCertificate: func(_ [][]byte, chains [][]*x509.Certificate) error {
+			if len(chains) == 0 || len(chains[0]) == 0 {
+				return errors.New("no verified client certificate")
+			}
+			peer := chains[0][0]
+			if revoked(revokedFile, peer.SerialNumber) {
+				logJSON("client_cert_refused", "reason", "revoked",
+					"cn", peer.Subject.CommonName, "serial", peer.SerialNumber.String())
+				return fmt.Errorf("client certificate %s (serial %s) is revoked",
+					peer.Subject.CommonName, peer.SerialNumber)
+			}
+			logJSON("client_cert_accepted", "cn", peer.Subject.CommonName,
+				"serial", peer.SerialNumber.String(), "until", peer.NotAfter.Format(time.RFC3339))
+			return nil
+		},
+	}, nil
+}
+
+// revoked reads the serial list fresh every time: revoking must take effect at
+// once, without restarting anything.
+func revoked(path string, serial *big.Int) bool {
+	if path == "" || serial == nil {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false // no list, nothing revoked
+	}
+	want := serial.String()
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == want {
+			return true
+		}
+	}
+	return false
 }
