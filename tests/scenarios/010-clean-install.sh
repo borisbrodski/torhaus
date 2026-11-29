@@ -34,7 +34,9 @@ assert_contains "it may use KVM"             "$out" "is in the group kvm"
 assert_missing  "nothing is left to run as root" "$out" "sudo usermod"
 # The strongest statement the suite can make about the installer: it cannot
 # become root even if it wanted to.
-noroot="$(as_user "grep -nE '(^|[^a-z])sudo |pkexec|doas ' install/torhaus || echo CLEAN")"
+# It prints sudo commands for a human to read; what it must never do is run
+# one, so the check is for sudo at the start of a command, not in a string.
+noroot="$(as_user "grep -nE '^[[:space:]]*(sudo|pkexec|doas)[[:space:]]|[;&|][[:space:]]*(sudo|pkexec|doas)[[:space:]]' install/torhaus || echo CLEAN")"
 assert_contains "the installer never calls sudo" "$noroot" "CLEAN"
 
 head1 "install"

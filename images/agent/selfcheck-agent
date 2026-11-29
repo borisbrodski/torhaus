@@ -11,15 +11,16 @@ fails=0
 check() {  # description command...
   local what="$1"; shift
   if out=$("$@" 2>&1); then
-    echo "  ok    $what${out:+ — ${out%%$'\n'*}}"
+    echo "  ok    $what${out:+ — ${out##*$'\n'}}"
   else
-    echo "  FAIL  $what — ${out%%$'\n'*}"
+    # the last line of a traceback says more than the first
+    echo "  FAIL  $what — ${out##*$'\n'}"
     fails=$((fails+1))
   fi
 }
 
 echo "agent self-check"
-check "the harness answers"        bash -c 'hermes --version | head -1'
+check "the harness answers"        bash -c 'set -o pipefail; hermes --version | head -2 | tail -1'
 check "python runs"                bash -c 'python3 -c "print(\"python\", __import__(\"sys\").version.split()[0])"'
 check "node runs"                  bash -c 'node -e "console.log(\"node\", process.version)"'
 check "ripgrep runs"               bash -c 'rg --version | head -1'
@@ -33,10 +34,14 @@ check "git can make a commit"      bash -c '
   git log --oneline | head -1
   cd /; rm -rf "$d"'
 check "the harness has its config"  bash -c 'test -f /etc/torhaus/hermes-config.yaml && echo /etc/torhaus/hermes-config.yaml'
+# Only places a secret would actually be left: config, homes, the workspace.
+# The harness source legitimately contains token *patterns* (it redacts them),
+# so site-packages is not part of this scan.
 check "no credentials were baked in" bash -c '
-  if grep -rlsIE "syt_[A-Za-z0-9]{20}|-----BEGIN (RSA |EC )?PRIVATE KEY" /etc /opt /home 2>/dev/null | head -1 | grep -q .; then
-    echo "found something that looks like a credential"; exit 1
-  fi
+  hit=$(grep -rlsIE "syt_[A-Za-z0-9]{20}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY" /etc /root /home /workspace 2>/dev/null | head -1)
+  # /etc/ssl/certs is the public trust store, not a secret.
+  keys=$(find /etc /root /home /workspace -path /etc/ssl -prune -o \( -name "id_rsa" -o -name "id_ed25519" -o -name "*.key" -o -name "*.p12" -o -name ".env" -o -name "*creds*.json" \) -print 2>/dev/null | head -1)
+  if [ -n "$hit$keys" ]; then echo "found ${hit:-$keys}"; exit 1; fi
   echo "none found"'
 
 echo

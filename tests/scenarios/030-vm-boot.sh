@@ -26,7 +26,8 @@ assert_missing  "no credential was baked into the image" "$out" "found something
 
 head1 "afterwards"
 assert_contains "the guest powered itself off"       "$out" "reboot: Power down"
-left="$(as_user "pgrep -u $TEST_USER -f 'firecracker' | wc -l")"
+# -x, not -f: -f would match this very command line, which contains the word.
+left="$(as_user "pgrep -u $TEST_USER -x firecracker | wc -l")"
 if [ "${left:-1}" = "0" ]; then pass "no firecracker process is left behind"; else fail "no firecracker process is left behind" "$left still running"; fi
 assert_file "the VM kept its own disk image" "/home/$TEST_USER/.local/share/torhaus/vms/test/rootfs.ext4"
 

@@ -288,16 +288,30 @@ cmd_image_build() {
   # host everything stays ours.
   local work="$DATA/images/.build-$$"
   podman unshare bash -euc '
-    tag="$1"; work="$2"; out="$3"; size="$4"
+    tag="$1"; work="$2"; out="$3"; size="$4"; uid="$5"
     rm -rf "$work"; mkdir -p "$work/root"
     cid=$(podman create "$tag" /bin/true)
-    podman export "$cid" | tar -x -C "$work/root"
+    # --numeric-owner: never re-map through the host passwd file.
+    podman export "$cid" | tar -x --numeric-owner -C "$work/root"
     podman rm "$cid" >/dev/null
+    # The uid a file gets through podman export depends on the id mapping of
+    # whoever builds it, which is not ours to predict. So the image states its
+    # ownership itself: everything root, and the two paths the agent owns.
+    chown -R 0:0 "$work/root"
+    chown -R "$uid:$uid" "$work/root/home/agent" "$work/root/workspace"
     rm -f "$out"
     truncate -s "${size}M" "$out"
     mke2fs -q -t ext4 -L torhaus -d "$work/root" "$out"
     rm -rf "$work"
-  ' _ "$tag" "$work" "$out" "$TORHAUS_IMAGE_SIZE_MB"
+  ' _ "$tag" "$work" "$out" "$TORHAUS_IMAGE_SIZE_MB" "$TORHAUS_AGENT_UID"
+  local owner
+  owner="$(debugfs -R "stat /home/agent" "$out" 2>/dev/null | awk '/^User:/ {print $2}')"
+  if [ "$owner" = "$TORHAUS_AGENT_UID" ]; then
+    ok "/home/agent in the image belongs to uid $TORHAUS_AGENT_UID"
+  else
+    die "the image gave /home/agent to uid ${owner:-?}, expected $TORHAUS_AGENT_UID.
+    The agent could not write in its own home. Not shipping this image."
+  fi
   ok "$out ($(du -m "$out" | cut -f1) MB on disk)"
 }
 

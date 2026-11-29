@@ -20,6 +20,12 @@ head1 "building it again changes nothing that matters"
 out="$(torhaus image build)"
 assert_contains "the second build also succeeds" "$out" ".ext4"
 
+head1 "the image says who owns what"
+owner="$(as_user "debugfs -R 'stat /home/agent' ~/.local/share/torhaus/images/agent-hermes-0.19.0.ext4 2>/dev/null | awk '/^User:/ {print \$2}'")"
+if [ "$owner" = "1000" ]; then pass "/home/agent belongs to the agent (uid 1000)"; else fail "/home/agent belongs to the agent (uid 1000)" "got uid ${owner:-?}"; fi
+root_owner="$(as_user "debugfs -R 'stat /etc' ~/.local/share/torhaus/images/agent-hermes-0.19.0.ext4 2>/dev/null | awk '/^User:/ {print \$2}'")"
+if [ "$root_owner" = "0" ]; then pass "/etc belongs to root"; else fail "/etc belongs to root" "got uid ${root_owner:-?}"; fi
+
 head1 "what the image must not contain"
 # Checked from the host, on the built container image rather than the ext4, so
 # this stays cheap. The in-guest self-check repeats it from the inside.
