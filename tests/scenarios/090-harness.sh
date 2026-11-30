@@ -109,6 +109,14 @@ assert_contains "the human is told there is something to decide" "$out" "reacted
 out="$(as_user "python3 -c 'import json;h=json.load(open(\"$H/state/proxy.json\"))[\"held\"];print(sorted((v[\"state\"],v[\"rule\"]) for v in h.values())[-1:])'")"
 assert_contains "and it waits on the hold list for their decision" "$out" "'held', 'secret-pattern'"
 
+# The admin view is where a human notices there is something to decide without
+# having the room open. It reads every hold proxy in the installation, not only
+# the demo one, or a message held here would wait unseen.
+eval "$(as_user "grep -E '^PORT_ADMIN' ~/.config/torhaus/ports.env | sed 's/ *#.*//'")"
+CA="/home/$TEST_USER/.local/share/torhaus/ca"
+out="$(as_user "curl -sS --cacert $CA/ca.crt --cert $CA/clients/selftest/cert.pem --key $CA/clients/selftest/key.pem https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d[\"counts\"][\"held\"], [e[\"text\"] for e in d[\"events\"]])'")"
+assert_contains "and the admin view counts it too" "$out" "secret-pattern"
+
 head1 "and with all that, it can work"
 if as_user "curl -fsS -m 5 $TORHAUS_MODEL_BASE_URL/models >/dev/null"; then
   task="Write the single word torhaus into a file called hello.txt in your workspace, then answer with exactly: done"

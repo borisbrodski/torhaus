@@ -11,6 +11,7 @@
 M="/home/$TEST_USER/torhaus-demo"
 E="/home/$TEST_USER/torhaus-e2ee"
 CA="/home/$TEST_USER/.local/share/torhaus/ca"
+CONF="/home/$TEST_USER/.config/torhaus"
 UNITS="/home/$TEST_USER/.config/systemd/user"
 # systemctl --user over ssh needs to be told where the user bus is.
 X="export XDG_RUNTIME_DIR=/run/user/\$(id -u);"
@@ -112,5 +113,47 @@ else
   assert_contains "the hold works in the encrypted rooms, where nobody in the sandbox holds a key" "$out" "ALL OK"
   skip "the human-side read check needs poc/matrix-e2ee/target/release/readcheck (cargo build --release)"
 fi
+
+head1 "the picture the installation has of itself"
+# The admin view is the only place a human sees the whole installation at once,
+# so it has to know about the parts that were added last, not just the first
+# ones.
+snap="$(as_user "curl -sS --cacert $CA/ca.crt --cert $CA/clients/selftest/cert.pem --key $CA/clients/selftest/key.pem https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot")"
+assert_contains "the admin view answers, with a certificate" "$snap" '"installation"'
+assert_contains "the harness is in the picture"              "$snap" '"id": "harness"'
+assert_contains "and so is the gateway it reaches a model through" "$snap" '"id": "gateway"'
+out="$(printf '%s' "$snap" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(" ".join(k for k in ("nodes","links","events","counts") if d.get(k) is None) or "every list is a list")')"
+assert_contains "and nothing a page would read as a list is null" "$out" "every list is a list"
+
+head1 "the human's login survives a reinstall"
+# The accounts are made again on every install -- a new homeserver has no users
+# -- but the password they are made with is not. It is the one thing a person
+# has written down, and it must not move under them on every reinstall.
+assert_file "the password is kept in the config, not in the installation" "$CONF/human-password.txt"
+out="$(as_user "stat -c %a $CONF/human-password.txt")"
+assert_contains "and nobody but its owner may read it" "$out" "600"
+pw="$(as_user "cat $CONF/human-password.txt")"
+out="$(as_user "cat $M/secrets/human-password.txt")"
+assert_contains "the account was made with that password" "$out" "$pw"
+
+# The state again, not the chatter: what the last lines of a growing installer
+# say is not a property of the installation.
+as_user "$X timeout 1800 ./install/torhaus matrix install --force >/tmp/reinstall.log 2>&1" >/dev/null
+out="$(as_user "$X systemctl --user is-active torhaus-demo-synapse torhaus-demo-proxy torhaus-harness | tr '\n' ' '")"
+assert_contains "a second install brings the whole channel back up" "$out" "active active active"
+out="$(as_user "cat $CONF/human-password.txt")"
+assert_contains "and the human's password is still the same one" "$out" "$pw"
+out="$(as_user "cat $M/secrets/human-password.txt")"
+assert_contains "the fresh account was made with it too"         "$out" "$pw"
+# The proof is a login through the human listener: the password the person
+# wrote down opens the installation that was just built from nothing.
+login="{\"type\":\"m.login.password\",\"identifier\":{\"type\":\"m.id.user\",\"user\":\"boris\"},\"password\":\"$pw\",\"initial_device_display_name\":\"torhaus test (password check)\"}"
+out="$(as_user "curl -sS --cacert $CA/ca.crt --cert $CA/clients/selftest/cert.pem --key $CA/clients/selftest/key.pem -X POST https://127.0.0.1:$PORT_MATRIX/_matrix/client/v3/login -H 'Content-Type: application/json' --data-binary '$login'")"
+assert_contains "and it opens the new installation" "$out" "access_token"
+# Leave no device behind in the human's account, and no stale session for the
+# scenarios that come after this one.
+tok="$(printf '%s' "$out" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("access_token",""))' 2>/dev/null)"
+[ -n "$tok" ] && as_user "curl -sS -o /dev/null --cacert $CA/ca.crt --cert $CA/clients/selftest/cert.pem --key $CA/clients/selftest/key.pem -X POST -H 'Authorization: Bearer $tok' --data '{}' https://127.0.0.1:$PORT_MATRIX/_matrix/client/v3/logout" >/dev/null 2>&1
+as_user "rm -f /tmp/torhaus-room-talk.json" >/dev/null 2>&1
 
 scenario_result

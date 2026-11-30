@@ -128,9 +128,10 @@ tests/run --user torhaus-t2        # wipe that user, install from scratch, check
 tests/run --user torhaus-t2 030    # one scenario
 ```
 
-176 assertions today, across a clean install, the image build, a VM boot with
+189 assertions today, across a clean install, the image build, a VM boot with
 the fence and in-guest agent self-checks, idempotent updates with a deliberately
-tampered download, the certificate authority, the Matrix channel and the
+tampered download, the certificate authority, the Matrix channel — installed
+twice, to check that a rebuild does not move the human's password — and the
 harness with its gateway. See [tests/README.md](tests/README.md).
 
 ## Running the prototypes

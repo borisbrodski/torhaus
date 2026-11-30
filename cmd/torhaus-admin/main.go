@@ -71,6 +71,7 @@ var (
 	home    = os.Getenv("HOME")
 	dataDir = filepath.Join(home, ".local/share/torhaus")
 	demoDir = filepath.Join(home, "torhaus-demo")
+	hrnsDir = filepath.Join(home, "torhaus-harness")
 )
 
 func main() {
@@ -133,6 +134,13 @@ func collect() snapshot {
 		Installation: filepath.Base(home),
 		TakenAt:      time.Now(),
 		Counts:       map[string]int{},
+		// Empty, not nil. A nil slice marshals to `null`, and a page that is
+		// handed `null` where it was promised a list stops rendering at the
+		// first `.length` -- which is exactly what a fresh installation with
+		// nothing held yet used to serve.
+		Nodes:  []node{},
+		Links:  []link{},
+		Events: []event{},
 	}
 
 	units := systemdUnits()
@@ -169,6 +177,30 @@ func collect() snapshot {
 		}
 	}
 
+	// The harness and the door it reaches a model through. Both exist only
+	// once `torhaus harness install` has run, and the picture says so by
+	// leaving them out rather than drawing them as stopped.
+	harness := readJSON(filepath.Join(hrnsDir, "state", "harness.json"))
+	harnessProxy := readJSON(filepath.Join(hrnsDir, "state", "proxy.json"))
+	if harness != nil {
+		add(node{ID: "harness-proxy", Kind: "service", Label: "Harness proxy",
+			State:  unitState(units, "torhaus-harness-proxy.service"),
+			Detail: "the same hold, for the harness room"})
+		add(node{ID: "gateway", Kind: "service", Label: "Gateway",
+			State:  unitState(units, "torhaus-gateway.service"),
+			Detail: "one pinned model, the key stays here, every call logged",
+			Facts: map[string]string{
+				"model": str(harness["model"]),
+			}})
+		add(node{ID: "harness", Kind: "agent", Label: "Harness",
+			State:  unitState(units, "torhaus-harness.service"),
+			Detail: "Hermes in a sandbox with no network device",
+			Facts: map[string]string{
+				"account": str(harness["user_id"]),
+				"sandbox": "podman, --network=none",
+			}})
+	}
+
 	// The microVMs this installation has built.
 	for _, vm := range dirsIn(filepath.Join(dataDir, "vms")) {
 		add(node{ID: "vm-" + vm, Kind: "vm", Label: "VM " + vm, State: "down",
@@ -182,41 +214,49 @@ func collect() snapshot {
 	add(node{ID: "model", Kind: "outside", Label: "Model", State: "unknown",
 		Detail: "reached by the gateway only"})
 
-	// What the hold has done so far.
+	// What the hold has done so far. Every hold proxy in the installation is
+	// read, not just the demo one: a message the harness proxy stopped is
+	// waiting for the same human and belongs in the same list.
+	type ev struct {
+		t time.Time
+		e event
+	}
+	var evs []ev
 	held, approved, rejected := 0, 0, 0
-	if proxyState != nil {
-		if hm, ok := proxyState["held"].(map[string]any); ok {
-			type ev struct {
-				t time.Time
-				e event
-			}
-			var evs []ev
-			for id, raw := range hm {
-				m, _ := raw.(map[string]any)
-				state := str(m["state"])
-				switch state {
-				case "held":
-					held++
-				case "approved":
-					approved++
-				case "rejected":
-					rejected++
-				}
-				at, _ := time.Parse(time.RFC3339, str(m["at"]))
-				evs = append(evs, ev{at, event{
-					At: at, Kind: state, Who: str(m["sender"]),
-					Reason: str(m["reason"]), Room: str(m["room_id"]), ID: id,
-					Text: str(m["rule"]),
-				}})
-			}
-			sort.Slice(evs, func(i, j int) bool { return evs[i].t.After(evs[j].t) })
-			for i, e := range evs {
-				if i >= 50 {
-					break
-				}
-				s.Events = append(s.Events, e.e)
-			}
+	heldIn := map[string]int{}
+	countHolds := func(name string, st map[string]any) {
+		hm, ok := st["held"].(map[string]any)
+		if !ok {
+			return
 		}
+		for id, raw := range hm {
+			m, _ := raw.(map[string]any)
+			state := str(m["state"])
+			switch state {
+			case "held":
+				held++
+				heldIn[name]++
+			case "approved":
+				approved++
+			case "rejected":
+				rejected++
+			}
+			at, _ := time.Parse(time.RFC3339, str(m["at"]))
+			evs = append(evs, ev{at, event{
+				At: at, Kind: state, Who: str(m["sender"]),
+				Reason: str(m["reason"]), Room: str(m["room_id"]), ID: id,
+				Text: str(m["rule"]),
+			}})
+		}
+	}
+	countHolds("matrix-proxy", proxyState)
+	countHolds("harness-proxy", harnessProxy)
+	sort.Slice(evs, func(i, j int) bool { return evs[i].t.After(evs[j].t) })
+	for i, e := range evs {
+		if i >= 50 {
+			break
+		}
+		s.Events = append(s.Events, e.e)
 	}
 	s.Counts["held"] = held
 	s.Counts["approved"] = approved
@@ -232,9 +272,16 @@ func collect() snapshot {
 		if agents, ok := setup["agents"].(map[string]any); ok {
 			for k := range agents {
 				link1(link{ID: "agent-" + k + "-proxy", From: "agent-" + k, To: "matrix-proxy",
-					Kind: "internal", Label: "filtered sync", Held: held})
+					Kind: "internal", Label: "filtered sync", Held: heldIn["matrix-proxy"]})
 			}
 		}
+	}
+	if harness != nil {
+		link1(link{ID: "edge-harness-proxy", From: "edge", To: "harness-proxy", Kind: "mtls", Label: "edge-from-outside"})
+		link1(link{ID: "harness-proxy-synapse", From: "harness-proxy", To: "synapse", Kind: "internal", Label: "unix socket"})
+		link1(link{ID: "harness-proxy-link", From: "harness", To: "harness-proxy", Kind: "internal", Label: "two calls, one room", Held: heldIn["harness-proxy"]})
+		link1(link{ID: "harness-gateway", From: "harness", To: "gateway", Kind: "internal", Label: "unix socket"})
+		link1(link{ID: "gateway-model", From: "gateway", To: "model", Kind: "plain", Label: "the only way out"})
 	}
 	for _, vm := range dirsIn(filepath.Join(dataDir, "vms")) {
 		link1(link{ID: "vm-" + vm + "-model", From: "vm-" + vm, To: "model", Kind: "blocked",

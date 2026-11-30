@@ -19,6 +19,10 @@ func runSetup(args []string) error {
 	dir := fs.String("dir", "", "demo directory (holds synapse/, run/, state/, secrets/)")
 	server := fs.String("server-name", "", "homeserver name")
 	human := fs.String("human", "boris", "localpart of the human account")
+	// The installer keeps the human's password outside this directory, so a
+	// reinstall does not move the login out from under a person who has it
+	// written down. Empty means "make one up", which is what a bare setup does.
+	humanPassword := fs.String("human-password", "", "password for the human account (default: a fresh random one)")
 	fs.Parse(args)
 	if *dir == "" || *server == "" {
 		return errors.New("-dir and -server-name are required")
@@ -63,7 +67,10 @@ func runSetup(args []string) error {
 	if err != nil {
 		return fmt.Errorf("register torhaus: %w", err)
 	}
-	humanPw := randHex(10)
+	humanPw := *humanPassword
+	if humanPw == "" {
+		humanPw = randHex(10)
+	}
 	humanAcc, err := register(*human, humanPw, false)
 	if err != nil {
 		return fmt.Errorf("register human: %w", err)

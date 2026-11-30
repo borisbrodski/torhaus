@@ -87,11 +87,11 @@ export default function App() {
     return () => clearInterval(t);
   }, [load]);
 
-  const nodes = useMemo(() => (snap ? layout(snap.nodes) : []), [snap]);
+  const nodes = useMemo(() => (snap ? layout(snap.nodes ?? []) : []), [snap]);
   const edges = useMemo(
     () =>
       snap
-        ? snap.links.map((l) => ({
+        ? (snap.links ?? []).map((l) => ({
             id: l.id,
             source: l.from,
             target: l.to,
@@ -175,7 +175,7 @@ export default function App() {
                     {e.reason && <div className="ev-reason">{e.reason}</div>}
                   </li>
                 ))}
-                {snap && snap.events.length === 0 && (
+                {snap && (snap.events ?? []).length === 0 && (
                   <li className="muted">nothing has been held yet</li>
                 )}
               </ul>

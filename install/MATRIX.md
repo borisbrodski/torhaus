@@ -70,6 +70,25 @@ them on the next start.
 | Matrix | 18448 | loopback |
 | admin UI | 18444 | loopback |
 
+## The human's login
+
+`torhaus matrix install` builds the homeserver from nothing, so the accounts in
+it are new every time. The **password is not**: it is written once to
+`~/.config/torhaus/human-password.txt` (0600) and used again on every later
+install, for the same reason the ports are kept — a person has it written down,
+typed into a phone, or noted on a page somewhere, and moving it under them on
+every reinstall is a small betrayal each time. `--new-password` throws it away
+and makes a fresh one.
+
+The recovery key below is the opposite case: it belongs to an account's
+cross-signing identity, so a new account means a new key, always.
+
+What this costs is honest to say: a password that survives a rebuild also
+survives the reason for the rebuild. These are test installations with no real
+data in them (and their logins are written down on purpose). An installation
+that holds something worth protecting should ask for a fresh one — the flag is
+there, and making it the default is a one-line change on that day.
+
 ## Why the agents' rooms are not encrypted
 
 The room a harness works in ([HARNESS.md](HARNESS.md)) has no encryption, and

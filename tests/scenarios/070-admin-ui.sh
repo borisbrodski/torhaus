@@ -28,6 +28,14 @@ assert_contains "so is the VM this user built"        "$snap" '"kind": "vm"'
 assert_contains "and what it cannot reach yet"        "$snap" "no network device yet"
 assert_contains "it counts the certificates issued"   "$snap" '"certificates"'
 
+head1 "a page can be built from what it serves"
+# A nil slice in Go marshals to `null`, and a page that was promised a list
+# stops rendering at the first `.length`. That is how this view went blank on
+# an installation where nothing had been held yet -- the one state every fresh
+# installation is in.
+out="$(printf '%s' "$snap" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(" ".join(k for k in ("nodes","links","events","counts") if d.get(k) is None) or "every list is a list")')"
+assert_contains "no list in the snapshot is null" "$out" "every list is a list"
+
 head1 "who looked at it is written down"
 log="$(as_user "grep admin_client /tmp/admin.log | tail -1")"
 assert_contains "the certificate that looked is named" "$log" "edge-from-outside"

@@ -670,6 +670,30 @@ PORT_BASE_DEFAULT=18440
 
 port_in_use() { ss -ltnH 2>/dev/null | awk '{print $4}' | grep -qE "(:|\.)$1\$"; }
 
+# The human's password, kept where a reinstall cannot reach it.
+#
+# The accounts are made again on every `matrix install` -- a new homeserver has
+# no users -- but the password they are made with does not have to be new. It is
+# the one thing a person has written down, typed into a phone, or put on a wiki
+# page, and changing it under them on every reinstall is a small betrayal each
+# time. So it lives in the config directory beside the ports, for the same
+# reason: what a human has noted down must not move by itself.
+#
+# `--new-password` throws it away and makes a fresh one. When an installation
+# ever holds something worth protecting, that becomes the default; today these
+# are test installations with no real data in them.
+HUMAN_PW_FILE="$CONF/human-password.txt"
+
+human_password() {
+  if [ "${1:-0}" = 1 ]; then rm -f "$HUMAN_PW_FILE"; fi
+  if [ ! -s "$HUMAN_PW_FILE" ]; then
+    install -d -m 0700 "$CONF"
+    head -c 10 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$HUMAN_PW_FILE"
+    chmod 0600 "$HUMAN_PW_FILE"
+  fi
+  cat "$HUMAN_PW_FILE"
+}
+
 matrix_ports() {
   if [ -f "$PORTS_FILE" ]; then
     # shellcheck source=/dev/null
@@ -740,12 +764,13 @@ UNIT
 }
 
 cmd_matrix_install() {
-  local human="boris" server_name="" force=0
+  local human="boris" server_name="" force=0 new_password=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --human) human="$2"; shift ;;
       --server-name) server_name="$2"; shift ;;
       --force) force=1 ;;
+      --new-password) new_password=1 ;;
       *) die "unknown option: $1" ;;
     esac
     shift
@@ -873,7 +898,9 @@ UNIT
   ok "running"
 
   step "accounts and rooms"
-  "$MDIR/bin/torhaus-demo" setup -dir "$MDIR" -server-name "$server_name" -human "$human" >/dev/null \
+  local human_pw; human_pw="$(human_password "$new_password")"
+  "$MDIR/bin/torhaus-demo" setup -dir "$MDIR" -server-name "$server_name" -human "$human" \
+    -human-password "$human_pw" >/dev/null \
     || die "creating the accounts failed"
   ok "accounts, the agents' room and the approvals room"
   if [ -n "$e2ee_bin" ]; then
@@ -1315,9 +1342,11 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
   torhaus ca server NAME [dns,..] [ip,..]
   torhaus ca client NAME         a certificate for one device or agent (+ .p12)
   torhaus ca list | ca revoke NAME
-  torhaus matrix install [--human NAME] [--force]
+  torhaus matrix install [--human NAME] [--force] [--new-password]
                                  the human-in-the-loop channel: homeserver,
                                  hold proxy, demo agents, admin UI and the door
+                                 (the human's password is kept across installs
+                                 unless --new-password says otherwise)
   torhaus matrix status | matrix uninstall
   torhaus harness install [--force] [--new-room] [--model NAME] [--model-url URL]
                                  a real harness in a sandbox with no network,
