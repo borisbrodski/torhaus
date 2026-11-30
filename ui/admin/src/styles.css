@@ -68,28 +68,116 @@ aside button:hover { border-color: #294063; }
 .ev-who { font-size: .85rem; margin-top: .2rem; }
 .ev-reason { color: var(--muted); font-size: .78rem; margin-top: .15rem; }
 
-/* nodes */
-.node {
-  min-width: 190px; border-radius: 12px; padding: .7rem .8rem;
-  background: linear-gradient(180deg, rgba(20,32,53,.95), rgba(10,16,32,.95));
-  border: 1px solid var(--line); color: var(--ink);
-}
-.node-kind { font-family: var(--mono); font-size: .62rem; letter-spacing: .14em;
-             text-transform: uppercase; color: var(--muted); }
-.node-label { font-weight: 600; margin-top: .15rem; }
-.node-detail { color: var(--muted); font-size: .75rem; margin-top: .25rem; line-height: 1.35; }
-.node-state { display: flex; align-items: center; gap: .4rem; margin-top: .5rem;
-              font-family: var(--mono); font-size: .66rem; color: var(--muted); }
-.node-state .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
-.state-up .dot { background: var(--ok); }
-.state-failed .dot { background: var(--bad); }
-.state-down .dot { background: var(--warn); }
+/* ---------------------------------------------------------------- the graph
+   Role first, state second. Every card is the same card; what changes is the
+   glyph and the colour of its tile, so "what is this thing" is answered before
+   the label is read -- the convention every network diagram uses. State is a
+   dot, never the card's colour: a stopped door must still look like a door. */
 
-.node-human { border-color: #2f4a6e; }
-.node-door  { border-color: var(--blue-500); box-shadow: 0 0 0 1px rgba(26,155,255,.25), 0 10px 30px -18px rgba(26,155,255,.8); }
-.node-agent { border-color: #4b3a6a; }
-.node-vm    { border-color: #3a5a4a; }
-.node-outside { border-style: dashed; }
+.zone-head {
+  font-family: var(--mono); font-size: .63rem; letter-spacing: .18em;
+  text-transform: uppercase; color: #5f7a9e;
+}
+
+.node {
+  display: flex; gap: .65rem; align-items: flex-start;
+  width: 200px; border-radius: 14px; padding: .62rem .7rem;
+  background: linear-gradient(180deg, rgba(20,32,53,.96), rgba(10,16,32,.96));
+  border: 1px solid var(--line); color: var(--ink);
+  box-shadow: 0 14px 30px -24px #000;
+  cursor: grab;
+}
+.node:active { cursor: grabbing; }
+.node.is-selected { border-color: var(--blue-500); box-shadow: 0 0 0 1px rgba(26,155,255,.45), 0 16px 34px -22px rgba(26,155,255,.7); }
+
+.node-ico {
+  flex: none; width: 34px; height: 34px; border-radius: 10px;
+  display: grid; place-items: center;
+  background: rgba(255,255,255,.05); border: 1px solid var(--line);
+  color: var(--muted);
+}
+.node-body { min-width: 0; }
+.node-kind { display: flex; align-items: center; gap: .35rem;
+             font-family: var(--mono); font-size: .6rem; letter-spacing: .13em;
+             text-transform: uppercase; color: var(--muted); }
+.node-kind .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); flex: none; }
+.node-label { font-weight: 600; margin-top: .1rem; line-height: 1.2; }
+.node-detail { color: var(--muted); font-size: .72rem; margin-top: .22rem; line-height: 1.35; }
+
+.state-up .node-kind .dot { background: var(--ok); box-shadow: 0 0 0 3px rgba(74,222,128,.14); }
+.state-failed .node-kind .dot { background: var(--bad); box-shadow: 0 0 0 3px rgba(248,113,113,.16); }
+.state-down .node-kind .dot { background: var(--warn); box-shadow: 0 0 0 3px rgba(251,191,36,.14); }
+
+/* Two channels, and they do not mix.
+   Hue on the icon chip says what kind of thing this is -- four families, none
+   of them green, amber or red. Those three belong to state alone, on the dot
+   and on the card's border, so a stopped door still looks like a door and a
+   failed one is impossible to miss. */
+.node-human .node-ico,
+.node-outside .node-ico { color: #9fb4d2; border-color: #35465f; background: rgba(141,163,194,.08); }
+.node-door .node-ico    { color: #4fc3fa; border-color: #1d5f8c; background: rgba(26,155,255,.14); }
+.node-hold .node-ico,
+.node-store .node-ico   { color: #8fa6ff; border-color: #343f72; background: rgba(143,166,255,.12); }
+.node-agent .node-ico,
+.node-vm .node-ico      { color: #c4a6f5; border-color: #4b3a6a; background: rgba(168,130,245,.13); }
+
+/* Outside the installation: the dotted outline every data-flow diagram gives
+   an external entity. Neither of these is ours. */
+.node-human, .node-outside { border-style: dashed; background: linear-gradient(180deg, rgba(16,24,40,.9), rgba(8,13,26,.9)); }
+
+.state-down   { border-color: #6b541a; }
+.state-failed { border-color: #7d2c28; box-shadow: 0 0 0 1px rgba(248,113,113,.25); }
+
+/* Handles exist so lines leave and arrive on the correct side; nobody is
+   meant to drag a new one out of them. */
+.react-flow__handle { opacity: 0; width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; }
+
+.legend {
+  background: rgba(7,12,23,.86); border: 1px solid var(--line); border-radius: 10px;
+  padding: .55rem .65rem; font-size: .72rem; color: var(--muted);
+  display: grid; gap: .3rem;
+}
+.legend-row { display: flex; align-items: center; gap: .5rem; white-space: nowrap; }
+.legend i { width: 24px; height: 0; border-top-width: 2px; border-top-style: solid; flex: none; }
+.legend .l-mtls { border-color: #35bdf6; }
+.legend .l-internal { border-color: #5b7ba6; }
+.legend .l-plain { border-color: #8da3c2; border-top-style: dashed; }
+.legend .l-blocked { border-color: #b4443a; border-top-style: dotted; }
+.legend button {
+  margin-top: .3rem; background: rgba(255,255,255,.05); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 7px; padding: .25rem .5rem;
+  font-size: .72rem; cursor: pointer;
+}
+.legend button:hover { border-color: #294063; }
+
+.panel-head { display: flex; gap: .6rem; align-items: center; margin-bottom: .6rem; }
+.panel-ico { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+             border: 1px solid var(--line); background: rgba(255,255,255,.05); color: var(--muted); }
+.panel-head h2 { margin: 0; }
+.panel-head p { margin: .1rem 0 0; }
 
 .react-flow__controls button { background: var(--navy-800); border-bottom: 1px solid var(--line); color: var(--ink); fill: var(--ink); }
 .react-flow__minimap { background: var(--navy-900); border: 1px solid var(--line); border-radius: 8px; }
+
+.links { margin-top: .9rem; }
+.links h3 { font-family: var(--mono); font-size: .64rem; letter-spacing: .14em;
+            text-transform: uppercase; color: var(--muted); margin: 0 0 .4rem; font-weight: 500; }
+.link { border-left: 2px solid var(--line); padding: .25rem 0 .25rem .55rem; margin-bottom: .35rem; }
+.link-dir { display: block; font-size: .85rem; }
+.link-how { display: block; color: var(--muted); font-size: .74rem; }
+.link-mtls { border-left-color: #35bdf6; }
+.link-internal { border-left-color: #5b7ba6; }
+.link-plain { border-left-color: #8da3c2; }
+.link-blocked { border-left-color: #b4443a; }
+
+/* trust boundaries */
+.boundary {
+  width: 100%; height: 100%; border: 1px dashed #30507d; border-radius: 20px;
+  background: rgba(70,110,170,.07); position: relative; pointer-events: none;
+}
+.boundary-label {
+  position: absolute; top: -8px; left: 16px; padding: 0 .45rem;
+  background: var(--navy-950); color: #6d88ad;
+  font-family: var(--mono); font-size: .6rem; letter-spacing: .14em; text-transform: uppercase;
+  white-space: nowrap;
+}

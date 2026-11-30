@@ -54,6 +54,46 @@ cd ui/admin && npm install && npm run build     # -> dist/
 
 Then point the service at it: `torhaus-admin -static /path/to/ui/admin/dist`.
 
+## The visual language
+
+The first version drew every part as the same grey card and placed them in the
+order they arrived, so the lines crossed each other and nothing could be moved.
+What replaced it follows the conventions these pictures already have -- Kiali's
+service graph, Grafana's node graph, Datadog's service map, the AWS and Azure
+icon sets, the data-flow diagrams of threat modelling, and Cisco's topology
+glyphs. They disagree about plenty, and agree about this:
+
+- **The glyph says what a thing is.** A person, a door, a sieve, a cylinder, a
+  head with an antenna, a machine, a cloud -- the role is readable before the
+  label is. Line art, one weight, no product logos: `src/icons.jsx`, drawn here
+  rather than pulled from an icon package, because the installation must not
+  fetch anything at runtime.
+- **Colour means state, and nothing else.** Green, amber and red belong to the
+  state dot and the card's border. The icon chip carries a low-saturation
+  family tint (outside / door / what the installation runs / agents) and
+  never a status hue, so a stopped door still looks like a door.
+- **What is not ours is drawn as not ours.** The human and the model have a
+  dotted outline: the external entity of every data-flow diagram.
+- **The trust boundaries are drawn**, because where trust changes is the whole
+  question this view exists to answer: a dotted box around the installation,
+  and a second one inside it around the agents, labelled with what is true of
+  them (`no network`). They are not nodes anyone can touch -- they are the
+  bounding box of their members, recomputed, so they follow what they contain.
+- **The lines are quiet.** One colour per kind, explained once in the legend
+  instead of on every edge; open arrowheads; labels only where something is
+  held, or where a human has clicked one end. Selecting a node animates its
+  own lines and dims the rest, and the side panel lists what it reaches in
+  words.
+- **The layout is a pipeline, left to right**, by distance from the human: the
+  columns come from the zone the service reports (`src/layout.js`), and the
+  order *inside* a column is computed by the barycentre of each node's
+  neighbours, swept both ways -- the first half of what a layout engine does,
+  which is the half a dozen nodes need, and no new dependency.
+- **A human can move anything.** Nodes drag, the position is kept in
+  `localStorage` and survives the five-second refresh and a reload, and
+  *reset layout* puts them back. The view refits only when the picture changes
+  shape, never under a hand that is dragging something.
+
 ## What it shows today
 
 - the topology, laid out as the pipeline it is: outside → door → the services
@@ -66,6 +106,7 @@ Then point the service at it: `torhaus-admin -static /path/to/ui/admin/dist`.
 ## Next
 
 - live updates instead of a five-second poll
-- the gateway, once it exists: model route, briefing, audit log
+- a padlock badge on the encrypted hops, the way Kiali marks mTLS, so the
+  question "which of these is protected" survives a colour-blind screen
 - per-channel message counts over time (a sparkline on each edge)
 - a red state when a hold has been waiting too long

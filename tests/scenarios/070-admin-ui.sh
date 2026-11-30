@@ -35,6 +35,10 @@ head1 "a page can be built from what it serves"
 # installation is in.
 out="$(printf '%s' "$snap" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(" ".join(k for k in ("nodes","links","events","counts") if d.get(k) is None) or "every list is a list")')"
 assert_contains "no list in the snapshot is null" "$out" "every list is a list"
+# The picture is laid out in columns by the zone each node reports. A node
+# without one would land in a default column and quietly mean something false.
+out="$(printf '%s' "$snap" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(" ".join(n["id"] for n in d["nodes"] if not n.get("zone")) or "every node says where it stands")')"
+assert_contains "and every node says which zone it is in" "$out" "every node says where it stands"
 
 head1 "who looked at it is written down"
 log="$(as_user "grep admin_client /tmp/admin.log | tail -1")"

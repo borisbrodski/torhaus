@@ -30,9 +30,14 @@ import (
 )
 
 type node struct {
-	ID     string            `json:"id"`
-	Kind   string            `json:"kind"` // human | door | service | agent | vm | outside
-	Label  string            `json:"label"`
+	ID    string `json:"id"`
+	Kind  string `json:"kind"` // human | door | hold | store | agent | vm | outside
+	Label string `json:"label"`
+	// Which band of the picture this belongs in, left to right. The kind says
+	// what a thing is and decides its glyph; the zone says where it stands in
+	// the installation and decides its column. They are not the same question:
+	// the edge and the gateway are both doors, and they are at opposite ends.
+	Zone   string            `json:"zone"`  // human | door | hold | store | agents | way-out | outside
 	State  string            `json:"state"` // up | down | unknown | planned
 	Detail string            `json:"detail,omitempty"`
 	Facts  map[string]string `json:"facts,omitempty"`
@@ -146,21 +151,21 @@ func collect() snapshot {
 	units := systemdUnits()
 	add := func(n node) { s.Nodes = append(s.Nodes, n) }
 
-	add(node{ID: "human", Kind: "human", Label: "Human", State: "up",
+	add(node{ID: "human", Kind: "human", Zone: "human", Label: "Human", State: "up",
 		Detail: "Element, through the door"})
-	add(node{ID: "edge", Kind: "door", Label: "Edge", State: unitState(units, "torhaus-edge.service"),
+	add(node{ID: "edge", Kind: "door", Zone: "door", Label: "Edge", State: unitState(units, "torhaus-edge.service"),
 		Detail: "presents edge-from-outside"})
 
 	// The Matrix side, if this installation has it.
 	setup := readJSON(filepath.Join(demoDir, "state", "setup.json"))
 	proxyState := readJSON(filepath.Join(demoDir, "state", "proxy.json"))
 	if setup != nil {
-		add(node{ID: "matrix-proxy", Kind: "service", Label: "Matrix proxy",
+		add(node{ID: "matrix-proxy", Kind: "hold", Zone: "hold", Label: "Matrix proxy",
 			State:  unitState(units, "torhaus-demo-proxy.service"),
 			Detail: "holds flagged messages", Facts: map[string]string{
 				"server": str(setup["server_name"]),
 			}})
-		add(node{ID: "synapse", Kind: "service", Label: "Synapse",
+		add(node{ID: "synapse", Kind: "store", Zone: "store", Label: "Synapse",
 			State:  unitState(units, "torhaus-demo-synapse.service"),
 			Detail: "no network device, unix socket only"})
 		if agents, ok := setup["agents"].(map[string]any); ok {
@@ -171,7 +176,7 @@ func collect() snapshot {
 			sort.Strings(names)
 			for _, k := range names {
 				a, _ := agents[k].(map[string]any)
-				add(node{ID: "agent-" + k, Kind: "agent", Label: "agent-" + k, State: unitState(units, "torhaus-demo-bot-"+k+".service"),
+				add(node{ID: "agent-" + k, Kind: "agent", Zone: "agents", Label: "agent-" + k, State: unitState(units, "torhaus-demo-bot-"+k+".service"),
 					Detail: str(a["user_id"])})
 			}
 		}
@@ -183,16 +188,16 @@ func collect() snapshot {
 	harness := readJSON(filepath.Join(hrnsDir, "state", "harness.json"))
 	harnessProxy := readJSON(filepath.Join(hrnsDir, "state", "proxy.json"))
 	if harness != nil {
-		add(node{ID: "harness-proxy", Kind: "service", Label: "Harness proxy",
+		add(node{ID: "harness-proxy", Kind: "hold", Zone: "hold", Label: "Harness proxy",
 			State:  unitState(units, "torhaus-harness-proxy.service"),
 			Detail: "the same hold, for the harness room"})
-		add(node{ID: "gateway", Kind: "service", Label: "Gateway",
+		add(node{ID: "gateway", Kind: "door", Zone: "way-out", Label: "Gateway",
 			State:  unitState(units, "torhaus-gateway.service"),
 			Detail: "one pinned model, the key stays here, every call logged",
 			Facts: map[string]string{
 				"model": str(harness["model"]),
 			}})
-		add(node{ID: "harness", Kind: "agent", Label: "Harness",
+		add(node{ID: "harness", Kind: "agent", Zone: "agents", Label: "Harness",
 			State:  unitState(units, "torhaus-harness.service"),
 			Detail: "Hermes in a sandbox with no network device",
 			Facts: map[string]string{
@@ -203,7 +208,7 @@ func collect() snapshot {
 
 	// The microVMs this installation has built.
 	for _, vm := range dirsIn(filepath.Join(dataDir, "vms")) {
-		add(node{ID: "vm-" + vm, Kind: "vm", Label: "VM " + vm, State: "down",
+		add(node{ID: "vm-" + vm, Kind: "vm", Zone: "agents", Label: "VM " + vm, State: "down",
 			Detail: "firecracker, no network device"})
 	}
 	for _, img := range filesIn(filepath.Join(dataDir, "images"), ".ext4") {
@@ -211,7 +216,7 @@ func collect() snapshot {
 		_ = img
 	}
 
-	add(node{ID: "model", Kind: "outside", Label: "Model", State: "unknown",
+	add(node{ID: "model", Kind: "outside", Zone: "outside", Label: "Model", State: "unknown",
 		Detail: "reached by the gateway only"})
 
 	// What the hold has done so far. Every hold proxy in the installation is
