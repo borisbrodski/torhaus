@@ -251,12 +251,15 @@ func (p *proxy) agentSyncE2EE(w http.ResponseWriter, r *http.Request, agent stri
 					continue
 				}
 				roomID, _ := ev["room_id"].(string)
-				if roomID == "" || !p.visibleToAgent(ev, agent) {
+				if roomID == "" || !p.roomAllowed(agent, roomID) || !p.visibleToAgent(ev, agent) {
 					continue
 				}
 				addEvent(roomID, ev)
 			}
 			for roomID, raws := range p.st.Pending[agent] {
+				if !p.roomAllowed(agent, roomID) {
+					continue
+				}
 				for _, raw := range raws {
 					var ev map[string]any
 					if json.Unmarshal(raw, &ev) != nil {

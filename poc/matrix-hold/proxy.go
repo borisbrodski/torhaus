@@ -225,6 +225,55 @@ func mxDeny(w http.ResponseWriter, status int, code, msg string) {
 	json.NewEncoder(w).Encode(map[string]string{"errcode": code, "error": msg})
 }
 
+// roomsFor is the rooms this agent may read and write. An account with no list
+// may use the proxy's own room and nothing else.
+func (p *proxy) roomsFor(agent string) map[string]bool {
+	allowed := map[string]bool{}
+	for _, a := range p.setup.Agents {
+		if a.UserID != agent {
+			continue
+		}
+		rooms := a.Rooms
+		if len(rooms) == 0 && p.setup.RoomID != "" {
+			rooms = []string{p.setup.RoomID}
+		}
+		for _, r := range rooms {
+			if r != "" {
+				allowed[r] = true
+			}
+		}
+		return allowed
+	}
+	if p.setup.RoomID != "" {
+		allowed[p.setup.RoomID] = true
+	}
+	return allowed
+}
+
+func (p *proxy) roomAllowed(agent, room string) bool {
+	return p.roomsFor(agent)[room]
+}
+
+// restrictSyncRooms drops every room this agent is not allowed to see.
+func (p *proxy) restrictSyncRooms(doc map[string]any, agent string) {
+	rooms, _ := doc["rooms"].(map[string]any)
+	if rooms == nil {
+		return
+	}
+	allowed := p.roomsFor(agent)
+	for _, key := range []string{"join", "invite", "leave", "knock", "peek"} {
+		section, _ := rooms[key].(map[string]any)
+		if section == nil {
+			continue
+		}
+		for id := range section {
+			if !allowed[id] {
+				delete(section, id)
+			}
+		}
+	}
+}
+
 // agentHandler is an allowlist: four calls, everything else is refused.
 func (p *proxy) agentHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" && r.URL.Path == "/_matrix/client/versions" {
@@ -299,7 +348,7 @@ func (p *proxy) roundTrip(method, path, rawQuery, token string, body []byte) (in
 func (p *proxy) agentSend(w http.ResponseWriter, r *http.Request, agent, tok string) {
 	m := reSend.FindStringSubmatch(r.URL.Path)
 	room, _ := url.PathUnescape(m[2])
-	if room != p.setup.RoomID {
+	if !p.roomAllowed(agent, room) {
 		logJSON("agent_denied", "agent", agent, "reason", "room not allowed", "room", room)
 		mxDeny(w, 403, "M_FORBIDDEN", "room not allowed")
 		return
@@ -591,6 +640,10 @@ func (p *proxy) agentSync(w http.ResponseWriter, r *http.Request, agent, tok str
 	}
 
 	p.mu.Lock()
+	// The homeserver describes every room the account was invited to. The
+	// allowlist is what makes "this room and nothing else" true, so a room the
+	// account should not see is gone before any event in it is considered.
+	p.restrictSyncRooms(doc, agent)
 	rooms, _ := doc["rooms"].(map[string]any)
 	join, _ := rooms["join"].(map[string]any)
 	for _, rv := range join {
@@ -617,6 +670,10 @@ func (p *proxy) agentSync(w http.ResponseWriter, r *http.Request, agent, tok str
 			rooms["join"] = join
 		}
 		for roomID, raws := range pend {
+			if !p.roomAllowed(agent, roomID) {
+				logJSON("pending_dropped", "agent", agent, "reason", "room not allowed", "room", roomID)
+				continue
+			}
 			rm, _ := join[roomID].(map[string]any)
 			if rm == nil {
 				rm = map[string]any{}

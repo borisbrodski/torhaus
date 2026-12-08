@@ -77,6 +77,7 @@ var (
 	dataDir = filepath.Join(home, ".local/share/torhaus")
 	demoDir = filepath.Join(home, "torhaus-demo")
 	hrnsDir = filepath.Join(home, "torhaus-harness")
+	rschDir = filepath.Join(home, "torhaus-research")
 )
 
 func main() {
@@ -205,6 +206,20 @@ func collect() snapshot {
 				"sandbox": "podman, --network=none",
 			}})
 	}
+	// The research sandbox is a second agent. It shares the hold proxy — so a
+	// message one of them has held is hidden from the other — and it shares
+	// nothing else. It is drawn only once it has been installed.
+	research := readJSON(filepath.Join(rschDir, "state", "harness.json"))
+	if research != nil {
+		add(node{ID: "research", Kind: "agent", Zone: "agents", Label: "Research",
+			State:  unitState(units, "torhaus-research.service"),
+			Detail: "second sandbox: no network, no private data",
+			Facts: map[string]string{
+				"account": str(research["user_id"]),
+				"sandbox": "podman, --network=none",
+				"egress":  "none yet",
+			}})
+	}
 
 	// The microVMs this installation has built.
 	for _, vm := range dirsIn(filepath.Join(dataDir, "vms")) {
@@ -287,6 +302,11 @@ func collect() snapshot {
 		link1(link{ID: "harness-proxy-link", From: "harness", To: "harness-proxy", Kind: "internal", Label: "two calls, one room", Held: heldIn["harness-proxy"]})
 		link1(link{ID: "harness-gateway", From: "harness", To: "gateway", Kind: "internal", Label: "unix socket"})
 		link1(link{ID: "gateway-model", From: "gateway", To: "model", Kind: "plain", Label: "the only way out"})
+	}
+	if research != nil && harness != nil {
+		link1(link{ID: "research-proxy", From: "research", To: "harness-proxy", Kind: "internal", Label: "one shared room"})
+		link1(link{ID: "research-gateway", From: "research", To: "gateway", Kind: "internal", Label: "unix socket, same pin"})
+		link1(link{ID: "harness-research", From: "harness", To: "research", Kind: "internal", Label: "the room a human can read"})
 	}
 	for _, vm := range dirsIn(filepath.Join(dataDir, "vms")) {
 		link1(link{ID: "vm-" + vm + "-model", From: "vm-" + vm, To: "model", Kind: "blocked",

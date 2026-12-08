@@ -32,6 +32,10 @@ type Setup struct {
 type Account struct {
 	UserID string `json:"user_id"`
 	Token  string `json:"token"`
+	// Rooms this account may read and write through the proxy. Empty means the
+	// proxy's own room and nothing else, which is how every account worked
+	// before one agent also spoke in a room shared with a second sandbox.
+	Rooms []string `json:"rooms,omitempty"`
 }
 
 // AgentFile is what one bot gets: its own token and nothing else.

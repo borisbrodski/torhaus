@@ -103,6 +103,26 @@ today, and the VM will reach the same code over the tap at `10.0.0.1:8080`,
 which is the address the agent image has been configured for all along. Nothing
 about the pin, the credential, the allowlist or the log changes with the move.
 
+## The second sandbox
+
+`torhaus research install` puts a second Hermes beside the first. It has its
+own account, its own home and its own workspace, and none of those are the
+first sandbox's. There is still no network in it. The internet it will
+eventually have is the first egress any Torhaus compartment gets, and it is
+not this step: when it comes, it comes through a proxy of ours or not at all.
+
+The two of them share one room, **Torhaus agents**, and the human is in it.
+The research account is not in the harness room, so work a human handed the
+first agent stays there. Each agent's allowlist is on its account in the hold
+proxy, which both sandboxes use, so a line one of them has held is hidden from
+the other as well.
+
+The first agent asks with `torhaus-ask "question"` and the answer is printed
+back to it. The research agent does not get a matching command, and a reply
+does not start a new task on the asking side: if each answer started the other
+agent, the two would talk forever. `!stop` and `!fresh` work in the shared
+room the same way they work in the harness room.
+
 ## What this does not solve
 
 - **A container is not a VM.** The fence here is a network namespace and a

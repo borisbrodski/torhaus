@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# A second sandbox, still with no way out.
+#
+# Scenario 090 is one harness in one room. This one adds the research agent
+# beside it: its own account, its own workspace, a room both of them can write
+# in and a human is in, and the same fence. Nothing here gives it a route.
+# What a rejected message means to the sender is still an open question, so
+# this scenario does not invent an answer; it checks the hold that already
+# exists, and that the other sandbox does not receive a held line.
+. "$(dirname "$0")/../lib.sh"
+
+M="/home/$TEST_USER/torhaus-demo"
+H="/home/$TEST_USER/torhaus-harness"
+R="/home/$TEST_USER/torhaus-research"
+X="export XDG_RUNTIME_DIR=/run/user/\$(id -u);"
+IN_H="$X podman exec torhaus-harness"
+IN_R="$X podman exec torhaus-research"
+
+head1 "installing the second sandbox"
+since="$(date -Iseconds)"
+out="$(as_user "$X timeout 1800 ./install/torhaus research install --force 2>&1 | tail -40")"
+assert_contains "it came up" "$out" "second sandbox, no network"
+room="$(as_user "python3 -c 'import json;print(json.load(open(\"$R/state/harness.json\"))[\"room_id\"])'")"
+assert_contains "the shared room exists" "$room" "!"
+out="$(as_user "$X systemctl --user is-active torhaus-research")"
+assert_contains "torhaus-research is running" "$out" "active"
+
+head1 "the second sandbox has no network, and none of the first sandbox's files"
+out="$(as_user "$IN_R ip -o link show | awk '{print \$2}' | tr -d ':' | tr '\n' ' '")"
+assert_contains "it has a loopback"      "$out" "lo"
+assert_missing  "and no other interface"  "$out" "eth0"
+out="$(as_user "$IN_R bash -c 'getent hosts pypi.org >/dev/null && echo resolved || echo no-dns'")"
+assert_contains "and there is no name resolution" "$out" "no-dns"
+as_user "echo private-marker > $H/workspace/private-marker.txt"
+out="$(as_user "$IN_R bash -c 'test -f /workspace/private-marker.txt && echo sees-it || echo own-workspace'")"
+assert_contains "the other workspace is not mounted in" "$out" "own-workspace"
+out="$(as_user "$IN_H bash -c 'test -f /workspace/private-marker.txt && echo sees-own'")"
+assert_contains "the first sandbox still sees its own file" "$out" "sees-own"
+out="$(as_user "$IN_R bash -c 'test -e $H/state/harness.json && echo sees-token || echo no-token'")"
+assert_contains "and it cannot read the other agent's token" "$out" "no-token"
+
+head1 "each agent reaches the shared room and nothing else"
+hroom="$(as_user "python3 -c 'import json;print(json.load(open(\"$H/state/harness.json\"))[\"room_id\"])'")"
+rtok="$(as_user "python3 -c 'import json;print(json.load(open(\"$R/state/harness.json\"))[\"token\"])'")"
+htok="$(as_user "python3 -c 'import json;print(json.load(open(\"$H/state/harness.json\"))[\"token\"])'")"
+enc_h="$(as_user "python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=\"\"))' '$hroom'")"
+out="$(as_user "$IN_R bash -c 'curl -s -m 10 -o /dev/null -w http=%{http_code} -X PUT -H \"authorization: Bearer $rtok\" -H content-type:application/json -d {\\\"msgtype\\\":\\\"m.text\\\",\\\"body\\\":\\\"x\\\"} http://127.0.0.1:8081/_matrix/client/v3/rooms/$enc_h/send/m.room.message/t-denied; echo'")"
+assert_contains "the research agent cannot write in the harness room" "$out" "http=403"
+# torhaus-say, not a hand-quoted curl: a room id begins with "!" and a JSON
+# body does not survive ssh, the shell and podman exec. The 403 above does not
+# read the body, so that one can stay a curl.
+out="$(as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"hello from research\"'")"
+assert_contains "and it can write in the shared room" "$out" "posted"
+out="$(as_user "$IN_H bash -c 'curl -s -m 10 -o /dev/null -w http=%{http_code} -X PUT -H \"authorization: Bearer $htok\" -H content-type:application/json -d {\\\"msgtype\\\":\\\"m.text\\\",\\\"body\\\":\\\"x\\\"} http://127.0.0.1:8081/_matrix/client/v3/rooms/%21nosuch%3Atorhaus/send/m.room.message/t-no; echo'")"
+assert_contains "the harness still cannot write in a room it was not given" "$out" "http=403"
+
+head1 "a human is in the room, and the research agent is not in the private one"
+out="$(as_user "python3 - '$M/synapse/run/main.sock' '$H/state/setup.json' '$H/state/harness.json' '$R/state/harness.json' <<'PY'
+import json, socket, http.client, sys, urllib.parse
+sock, setup_p, hermes_p, research_p = sys.argv[1:]
+setup, hermes, research = (json.load(open(p)) for p in (setup_p, hermes_p, research_p))
+
+class U(http.client.HTTPConnection):
+    def __init__(self):
+        super().__init__('localhost')
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.connect(sock)
+def members(room):
+    c = U()
+    c.request('GET', '/_matrix/client/v3/rooms/' + urllib.parse.quote(room, safe='') + '/joined_members',
+              headers={'Authorization': 'Bearer ' + setup['torhaus']['token'], 'X-Forwarded-For': '127.0.0.1'})
+    r = c.getresponse()
+    body = json.loads(r.read())
+    return sorted(body.get('joined', {}))
+shared, private = members(research['room_id']), members(hermes['room_id'])
+human = setup['approvers'][0]
+print('shared-human', human in shared)
+print('shared-hermes', hermes['user_id'] in shared)
+print('shared-research', research['user_id'] in shared)
+print('private-research', research['user_id'] in private)
+PY")"
+assert_contains "the human is in the shared room"          "$out" "shared-human True"
+assert_contains "both agents are in it"                    "$out" "shared-hermes True"
+assert_contains "including the research agent"             "$out" "shared-research True"
+assert_contains "the research agent is not in the harness room" "$out" "private-research False"
+
+head1 "they can actually exchange a line, without a model"
+# Wait until the research agent has announced itself, so that announcement is
+# already history when the question is asked and cannot be mistaken for the reply.
+agent="$(as_user "python3 -c 'import json;print(json.load(open(\"$R/state/harness.json\"))[\"user_id\"])'")"
+ready=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  started="$(as_user "$X journalctl --user -u torhaus-research --since '$since' --no-pager -o cat | grep -c harness_started || true")"
+  ready="$(as_user "$X journalctl --user -u torhaus-harness-proxy --since '$since' --no-pager -o cat | grep message_passed | grep -F '$agent' | tail -1")"
+  [ "${started:-0}" -gt 0 ] && [ -n "$ready" ] && break
+  sleep 2
+done
+assert_contains "the research agent has spoken in the room" "$ready" "message_passed"
+out="$(as_user "$IN_H bash -lc '/home/agent/bin/torhaus-ask \"!stop\"'" )"
+assert_contains "the harness can ask" "$out" "posted"
+assert_contains "and the research agent answers, without starting a task" "$out" "Nothing is running."
+
+head1 "a held line is kept from the other sandbox"
+out="$(as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"the password is hunter2-demo\"'")"
+assert_contains "the research agent can send a line of its own" "$out" "posted"
+sleep 2
+out="$(as_user "$X journalctl --user -u torhaus-harness-proxy -n 40 --no-pager -o cat | grep message_held | tail -1")"
+assert_contains "and the proxy holds it" "$out" "secret-pattern"
+out="$(as_user "$X podman exec -i torhaus-harness python3 - <<'PY'
+import json, urllib.request
+st = json.load(open('$H/state/harness.json'))
+req = urllib.request.Request(
+    'http://127.0.0.1:8081/_matrix/client/v3/sync?timeout=0',
+    headers={'Authorization': 'Bearer ' + st['token']})
+with urllib.request.urlopen(req, timeout=20) as r:
+    doc = json.load(r)
+room = st.get('peer_room_id', '')
+events = (((doc.get('rooms') or {}).get('join') or {}).get(room) or {}).get('timeline', {}).get('events') or []
+print('hidden' if 'hunter2-demo' not in json.dumps(events) else 'LEAK')
+PY")"
+assert_contains "the other sandbox does not receive the held line" "$out" "hidden"
+
+eval "$(as_user "grep -E '^PORT_ADMIN' ~/.config/torhaus/ports.env | sed 's/ *#.*//'")"
+CA="/home/$TEST_USER/.local/share/torhaus/ca"
+out="$(as_user "curl -sS --cacert $CA/ca.crt --cert $CA/clients/selftest/cert.pem --key $CA/clients/selftest/key.pem https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot")"
+assert_contains "the admin view shows the research sandbox" "$out" '"id": "research"'
+
+scenario_result

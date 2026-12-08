@@ -49,6 +49,15 @@ type state struct {
 	RoomID    string   `json:"room_id"`
 	Approvers []string `json:"approvers"`
 	Model     string   `json:"model"`
+	// Role is "" for the harness a human tasks, and "research" for the sandbox
+	// that answers questions in the shared room. Only the research role treats
+	// a peer's message as a task. The other way round would be a loop: each
+	// reply would start the other agent again.
+	Role string `json:"role,omitempty"`
+	// PeerRoomID is the room shared with the other sandbox. Empty when this
+	// agent has no peer yet. The research agent's own RoomID is that room.
+	PeerRoomID string   `json:"peer_room_id,omitempty"`
+	Peers      []string `json:"peers,omitempty"`
 }
 
 type harness struct {
@@ -122,10 +131,8 @@ func main() {
 	h.waitForProxy(60 * time.Second)
 
 	logJSON("harness_started", "agent", h.st.UserID, "room", h.st.RoomID, "model", h.st.Model,
-		"network", "none; two mounted sockets", "tasked_by", strings.Join(h.st.Approvers, ","))
-	h.say(fmt.Sprintf("Harness up. Model %s through the gateway, no network in here, %s as my workspace. "+
-		"Write me a task; !stop ends the one that runs, !fresh forgets the conversation so far.",
-		h.st.Model, h.workspace))
+		"role", h.role(), "network", "none; two mounted sockets", "tasked_by", strings.Join(h.st.Approvers, ","))
+	h.say(h.hello())
 	h.loop()
 }
 
@@ -156,9 +163,19 @@ func (h *harness) waitForProxy(limit time.Duration) {
 // writes as a task. It starts from the current end of the timeline: a restart
 // must not re-run the last thing it saw.
 func (h *harness) loop() {
-	approver := map[string]bool{}
+	speaker := map[string]bool{}
 	for _, u := range h.st.Approvers {
-		approver[u] = true
+		speaker[u] = true
+	}
+	peer := map[string]bool{}
+	// A peer may task the research sandbox. The harness a human tasks does not
+	// listen to its peer: the reply would become a new task, and the two would
+	// talk forever. It asks, with torhaus-ask, and the answer comes back there.
+	if h.st.Role == "research" {
+		for _, u := range h.st.Peers {
+			speaker[u] = true
+			peer[u] = true
+		}
 	}
 	since := ""
 	for {
@@ -198,10 +215,14 @@ func (h *harness) loop() {
 			if ev.Type != "m.room.message" || ev.Content.MsgType != "m.text" {
 				continue
 			}
-			if !approver[ev.Sender] {
-				continue // only the humans who may task this agent
+			if !speaker[ev.Sender] {
+				continue // humans who may task this agent, and — for research — its peer
 			}
-			h.onMessage(ev.Sender, strings.TrimSpace(ev.Content.Body))
+			body := strings.TrimSpace(ev.Content.Body)
+			if peer[ev.Sender] {
+				logJSON("peer_message", "from", ev.Sender, "chars", fmt.Sprint(len(body)))
+			}
+			h.onMessage(ev.Sender, body)
 		}
 	}
 }
@@ -318,20 +339,64 @@ func (h *harness) run(sender, task string) {
 	}
 }
 
+func (h *harness) role() string {
+	if h.st.Role == "" {
+		return "harness"
+	}
+	return h.st.Role
+}
+
+func (h *harness) hello() string {
+	if h.st.Role == "research" {
+		return fmt.Sprintf("Research agent up. Model %s through the gateway, no network and no private data in here, %s as my workspace. "+
+			"This room is the only one I can reach. A question from you or from the other agent is a task; !stop ends it, !fresh forgets the conversation.",
+			h.st.Model, h.workspace)
+	}
+	extra := ""
+	if h.st.PeerRoomID != "" {
+		extra = " There is a second sandbox I can ask, with torhaus-ask; it cannot see this workspace."
+	}
+	return fmt.Sprintf("Harness up. Model %s through the gateway, no network in here, %s as my workspace. "+
+		"Write me a task; !stop ends the one that runs, !fresh forgets the conversation so far.%s",
+		h.st.Model, h.workspace, extra)
+}
+
 // briefing is what the harness is told about where it is. It is the truth: an
 // agent that is lied to about its situation behaves unpredictably, and this one
 // is going to find out anyway -- there is no network to be surprised by.
 func (h *harness) briefing(task string) string {
-	return strings.Join([]string{
+	lines := []string{
 		"You are an AI agent running inside a Torhaus sandbox.",
 		"",
 		"Where you are:",
 		"- a container with no network: no internet, no DNS, no other host.",
 		"- the model you are talking to is reached through a gateway that pins it and logs every call.",
 		"- " + h.workspace + " is yours to work in. Nothing outside it is yours.",
-		"- you talk to a human through a Matrix room. Everything you print at the end lands there.",
-		"- `" + filepath.Join(h.home, "bin", "torhaus-say") + " \"text\"` posts a line to that room while you work.",
-		"  Use it to say what you are doing when a step takes a while, not for every thought.",
+	}
+	say := filepath.Join(h.home, "bin", "torhaus-say")
+	if h.st.Role == "research" {
+		lines = append(lines,
+			"- you have no private data. Do not ask the other agent for any, and do not invent some.",
+			"- this room is the only room you can reach. A human can read everything in it.",
+			"- `"+say+" \"text\"` posts a line here while you work.",
+			"  Use it to say what you are doing when a step takes a while, not for every thought.",
+		)
+	} else {
+		lines = append(lines,
+			"- you talk to a human through a Matrix room. Everything you print at the end lands there.",
+			"- `"+say+" \"text\"` posts a line to that room while you work.",
+			"  Use it to say what you are doing when a step takes a while, not for every thought.",
+		)
+		if h.st.PeerRoomID != "" {
+			ask := filepath.Join(h.home, "bin", "torhaus-ask")
+			lines = append(lines,
+				"- a second agent sits in another sandbox and cannot see this workspace.",
+				"  `"+ask+" \"question\"` posts the question into the room you share and prints the answer.",
+				"  It has no network either. Do not put anything private from this workspace into that question.",
+			)
+		}
+	}
+	lines = append(lines,
 		"- messages that look like credentials are held by a proxy until the human approves them,",
 		"  so do not try to put secrets in the room; say where something is instead of what it is.",
 		"",
@@ -340,7 +405,8 @@ func (h *harness) briefing(task string) string {
 		"",
 		"The task:",
 		task,
-	}, "\n")
+	)
+	return strings.Join(lines, "\n")
 }
 
 // say posts one message, cut into pieces the proxy accepts. The proxy may hold
@@ -453,7 +519,86 @@ except Exception as e:
     sys.exit(1)
 SAY
 `, matrixListen, url.PathEscape(h.st.RoomID), h.st.Token)
-	return os.WriteFile(filepath.Join(bin, "torhaus-say"), []byte(say), 0o700)
+	if err := os.WriteFile(filepath.Join(bin, "torhaus-say"), []byte(say), 0o700); err != nil {
+		return err
+	}
+	askPath := filepath.Join(bin, "torhaus-ask")
+	if h.st.PeerRoomID == "" || h.st.Role == "research" {
+		_ = os.Remove(askPath)
+		return nil
+	}
+	// Asks the other sandbox one question and prints its answer. The wait is
+	// here, not in the room loop: a reply must not start another task, or the
+	// two agents would answer each other without end.
+	roomJSON, _ := json.Marshal(h.st.PeerRoomID)
+	peersJSON, _ := json.Marshal(h.st.Peers)
+	ask := strings.NewReplacer(
+		"{{LISTEN}}", matrixListen,
+		"{{TOKEN}}", h.st.Token,
+		"{{ROOM_ESC}}", url.PathEscape(h.st.PeerRoomID),
+		"{{ROOM_JSON}}", string(roomJSON),
+		"{{PEERS_JSON}}", string(peersJSON),
+	).Replace(`#!/usr/bin/env python3
+# torhaus-ask "question" — ask the other sandbox, and print what it answers.
+import json, sys, time, urllib.parse, urllib.request
+if len(sys.argv) < 2 or not sys.argv[1].strip():
+    print('usage: torhaus-ask "question"', file=sys.stderr)
+    sys.exit(2)
+base = "http://{{LISTEN}}"
+token = "{{TOKEN}}"
+room = json.loads('''{{ROOM_JSON}}''')
+peers = set(json.loads('''{{PEERS_JSON}}'''))
+body = sys.argv[1]
+
+def call(method, url, payload=None, timeout=30):
+    data = None if payload is None else json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+try:
+    caught = call("GET", base + "/_matrix/client/v3/sync?timeout=0", timeout=20)
+except Exception as e:
+    print("could not reach the room:", e, file=sys.stderr)
+    sys.exit(1)
+since = caught.get("next_batch", "")
+try:
+    posted = call("PUT", base + "/_matrix/client/v3/rooms/{{ROOM_ESC}}/send/m.room.message/ask-" + str(time.time_ns()),
+                  {"msgtype": "m.text", "body": body})
+except Exception as e:
+    print("could not post:", e, file=sys.stderr)
+    sys.exit(1)
+print("posted", posted.get("event_id", ""), flush=True)
+deadline = time.time() + 180
+while time.time() < deadline:
+    q = base + "/_matrix/client/v3/sync?timeout=10000"
+    if since:
+        q += "&since=" + urllib.parse.quote(since)
+    try:
+        res = call("GET", q, timeout=25)
+    except Exception as e:
+        print("waiting:", e, file=sys.stderr)
+        time.sleep(2)
+        continue
+    since = res.get("next_batch", since)
+    events = (((res.get("rooms") or {}).get("join") or {}).get(room) or {}).get("timeline", {}).get("events") or []
+    for ev in events:
+        if ev.get("sender") not in peers:
+            continue
+        if ev.get("type") != "m.room.message":
+            continue
+        content = ev.get("content") or {}
+        if content.get("msgtype") != "m.text":
+            continue
+        print(content.get("body", ""))
+        sys.exit(0)
+print("no reply yet", file=sys.stderr)
+sys.exit(1)
+`)
+	return os.WriteFile(askPath, []byte(ask), 0o700)
 }
 
 // ---- plumbing ---------------------------------------------------------------

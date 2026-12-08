@@ -46,6 +46,7 @@ Output is one line per assertion; logs land in
 | `070-admin-ui` | the admin view answers nobody without a certificate, shows this installation, serves nothing a page would read as a list and find `null`, and has no endpoint that changes anything |
 | `080-matrix-channel` | `torhaus matrix install` builds the whole human-in-the-loop channel from scratch; the human side has no Unix socket and no plaintext port; an agent process cannot open a TCP socket at all, so neither the Matrix listener, the admin UI, the door nor the internet exists for it; exactly one listener faces the network; and both hold selftests pass, so agents can really work in it; the admin view knows about the harness and the gateway; and a second install builds everything again without moving the human's password |
 | `090-harness` | a real harness installed in that channel: from inside its sandbox there is no interface but loopback, no DNS and no route to the model's real address; a request for another model is answered by the pinned one and the audit log says so; its Matrix surface is still two calls; its own credential-looking message is held and not shown to the human — and then a task given through the human listener produces the work in the workspace and the answer in the room |
+| `100-research` | a second sandbox beside that one, still with no network: its own workspace, a room both agents and the human are in, the research agent kept out of the harness room, a question answered without a model, and a held line that the other sandbox does not receive |
 
 ## Where this is going
 

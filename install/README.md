@@ -41,6 +41,7 @@ Nothing younger than the 14-day cooldown goes in there.
 
 ./install/torhaus matrix install         # the human-in-the-loop channel — MATRIX.md
 ./install/torhaus harness install        # a harness at work behind it — HARNESS.md
+./install/torhaus research install       # a second sandbox, no network yet — HARNESS.md
 ```
 
 The last two build the part a human actually sees: a homeserver of this
