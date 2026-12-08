@@ -105,6 +105,11 @@ glyphs. They disagree about plenty, and agree about this:
 
 ## Next
 
+- a **busy state for the harness** (asked for 2026-11-30). systemd only knows
+  running or failed; "Hermes is mid-task" has to come from the harness itself --
+  a line in `~/torhaus-harness/state/harness.json` when a turn starts and ends,
+  which the snapshot reads and the node shows as a pulse. The same mechanism
+  gives "waiting for a human" on a hold.
 - live updates instead of a five-second poll
 - a padlock badge on the encrypted hops, the way Kiali marks mTLS, so the
   question "which of these is protected" survives a colour-blind screen
