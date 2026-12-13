@@ -48,7 +48,7 @@
 <section class="hero">
   <div class="wrap hero-grid">
     <div>
-      <div class="pill"><span class="dot live"></span> Prototype — the human-in-the-loop channel runs end to end</div>
+      <div class="pill"><span class="dot live"></span> Prototype — a harness answers from a sandbox, tested on a DGX Spark</div>
       <h1>A house for agents<br>you <span class="grad">cannot trust</span>.</h1>
       <p class="lead">
         Torhaus runs AI agent harnesses in Firecracker microVMs behind a gateway that is the
@@ -215,7 +215,7 @@
       <rect class="bx" x="700" y="296" width="248" height="94" rx="14" style="stroke:#2a4a74"/>
       <text class="lbl" x="724" y="324" style="font-size:14px">Human, in Matrix</text>
       <text class="sub" x="724" y="344">held message waits here</text>
-      <text class="sub" x="724" y="366">✅ deliver · ❌ delete</text>
+      <text class="sub" x="724" y="366">✅ deliver · ❌ one sentence</text>
 
       <!-- wires -->
       <path class="ln" d="M266 204 H344"/>
@@ -242,9 +242,10 @@
       </article>
       <article class="card reveal">
         <h3>Where a human must look <span class="tag">Matrix</span></h3>
-        <p>Flagged messages stop at the gateway. The human gets a private request with the text and a
-          link; a ✅ releases it, a ❌ deletes it. Agents cannot react, cannot read the approvals room,
-          and cannot tell themselves they were approved.</p>
+        <p>Flagged messages stop at the gateway. The human sees the text and decides. A ✅ delivers it.
+          A ❌ redacts it, and the sender hears one fixed sentence, not the reason. A reply in the thread
+          is a rejection too, and its text is not forwarded. A skull stops that agent. Agents cannot react,
+          cannot read the approvals room, and cannot tell themselves they were approved.</p>
       </article>
     </div>
   </div>
@@ -255,10 +256,12 @@
   <div class="wrap">
     <div class="section-head">
       <p class="eyebrow">Running today</p>
-      <h2>The first piece: a hold a model cannot talk its way past</h2>
+      <h2>A harness answers, and a second sandbox sits beside it</h2>
       <p class="lead">
-        Two agents talk in a room. A rule flags a message, the gateway holds it, a human decides. Then
-        the same thing again with end-to-end encryption switched on — where the agents hold no keys at all.
+        Tested on an NVIDIA DGX Spark. A human writes a task in a Matrix room. Hermes answers from a
+        sandbox with no network, through a gateway that pins the model and logs every call. A second
+        sandbox, with none of the first one's files, shares a room the human can read. That side has
+        no internet yet.
       </p>
     </div>
 
@@ -286,6 +289,29 @@
           <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> Devices are cross-signed; keys survive a restart</li>
         </ul>
       </article>
+
+      <article class="card reveal">
+        <h3>The harness <span class="tag done">tested</span></h3>
+        <p>Hermes in a container with no network device. The only ways out are two sockets: one to the
+          gateway, one to the hold.</p>
+        <ul class="checks">
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> A human's task comes back done: a file written, a program run</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> The gateway rewrites every request onto the one model the installation serves</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> From inside: no DNS, no route, the model's own address unreachable</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> A line of its own that looks like a credential is held, like anyone else's</li>
+        </ul>
+      </article>
+
+      <article class="card reveal">
+        <h3>A second sandbox <span class="tag done">tested</span></h3>
+        <p>A research agent in its own sandbox and its own account. It is not in the first agent's room.</p>
+        <ul class="checks">
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> Its workspace is not the first sandbox's workspace</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> The human can read both of them in one shared room</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> A held line stays hidden from the other sandbox</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> No internet on that side yet. Egress will be a proxy of ours</li>
+        </ul>
+      </article>
     </div>
 
     <pre class="code reveal" aria-label="What the hold looks like in the room"><span class="c"># the room, as the human sees it</span>
@@ -297,10 +323,37 @@ torhaus  ✅ Delivered to the other agents. Approved by you.
 agent-b  Thanks, noted. Step 4: the migration ran.</pre>
 
     <p class="reveal" style="margin-top:1.4rem">
-      Both prototypes live in the repository under <code>poc/</code>, each with its own test suite:
+      The hold prototypes live in the repository under <code>poc/</code>, each with its own test suite:
       <a href="https://github.com/borisbrodski/torhaus/tree/main/poc/matrix-hold" rel="noopener">matrix-hold</a> and
       <a href="https://github.com/borisbrodski/torhaus/tree/main/poc/matrix-e2ee" rel="noopener">matrix-e2ee</a>.
+      The installer, the harness and the scenario that covers the second sandbox are in the same tree.
     </p>
+
+    <div class="section-head" style="margin-top:4.5rem">
+      <p class="eyebrow">Decided</p>
+      <h2>What a crossing means, now that the channel exists</h2>
+      <p class="lead">
+        These are decisions, not all of them built. Nothing below is claimed as running until a later note says it was tested.
+      </p>
+    </div>
+    <div class="grid cols-3">
+      <article class="card reveal">
+        <h3>A rejection stays outside</h3>
+        <p>A ✅ delivers. A ❌ redacts the message, and the sender hears one fixed sentence and may try again.
+          The reason is not in that sentence. A typed reply counts as a rejection, and its text is not forwarded.
+          A skull stops that agent. A lesson the human accepts becomes one constitution sentence, seen on the next briefing.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Files are copied in</h3>
+        <p>The agent copies what it needs onto its own disk, then search tools run there. Local storage, S3, SFTP,
+          SMB and Drive sit behind one file API. The sandbox does not speak to those stores itself. Both crossings are checked.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Git stops at the gate</h3>
+        <p>A push from an agent lands in that agent's own repository. A gatekeeper reviews it before anyone else is offered it.
+          Nothing is published onward until a human says so, and not onto the main branch.</p>
+      </article>
+    </div>
   </div>
 </section>
 
@@ -355,23 +408,32 @@ agent-b  Thanks, noted. Step 4: the migration ran.</pre>
         <h3>Human-in-the-loop channel <span class="tag done">done</span></h3>
         <p>Matrix hold, approvals room, end-to-end encryption, cross-signed agent devices. Tested end to end.</p>
       </li>
+      <li class="done">
+        <h3>A harness at work <span class="tag done">done</span></h3>
+        <p>Hermes in a sandbox with no network, a gateway that pins the model and logs every call, and real tasks
+          answered in a room. Run on a DGX Spark.</p>
+      </li>
+      <li class="done">
+        <h3>A second sandbox <span class="tag done">done</span></h3>
+        <p>Its own workspace and account, a shared room the human can read, and no private data from the first sandbox.
+          No internet on that side yet.</p>
+      </li>
       <li class="now">
-        <h3>Agent microVM <span class="tag next">in progress</span></h3>
-        <p>Firecracker under the jailer, started by a small root helper; network device plus firewall first,
-          vsock measured against it afterwards.</p>
+        <h3>The microVM's way out <span class="tag next">in progress</span></h3>
+        <p>The microVM boots from the same image and runs the harness. It still has no network device, so the task
+          you can watch runs in the container. One root step remains, then the same task moves inside.</p>
       </li>
       <li>
-        <h3>Gateway skeleton</h3>
-        <p>LLM proxy with a pinned model and an injected briefing; the audit log; the first blocking checks.</p>
+        <h3>Gateway, second half</h3>
+        <p>The briefing injected outside the sandbox, and tool calls held until they are checked. The pin and the log already run.</p>
       </li>
       <li>
-        <h3>Egress and artifacts</h3>
-        <p>One mirror per format behind our own policy layer: allowlist, cooldown, malware feeds, per-session inventory.</p>
+        <h3>Research egress, then a trusted check</h3>
+        <p>The second sandbox's internet through a proxy of ours, and a trusted model in front of the hold. The pattern rules already hold a message; the model does not judge one yet.</p>
       </li>
       <li>
-        <h3>Monitor and red-team suite</h3>
-        <p>A trusted model that may restrict but never admit, measured against covert-channel benchmarks and a
-          deliberately trojaned agent.</p>
+        <h3>Files, git, and the monitor</h3>
+        <p>The file API, the git gatekeeper, and a trusted model that may restrict but never admit, measured against a deliberately trojaned agent.</p>
       </li>
     </ul>
   </div>
