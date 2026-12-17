@@ -20,10 +20,19 @@ check() {  # description command...
 }
 
 echo "agent self-check"
-check "the harness answers"        bash -c 'set -o pipefail; hermes --version | head -2 | tail -1'
+# hermes --version prints several lines. Piping it into head closes the pipe
+# early, and with pipefail that BrokenPipeError fails a harness that did answer.
+check "the harness answers"        bash -c 'v=$(hermes --version) && printf "%s\n" "$v" | head -1'
 check "python runs"                bash -c 'python3 -c "print(\"python\", __import__(\"sys\").version.split()[0])"'
 check "node runs"                  bash -c 'node -e "console.log(\"node\", process.version)"'
 check "ripgrep runs"               bash -c 'rg --version | head -1'
+check "find runs"                  bash -c 'find /workspace -maxdepth 0 -type d'
+check "jq runs"                    bash -c 'jq -n "{ok:true}"'
+check "a zip survives a roundtrip" bash -c 'd=$(mktemp -d); echo hi > "$d/a"; (cd "$d" && zip -q t.zip a && rm a && unzip -q t.zip && grep -q hi a)'
+check "pdftotext runs"             bash -c 'pdftotext -v 2>&1 | head -1'
+check "pandoc runs"                bash -c 'pandoc --version | head -1'
+check "an image can be written"    bash -c 'convert -size 1x1 xc:red /tmp/dot.png && file /tmp/dot.png | grep -q PNG && rm -f /tmp/dot.png'
+check "ffmpeg runs"                bash -c 'ffmpeg -version 2>/dev/null | head -1'
 check "the workspace is writable"  bash -c 'echo hello > /workspace/.probe && grep -q hello /workspace/.probe && rm -f /workspace/.probe && echo "/workspace"'
 check "git can make a commit"      bash -c '
   set -e

@@ -17,12 +17,15 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     HERMES_HOME=/home/agent/.hermes
 
-# Base tools the harness expects: git for its work, ripgrep for search, node for
-# the javascript tools it shells out to, iproute2 so init can bring up the
-# interface, curl to reach the gateway.
+# Base tools the harness expects: git for its work, ripgrep and find for
+# search, node for the javascript tools it shells out to, iproute2 so init
+# can bring up the interface, curl to reach the gateway.
+# The rest is the working set for files that have been copied onto this
+# disk: archives, JSON, PDFs, office text, images, video, and the file type.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl git ripgrep nodejs python3 python3-venv \
+      ca-certificates curl git ripgrep findutils nodejs python3 python3-venv \
       iproute2 iputils-ping procps less nano tini \
+      file jq zip unzip poppler-utils pandoc imagemagick ffmpeg \
  && rm -rf /var/lib/apt/lists/*
 
 # The harness, in its own venv, pinned.
