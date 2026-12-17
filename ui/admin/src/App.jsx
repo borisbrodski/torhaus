@@ -14,7 +14,7 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { layout } from "./layout.js";
-import { RoleIcon, KIND_LABEL } from "./icons.jsx";
+import { RoleIcon, roleOf, ROLE_LABEL, KIND_LABEL } from "./icons.jsx";
 
 const API = "/admin/api/snapshot";
 const POSITIONS = "torhaus.admin.positions.v1";
@@ -23,6 +23,7 @@ const STATE_LABEL = {
   up: "running",
   down: "stopped",
   failed: "failed",
+  halted: "stopped by a human",
   unknown: "unknown",
   planned: "planned",
 };
@@ -47,19 +48,20 @@ function writePositions(p) {
 
 function TorhausNode({ data, selected }) {
   const h = { isConnectable: false };
+  const role = roleOf(data);
   return (
-    <div className={`node node-${data.kind} state-${data.state} ${selected ? "is-selected" : ""}`}>
+    <div className={`node node-${data.kind} role-${role} state-${data.state} ${selected ? "is-selected" : ""}`}>
       <Handle {...h} id="in-l" type="target" position={Position.Left} />
       <Handle {...h} id="out-l" type="source" position={Position.Left} />
       <Handle {...h} id="in-r" type="target" position={Position.Right} />
       <Handle {...h} id="out-r" type="source" position={Position.Right} />
       <div className="node-ico">
-        <RoleIcon kind={data.kind} />
+        <RoleIcon node={data} />
       </div>
       <div className="node-body">
         <div className="node-kind">
           <span className="dot" title={STATE_LABEL[data.state] ?? data.state} />
-          {KIND_LABEL[data.kind] ?? data.kind}
+          {ROLE_LABEL[role] ?? KIND_LABEL[data.kind] ?? data.kind}
         </div>
         <div className="node-label">{data.label}</div>
         {data.detail && <div className="node-detail">{data.detail}</div>}
@@ -344,6 +346,7 @@ export default function App() {
           <Counter n={counts.held ?? 0} label="held now" tone={counts.held ? "warn" : "ok"} />
           <Counter n={counts.approved ?? 0} label="approved" />
           <Counter n={counts.rejected ?? 0} label="rejected" tone="bad" />
+          {(counts.stopped ?? 0) > 0 && <Counter n={counts.stopped} label="agents stopped" tone="bad" />}
           <Counter n={counts.certificates ?? 0} label="certificates" />
           <Counter n={counts.revoked ?? 0} label="revoked" tone={counts.revoked ? "bad" : undefined} />
         </div>
@@ -360,13 +363,15 @@ export default function App() {
           {shown ? (
             <section>
               <div className="panel-head">
-                <span className={`panel-ico node-${shown.kind}`}>
-                  <RoleIcon kind={shown.kind} />
+                <span className={`panel-ico node-${shown.kind} role-${roleOf(shown)}`}>
+                  <RoleIcon node={shown} />
                 </span>
                 <div>
                   <h2>{shown.label}</h2>
                   <p className="muted">
-                    {KIND_LABEL[shown.kind] ?? shown.kind} · {STATE_LABEL[shown.state] ?? shown.state}
+                    {ROLE_LABEL[roleOf(shown)] ?? KIND_LABEL[shown.kind] ?? shown.kind}
+                    {" · "}
+                    {STATE_LABEL[shown.state] ?? shown.state}
                   </p>
                 </div>
               </div>

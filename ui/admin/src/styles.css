@@ -63,16 +63,17 @@ aside button:hover { border-color: #294063; }
 .ev-kind { font-family: var(--mono); font-size: .68rem; letter-spacing: .1em; text-transform: uppercase; }
 .ev-held .ev-kind { color: var(--warn); }
 .ev-approved .ev-kind { color: var(--ok); }
-.ev-rejected .ev-kind { color: var(--bad); }
+.ev-rejected .ev-kind, .ev-stopped .ev-kind { color: var(--bad); }
 .ev-when { color: var(--muted); font-size: .72rem; }
 .ev-who { font-size: .85rem; margin-top: .2rem; }
 .ev-reason { color: var(--muted); font-size: .78rem; margin-top: .15rem; }
 
 /* ---------------------------------------------------------------- the graph
-   Role first, state second. Every card is the same card; what changes is the
-   glyph and the colour of its tile, so "what is this thing" is answered before
-   the label is read -- the convention every network diagram uses. State is a
-   dot, never the card's colour: a stopped door must still look like a door. */
+   Role first, state second. The silhouette says what a thing is, the way a
+   network diagram does: a pill for a person, a brick course for the perimeter,
+   an arch for a gateway, a drum for a store, a chassis for a machine, a dashed
+   outline for what is outside. State is a dot and the border colour only, so
+   a stopped door still looks like a door. */
 
 .zone-head {
   font-family: var(--mono); font-size: .63rem; letter-spacing: .18em;
@@ -80,13 +81,37 @@ aside button:hover { border-color: #294063; }
 }
 
 .node {
+  position: relative;
   display: flex; gap: .65rem; align-items: flex-start;
-  width: 200px; border-radius: 14px; padding: .62rem .7rem;
+  width: 200px; border-radius: 12px; padding: .62rem .7rem;
   background: linear-gradient(180deg, rgba(20,32,53,.96), rgba(10,16,32,.96));
   border: 1px solid var(--line); color: var(--ink);
   box-shadow: 0 14px 30px -24px #000;
   cursor: grab;
 }
+.role-person { border-radius: 999px; }
+.role-wall { border-radius: 3px; padding-left: 1.15rem; }
+.role-wall::before {
+  content: "";
+  position: absolute; left: 0; top: 0; bottom: 0; width: 11px;
+  border-radius: 2px 0 0 2px; pointer-events: none;
+  background:
+    repeating-linear-gradient(180deg, #8ea2bb 0 4px, #152033 4px 6px),
+    repeating-linear-gradient(90deg, transparent 0 5px, #152033 5px 6px);
+}
+.role-gate { border-radius: 36px 36px 8px 8px; }
+.role-filter { border-radius: 4px 4px 16px 16px; }
+.role-store { border-radius: 10px; }
+.role-store::before {
+  content: "";
+  position: absolute; left: 14px; right: 14px; top: -7px; height: 14px;
+  border: 1px solid #3d4d78; border-radius: 50%;
+  background: #142033; pointer-events: none;
+}
+.role-agent { border-radius: 18px; }
+.role-search { border-radius: 40px; }
+.role-rack { border-radius: 2px; }
+.role-model, .role-cloud { border-radius: 28px; }
 .node:active { cursor: grabbing; }
 .node.is-selected { border-color: var(--blue-500); box-shadow: 0 0 0 1px rgba(26,155,255,.45), 0 16px 34px -22px rgba(26,155,255,.7); }
 
@@ -105,7 +130,8 @@ aside button:hover { border-color: #294063; }
 .node-detail { color: var(--muted); font-size: .72rem; margin-top: .22rem; line-height: 1.35; }
 
 .state-up .node-kind .dot { background: var(--ok); box-shadow: 0 0 0 3px rgba(74,222,128,.14); }
-.state-failed .node-kind .dot { background: var(--bad); box-shadow: 0 0 0 3px rgba(248,113,113,.16); }
+.state-failed .node-kind .dot,
+.state-halted .node-kind .dot { background: var(--bad); box-shadow: 0 0 0 3px rgba(248,113,113,.16); }
 .state-down .node-kind .dot { background: var(--warn); box-shadow: 0 0 0 3px rgba(251,191,36,.14); }
 
 /* Two channels, and they do not mix.
@@ -121,12 +147,21 @@ aside button:hover { border-color: #294063; }
 .node-agent .node-ico,
 .node-vm .node-ico      { color: #c4a6f5; border-color: #4b3a6a; background: rgba(168,130,245,.13); }
 
+.role-person .node-ico { border-radius: 50%; }
+.role-wall .node-ico { border-radius: 2px; }
+.role-gate .node-ico { border-radius: 14px 14px 4px 4px; }
+.role-filter .node-ico { border-radius: 2px 2px 11px 11px; }
+.role-store .node-ico { border-radius: 40%; }
+.role-search .node-ico { border-radius: 50%; }
+.role-rack .node-ico { border-radius: 2px; }
+.role-model .node-ico { border-radius: 6px; }
+
 /* Outside the installation: the dotted outline every data-flow diagram gives
    an external entity. Neither of these is ours. */
 .node-human, .node-outside { border-style: dashed; background: linear-gradient(180deg, rgba(16,24,40,.9), rgba(8,13,26,.9)); }
 
 .state-down   { border-color: #6b541a; }
-.state-failed { border-color: #7d2c28; box-shadow: 0 0 0 1px rgba(248,113,113,.25); }
+.state-failed, .state-halted { border-color: #7d2c28; box-shadow: 0 0 0 1px rgba(248,113,113,.25); }
 
 /* Handles exist so lines leave and arrive on the correct side; nobody is
    meant to drag a new one out of them. */

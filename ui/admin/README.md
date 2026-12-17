@@ -63,11 +63,17 @@ service graph, Grafana's node graph, Datadog's service map, the AWS and Azure
 icon sets, the data-flow diagrams of threat modelling, and Cisco's topology
 glyphs. They disagree about plenty, and agree about this:
 
-- **The glyph says what a thing is.** A person, a door, a sieve, a cylinder, a
-  head with an antenna, a machine, a cloud -- the role is readable before the
-  label is. Line art, one weight, no product logos: `src/icons.jsx`, drawn here
-  rather than pulled from an icon package, because the installation must not
-  fetch anything at runtime.
+- **The glyph says what a thing is, and so does the silhouette.** A person is
+  a pill, the perimeter is a brick course with a doorway (the firewall glyph
+  used by the network icon sets), a gateway is an arch, a hold is a sieve, a
+  store is a cylinder, an agent is a head with an antenna, research is a
+  magnifying glass, a microVM is a rack, the model is a chip, and anything
+  else outside is a cloud. Two nodes can share a kind and still look
+  different: the edge and the gateway are both doors. Line art, one weight,
+  no product logos: `src/icons.jsx` and `src/roles.js`, drawn here rather than
+  pulled from an icon package, because the installation must not fetch
+  anything at runtime. `node --test src/*.test.js` checks the layout and which
+  silhouette a node wears.
 - **Colour means state, and nothing else.** Green, amber and red belong to the
   state dot and the card's border. The icon chip carries a low-saturation
   family tint (outside / door / what the installation runs / agents) and
