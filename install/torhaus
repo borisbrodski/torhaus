@@ -285,6 +285,11 @@ TORHAUS_GUEST_MODEL_BASE_URL=http://10.0.0.1:8080/v1
 # typed reply is simply a rejection.
 TORHAUS_TRUSTED_BASE_URL=http://127.0.0.1:27008/v1
 TORHAUS_TRUSTED_MODEL=gemma-4-26b-moe
+
+# The research agent's way out: the sites it may fetch pages from, subdomains
+# included. HTTPS only, public addresses only, every address logged. Leave it
+# empty and the research agent has no way out at all.
+TORHAUS_RESEARCH_ALLOW="wikipedia.org,html.duckduckgo.com,docs.python.org,pypi.org,pkg.go.dev,go.dev,developer.mozilla.org,github.com,raw.githubusercontent.com,stackoverflow.com,man7.org,kernel.org,rfc-editor.org,arxiv.org"
 EOF
   chmod 0600 "$CONF/config.env"
   ok "wrote $CONF/config.env"
@@ -492,7 +497,7 @@ cmd_build() {
   install -d -m 0700 "$BIN"
   require_mem 2048 "building the Torhaus services"
   local what
-  for what in torhaus-edge torhaus-admin torhaus-gateway torhaus-harness torhaus-watch; do
+  for what in torhaus-edge torhaus-admin torhaus-gateway torhaus-harness torhaus-watch torhaus-fetch; do
     [ -d "$REPO/cmd/$what" ] || continue
     step "building $what"
     ( cd "$REPO" && CGO_ENABLED=0 GOFLAGS=-mod=mod GOCACHE="$CACHE/go-build" \
@@ -1402,6 +1407,37 @@ echo "the harness sockets are not there" >&2
 exit 1
 EOF
   chmod 0700 "$RDIR/bin/wait-sockets.sh"
+
+  # The way out, for this sandbox only. The harness sandbox, which is the one
+  # that may hold private data, never has this directory mounted.
+  local allow fetch_mount="" fetch_arg=""
+  allow="$( . "$CONF/config.env"; echo "${TORHAUS_RESEARCH_ALLOW-wikipedia.org,html.duckduckgo.com,docs.python.org,pypi.org,pkg.go.dev,go.dev,developer.mozilla.org,github.com,raw.githubusercontent.com,stackoverflow.com,man7.org,kernel.org,rfc-editor.org,arxiv.org}")"
+  if [ -n "$allow" ] && [ -x "$BIN/torhaus-fetch" ]; then
+    install -d -m 0700 "$RDIR/run"
+    unit_write torhaus-fetch <<UNIT
+[Unit]
+Description=Torhaus fetch: the research agent's way out, listed sites only
+
+[Service]
+ExecStart=$BIN/torhaus-fetch -socket $RDIR/run/fetch.sock -allow $allow
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+UNIT
+    sysd daemon-reload
+    sysd enable -q torhaus-fetch.service
+    sysd restart torhaus-fetch.service
+    fetch_mount=" -v $RDIR/run:/run/torhaus-fetch"
+    fetch_arg=" -fetch-socket /run/torhaus-fetch/fetch.sock"
+    ok "the research agent may fetch from: $allow"
+  else
+    sysd disable -q --now torhaus-fetch.service >/dev/null 2>&1 || true
+    rm -f "$UNITS/torhaus-fetch.service"
+    warn "the research agent has no way out (TORHAUS_RESEARCH_ALLOW is empty)"
+  fi
   unit_write torhaus-research <<UNIT
 [Unit]
 Description=Torhaus research: a second sandbox, no network and no private data
@@ -1411,7 +1447,7 @@ PartOf=torhaus-harness-proxy.service torhaus-gateway.service
 [Service]
 ExecStartPre=$RDIR/bin/wait-sockets.sh
 ExecStartPre=-/usr/bin/podman rm -f torhaus-research
-ExecStart=/usr/bin/podman run --rm --name torhaus-research --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $RDIR/state/harness.json:$RDIR/state/harness.json:ro -v $RDIR/home:/home/agent -v $RDIR/workspace:/workspace -v $HDIR/run/agents.sock:/run/torhaus/agents.sock -v $HDIR/run/model.sock:/run/torhaus/model.sock -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $RDIR/state/harness.json -matrix-socket /run/torhaus/agents.sock -model-socket /run/torhaus/model.sock
+ExecStart=/usr/bin/podman run --rm --name torhaus-research --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $RDIR/state/harness.json:$RDIR/state/harness.json:ro -v $RDIR/home:/home/agent -v $RDIR/workspace:/workspace -v $HDIR/run/agents.sock:/run/torhaus/agents.sock -v $HDIR/run/model.sock:/run/torhaus/model.sock -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro$fetch_mount localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $RDIR/state/harness.json -matrix-socket /run/torhaus/agents.sock -model-socket /run/torhaus/model.sock$fetch_arg
 ExecStop=/usr/bin/podman stop -t 10 torhaus-research
 Restart=on-failure
 RestartSec=5
@@ -1468,7 +1504,8 @@ cmd_research_uninstall() {
     read -r -p "Type 'remove' to go ahead: " answer
     [ "$answer" = "remove" ] || { say "nothing removed"; return 0; }
   fi
-  sysd disable -q --now torhaus-research.service >/dev/null 2>&1 || true
+  sysd disable -q --now torhaus-research.service torhaus-fetch.service >/dev/null 2>&1 || true
+  rm -f "$UNITS/torhaus-fetch.service"
   podman rm -f torhaus-research >/dev/null 2>&1 || true
   local i=0
   while [ $i -lt 30 ] && podman ps --format '{{.Names}}' 2>/dev/null | grep -qx 'torhaus-research'; do
@@ -1568,7 +1605,7 @@ cmd_matrix_uninstall() {
   local u
   for u in torhaus-demo-bot-a torhaus-demo-bot-b torhaus-demo-proxy torhaus-demo-synapse \
            torhaus-e2ee-bot-a torhaus-e2ee-bot-b torhaus-e2ee-proxy torhaus-e2ee-crypto \
-           torhaus-research torhaus-harness torhaus-harness-proxy torhaus-gateway torhaus-trusted \
+           torhaus-research torhaus-fetch torhaus-harness torhaus-harness-proxy torhaus-gateway torhaus-trusted \
            torhaus-edge torhaus-admin; do
     sysd disable -q --now "$u.service" >/dev/null 2>&1 || true
   done
@@ -1579,7 +1616,7 @@ cmd_matrix_uninstall() {
     sleep 1; i=$((i+1))
   done
   rm -f "$UNITS"/torhaus-demo-*.service "$UNITS"/torhaus-e2ee-*.service \
-        "$UNITS"/torhaus-harness*.service "$UNITS/torhaus-research.service" \
+        "$UNITS"/torhaus-harness*.service "$UNITS/torhaus-research.service" "$UNITS/torhaus-fetch.service" \
         "$UNITS/torhaus-gateway.service" "$UNITS/torhaus-trusted.service" \
         "$UNITS/torhaus-edge.service" "$UNITS/torhaus-admin.service"
   sysd daemon-reload || true

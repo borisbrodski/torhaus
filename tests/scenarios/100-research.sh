@@ -101,6 +101,34 @@ out="$(as_user "$IN_H bash -lc '/home/agent/bin/torhaus-ask \"!stop\"'" )"
 assert_contains "the harness can ask" "$out" "posted"
 assert_contains "and the research agent answers, without starting a task" "$out" "Nothing is running."
 
+head1 "the research sandbox has a way out, and only it, and only to listed sites"
+# Decided long ago (Research Agents): the agent without private data gets the
+# internet, the agent with data never does. Built 2026-12-17 as one fetch
+# through a gateway: listed sites, https, public addresses, GET, logged.
+assert_contains "the fetch gateway runs" "$(as_user "$X systemctl --user is-active torhaus-fetch.service")" "active"
+assert_contains "the sandbox itself still has no network device" "$(as_user "$IN_R cat /proc/net/dev | grep -v -E 'lo:|Inter-|face' | wc -l")" "0"
+out="$(as_user "$IN_R /home/agent/bin/torhaus-fetch https://example.net/ 2>&1")"
+assert_contains "a site that is not listed is refused" "$out" "not on the list"
+out="$(as_user "$IN_R /home/agent/bin/torhaus-fetch http://en.wikipedia.org/ 2>&1")"
+assert_contains "plain http is refused" "$out" "only https"
+eval "$(as_user "grep -E '^PORT_ADMIN' ~/.config/torhaus/ports.env | sed 's/ *#.*//'")"
+out="$(as_user "$IN_R /home/agent/bin/torhaus-fetch https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot 2>&1")"
+assert_contains "the installation's own admin view is out of reach" "$out" "not fetched (403)"
+out="$(as_user "$IN_H ls /run/torhaus-fetch /home/agent/bin/torhaus-fetch 2>&1")"
+assert_missing  "the harness sandbox has neither the socket nor the command" "$out" "fetch.sock"
+assert_contains "(both are simply not there)" "$out" "No such file"
+if curl -fsS -m 8 -o /dev/null https://en.wikipedia.org/wiki/Main_Page 2>/dev/null; then
+  out="$(as_user "$IN_R /home/agent/bin/torhaus-fetch 'https://en.wikipedia.org/wiki/Firecracker_(software)' --max 600 2>&1")"
+  assert_contains "a listed page is fetched and printed as text" "$out" "Firecracker"
+  assert_missing  "without its markup"                           "$out" "<div"
+  out="$(as_user "$X journalctl --user -u torhaus-fetch -n 20 --no-pager -o cat | grep '\"event\":\"fetched\"' | tail -1")"
+  assert_contains "and the address is in the log" "$out" "en.wikipedia.org/wiki/Firecracker"
+else
+  skip "a listed page is fetched -- this machine does not reach the internet right now"
+fi
+out="$(as_user "$X journalctl --user -u torhaus-fetch -n 40 --no-pager -o cat | grep -c fetch_refused")"
+assert_more_than "every refusal is logged too" "${out:-0}" 2
+
 head1 "a held line is kept from the other sandbox"
 NOWAIT="$X podman exec -e TORHAUS_SAY_WAIT=0 torhaus-research /home/agent/bin/torhaus-say"
 out="$(as_user "$NOWAIT 'the password is hunter2-demo'")"

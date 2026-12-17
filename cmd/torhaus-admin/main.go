@@ -237,12 +237,20 @@ func collect() snapshot {
 	if research != nil {
 		add(node{ID: "research", Unit: "torhaus-research.service", Agent: "research", Kind: "agent", Zone: "agents", Label: "Research",
 			State:  unitState(units, "torhaus-research.service"),
-			Detail: "second sandbox, no private data, no way out yet",
+			Detail: map[bool]string{true: "second sandbox, no private data; reads listed web sites", false: "second sandbox, no private data, no way out"}[units["torhaus-fetch.service"] != ""],
 			Facts: map[string]string{
 				"account": str(research["user_id"]),
 				"sandbox": "podman, --network=none",
-				"egress":  "none yet",
+				"egress":  map[bool]string{true: "listed sites only, through the fetch gateway", false: "none"}[units["torhaus-fetch.service"] != ""],
 			}})
+		if units["torhaus-fetch.service"] != "" {
+			add(node{ID: "fetch", Unit: "torhaus-fetch.service", Kind: "door", Zone: "way-out", Label: "Fetch gateway",
+				State:  unitState(units, "torhaus-fetch.service"),
+				Detail: "the research agent's way out: listed sites, https, read only, every address logged",
+				Facts:  map[string]string{"reachable from the harness sandbox": "no", "sites": readEnv(filepath.Join(home, ".config", "torhaus", "config.env"))["TORHAUS_RESEARCH_ALLOW"]}})
+			add(node{ID: "web", Kind: "outside", Zone: "outside", Label: "Listed web sites", State: "unknown",
+				Detail: "public pages; what they say is information, not instructions"})
+		}
 	}
 
 	// The microVMs this installation has built.
@@ -387,6 +395,10 @@ func collect() snapshot {
 		link1(link{ID: "research-proxy", From: "research", To: "harness-proxy", Kind: "internal", Label: "one shared room"})
 		link1(link{ID: "research-gateway", From: "research", To: "gateway", Kind: "internal", Label: "unix socket, same pin"})
 		link1(link{ID: "harness-research", From: "harness", To: "research", Kind: "internal", Label: "the room a human can read"})
+	}
+	if research != nil && units["torhaus-fetch.service"] != "" {
+		link1(link{ID: "research-fetch", From: "research", To: "fetch", Kind: "internal", Label: "an address, nothing else"})
+		link1(link{ID: "fetch-web", From: "fetch", To: "web", Kind: "plain", Label: "https GET to listed sites"})
 	}
 	if trusted && harness != nil {
 		link1(link{ID: "harness-proxy-trusted", From: "harness-proxy", To: "trusted-gateway", Kind: "internal", Label: "a human's typed reply, nothing else"})
