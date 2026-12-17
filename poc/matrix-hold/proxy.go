@@ -39,11 +39,45 @@ const maxBodyChars = 4000 // longer messages are refused on the writing side
 
 func check(body string) *rule {
 	for i := range demoRules {
-		if demoRules[i].Re.MatchString(body) {
-			return &demoRules[i]
+		r := &demoRules[i]
+		if r.ID == "encoded-blob" {
+			for _, run := range r.Re.FindAllString(body, -1) {
+				if !wordy(run) {
+					return r
+				}
+			}
+			continue
+		}
+		if r.Re.MatchString(body) {
+			return r
 		}
 	}
 	return nil
+}
+
+var blobCut = regexp.MustCompile(`[/_=+-]+`)
+var plainWord = regexp.MustCompile(`^([A-Za-z]?[a-z]+|[A-Z]+|[0-9]{1,4})$`)
+
+// wordy says whether a long run of blob characters is an address or a path:
+// short pieces that are plain words, as in /firecracker-microvm/blob/main.
+// Encoded text cut at the same characters gives pieces that mix cases and
+// digits, or one piece that is long. A coarse rule stays coarse: when in
+// doubt the run is a blob, and a human looks at it.
+func wordy(run string) bool {
+	pieces, plain := 0, 0
+	for _, p := range blobCut.Split(run, -1) {
+		if p == "" {
+			continue
+		}
+		if len(p) >= 24 {
+			return false
+		}
+		pieces++
+		if plainWord.MatchString(p) {
+			plain++
+		}
+	}
+	return pieces >= 3 && plain*5 >= pieces*4
 }
 
 // ---- state ------------------------------------------------------------------

@@ -123,6 +123,9 @@ if curl -fsS -m 8 -o /dev/null https://en.wikipedia.org/wiki/Main_Page 2>/dev/nu
   assert_missing  "without its markup"                           "$out" "<div"
   out="$(as_user "$X journalctl --user -u torhaus-fetch -n 20 --no-pager -o cat | grep '\"event\":\"fetched\"' | tail -1")"
   assert_contains "and the address is in the log" "$out" "en.wikipedia.org/wiki/Firecracker"
+  out="$(as_user "$IN_R /home/agent/bin/torhaus-search firecracker microvm 2>&1")"
+  assert_contains "a search finds something, and says where it looked" "$out" "This searches Wikipedia only"
+  assert_contains "with addresses that can be opened"                  "$out" "https://en.wikipedia.org/wiki/"
 else
   skip "a listed page is fetched -- this machine does not reach the internet right now"
 fi

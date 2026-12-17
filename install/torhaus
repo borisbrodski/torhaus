@@ -289,7 +289,7 @@ TORHAUS_TRUSTED_MODEL=gemma-4-26b-moe
 # The research agent's way out: the sites it may fetch pages from, subdomains
 # included. HTTPS only, public addresses only, every address logged. Leave it
 # empty and the research agent has no way out at all.
-TORHAUS_RESEARCH_ALLOW="wikipedia.org,html.duckduckgo.com,docs.python.org,pypi.org,pkg.go.dev,go.dev,developer.mozilla.org,github.com,raw.githubusercontent.com,stackoverflow.com,man7.org,kernel.org,rfc-editor.org,arxiv.org"
+TORHAUS_RESEARCH_ALLOW="wikipedia.org,docs.python.org,pypi.org,pkg.go.dev,go.dev,developer.mozilla.org,github.com,raw.githubusercontent.com,stackoverflow.com,man7.org,kernel.org,rfc-editor.org,arxiv.org"
 EOF
   chmod 0600 "$CONF/config.env"
   ok "wrote $CONF/config.env"
@@ -1411,7 +1411,7 @@ EOF
   # The way out, for this sandbox only. The harness sandbox, which is the one
   # that may hold private data, never has this directory mounted.
   local allow fetch_mount="" fetch_arg=""
-  allow="$( . "$CONF/config.env"; echo "${TORHAUS_RESEARCH_ALLOW-wikipedia.org,html.duckduckgo.com,docs.python.org,pypi.org,pkg.go.dev,go.dev,developer.mozilla.org,github.com,raw.githubusercontent.com,stackoverflow.com,man7.org,kernel.org,rfc-editor.org,arxiv.org}")"
+  allow="$( . "$CONF/config.env"; echo "${TORHAUS_RESEARCH_ALLOW-wikipedia.org,docs.python.org,pypi.org,pkg.go.dev,go.dev,developer.mozilla.org,github.com,raw.githubusercontent.com,stackoverflow.com,man7.org,kernel.org,rfc-editor.org,arxiv.org}")"
   if [ -n "$allow" ] && [ -x "$BIN/torhaus-fetch" ]; then
     install -d -m 0700 "$RDIR/run"
     unit_write torhaus-fetch <<UNIT
