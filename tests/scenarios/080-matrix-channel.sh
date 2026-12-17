@@ -125,6 +125,20 @@ assert_contains "and so is the gateway it reaches a model through" "$snap" '"id"
 out="$(printf '%s' "$snap" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(" ".join(k for k in ("nodes","links","events","counts") if d.get(k) is None) or "every list is a list")')"
 assert_contains "and nothing a page would read as a list is null" "$out" "every list is a list"
 
+head1 "the homeserver comes back after it was cut off"
+# A reboot, a power cut, an OOM kill: the homeserver dies without tidying up.
+# It leaves its socket and a lock beside it, and the lock names the process
+# that held it -- process 1 of a container, which is also what the next
+# container's homeserver is. So the new one finds the lock "held", refuses to
+# listen, and the installation stays down until a human removes a file. That is
+# how a live installation was found two days after the machine restarted.
+as_user "podman kill -s KILL torhaus-demo-synapse" >/dev/null 2>&1
+out="$(as_user "i=0; while [ \$i -lt 45 ]; do sleep 2; curl -fsS --unix-socket $M/synapse/run/main.sock http://hs/_matrix/client/versions >/dev/null 2>&1 && { echo answers; break; }; i=\$((i+1)); done")"
+assert_contains "killed outright, it answers again without help" "$out" "answers"
+# Through the door, the way a person would notice: edge, proxy, homeserver.
+out="$(as_user "curl -sk -o /dev/null -w 'http=%{http_code}' https://127.0.0.1:$PORT_EDGE_TLS/_matrix/client/versions 2>&1 | tail -1")"
+assert_contains "and the door reaches it again" "$out" "http=200"
+
 head1 "the human's login survives a reinstall"
 # The accounts are made again on every install -- a new homeserver has no users
 # -- but the password they are made with is not. It is the one thing a person

@@ -879,6 +879,11 @@ Description=Torhaus demo: Synapse (no network, Unix socket only)
 
 [Service]
 ExecStartPre=-/usr/bin/podman rm -f torhaus-demo-synapse
+# A homeserver that was cut off (reboot, kill) leaves its socket and a lock
+# naming process 1 -- which the next container's homeserver also is, so it
+# would take the stale lock for a live one and never listen again. Nothing
+# else can hold it: the line above has just removed the only container.
+ExecStartPre=/usr/bin/rm -f $MDIR/synapse/run/main.sock $MDIR/synapse/run/main.sock.lock
 ExecStart=/usr/bin/podman run --rm --name torhaus-demo-synapse --network=none $(podman_user_args) -v $MDIR/synapse:/data $TORHAUS_SYNAPSE_IMAGE
 ExecStop=/usr/bin/podman stop -t 10 torhaus-demo-synapse
 Restart=on-failure
