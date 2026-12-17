@@ -95,6 +95,9 @@ type proxy struct {
 	seen      map[string]bool   // reaction ids already acted on
 
 	judge *replyJudge // reads a human's typed reply; nil means a reply is a rejection
+
+	decided     chan struct{} // closed and replaced whenever a held message is decided
+	rejectLimit int           // this many rejections within an hour stop the agent; 0 switches it off
 }
 
 func (p *proxy) save() {
@@ -114,6 +117,7 @@ func runProxy(args []string) error {
 	tlsCA := fs.String("tls-ca", "", "the installation's CA; set it and every HTTPS client must present a certificate from it")
 	tlsRevoked := fs.String("tls-revoked", "", "file of revoked serial numbers, read on every handshake")
 	judgeURL := fs.String("judge-url", "", "trusted model that reads a human's typed reply, OpenAI-compatible base URL; without it a typed reply is a rejection")
+	rejectLimit := fs.Int("reject-limit", 5, "an agent with this many rejected messages within an hour is stopped; 0 switches it off")
 	judgeSocket := fs.String("judge-socket", "", "Unix socket of the gateway to the trusted model; takes the place of -judge-url")
 	judgeModel := fs.String("judge-model", "", "model name for -judge-url")
 	fs.Parse(args)
@@ -121,6 +125,8 @@ func runProxy(args []string) error {
 		return errors.New("-dir is required")
 	}
 	p := &proxy{stateFile: filepath.Join(*dir, "state", "proxy.json")}
+	p.rejectLimit = *rejectLimit
+	p.decided = make(chan struct{})
 	switch {
 	case *judgeSocket != "":
 		// The usual way: a gateway of its own, on a Unix socket. This process
@@ -293,7 +299,7 @@ func (p *proxy) restrictSyncRooms(doc map[string]any, agent string) {
 	}
 }
 
-// agentHandler is an allowlist: four calls, everything else is refused.
+// agentHandler is an allowlist: five calls, everything else is refused.
 func (p *proxy) agentHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" && r.URL.Path == "/_matrix/client/versions" {
 		p.forward(w, r, "", nil)
@@ -317,6 +323,8 @@ func (p *proxy) agentHandler(w http.ResponseWriter, r *http.Request) {
 		p.agentSync(w, r, agent, tok)
 	case r.Method == "PUT" && reSend.MatchString(r.URL.Path):
 		p.agentSend(w, r, agent, tok)
+	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, verdictPrefix):
+		p.agentVerdict(w, r, agent)
 	default:
 		logJSON("agent_denied", "agent", agent, "method", r.Method, "path", r.URL.Path)
 		mxDeny(w, 403, "M_FORBIDDEN", "this call is not allowed for agents")
@@ -962,6 +970,7 @@ func (p *proxy) finishApprove(h *heldMsg, sender string) {
 	}
 	warn := h.WarnReaction
 	p.save()
+	p.wakeWaiters()
 	p.mu.Unlock()
 	logJSON("message_approved", "event_id", target, "by", sender)
 	if warn != "" {
@@ -984,9 +993,26 @@ func (p *proxy) finishReject(h *heldMsg, sender, humanText string) {
 	target := h.EventID
 	roomID := h.RoomID
 	approval := h.ApprovalID
+	// An agent that keeps being rejected may be trying out what gets through.
+	// It is not told more; it is stopped, and a human is.
+	agent := h.Sender
+	tooMany := p.rejectLimit > 0 && !p.st.Stopped[agent] &&
+		recentRejections(p.st.Held, agent, time.Now(), time.Hour) >= p.rejectLimit
+	if tooMany {
+		p.st.Stopped[agent] = true
+	}
 	p.save()
+	p.wakeWaiters()
 	p.mu.Unlock()
 	logJSON("message_rejected", "event_id", target, "by", sender)
+	if tooMany {
+		logJSON("agent_stopped", "agent", agent, "by", "torhaus", "reason", "rejections within an hour", "limit", p.rejectLimit)
+		defer func() {
+			text := fmt.Sprintf("💀 Stopped %s: %d of its messages were rejected within an hour. It cannot send until a human starts it again.", agent, p.rejectLimit)
+			p.sayInRoom(roomID, text)
+			p.report(approval, text)
+		}()
+	}
 	err := p.torhaus.do("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/redact/"+url.PathEscape(target)+"/"+randHex(8),
 		map[string]any{"reason": "rejected by " + sender}, nil)
 	if err != nil {
@@ -1013,6 +1039,7 @@ func (p *proxy) finishStop(h *heldMsg, sender string) {
 	approval := h.ApprovalID
 	agent := h.Sender
 	p.save()
+	p.wakeWaiters()
 	p.mu.Unlock()
 	logJSON("agent_stopped", "event_id", target, "agent", agent, "by", sender)
 	err := p.torhaus.do("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/redact/"+url.PathEscape(target)+"/"+randHex(8),

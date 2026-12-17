@@ -102,8 +102,9 @@ assert_contains "the harness can ask" "$out" "posted"
 assert_contains "and the research agent answers, without starting a task" "$out" "Nothing is running."
 
 head1 "a held line is kept from the other sandbox"
-out="$(as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"the password is hunter2-demo\"'")"
-assert_contains "the research agent can send a line of its own" "$out" "posted"
+NOWAIT="$X podman exec -e TORHAUS_SAY_WAIT=0 torhaus-research /home/agent/bin/torhaus-say"
+out="$(as_user "$NOWAIT 'the password is hunter2-demo'")"
+assert_contains "the research agent's held line is reported as waiting" "$out" "waiting for a human"
 sleep 2
 out="$(as_user "$X journalctl --user -u torhaus-harness-proxy -n 40 --no-pager -o cat | grep message_held | tail -1")"
 assert_contains "and the proxy holds it" "$out" "secret-pattern"
@@ -154,14 +155,26 @@ assert_contains "a cross rejects it" "$(state_of "$ev")" "rejected"
 # is asserted is the hand-over; the wording has a unit test of its own.
 out="$(as_user "$X i=0; while [ \$i -lt 10 ]; do journalctl --user -u torhaus-harness-proxy --since '$t0' --no-pager -o cat | grep -m1 'notice-' && break; sleep 1; i=\$((i+1)); done")"
 assert_contains "the proxy hands the sender its one sentence" "$out" "agent-research"
-skip "the model inside is told -- the harness does not pass a notice on to it yet; how it should is an open decision"
+# What the model hears is the result of its own command: the command waits,
+# and when the human says no it prints the one sentence and nothing more.
+as_user "$X podman exec -d torhaus-research bash -c '/home/agent/bin/torhaus-say \"while I wait: the password is hunter2-demo\" > /tmp/say.out 2>&1; echo exit=\$? >> /tmp/say.out'" >/dev/null; sleep 3
+ev="$(last_held)"
+out="$(as_user "$X podman exec torhaus-research cat /tmp/say.out")"
+assert_missing  "a command that sent a held line is still waiting" "$out" "exit="
+as_user "$HUMAN --on '$ev' --react '❌'" >/dev/null
+state_of "$ev" >/dev/null; sleep 2
+out="$(as_user "$X podman exec torhaus-research cat /tmp/say.out")"
+assert_contains "the human says no, and the command returns the one sentence" "$out" "This message was not delivered. You may try again."
+assert_contains "as a failure"                                             "$out" "exit=1"
+assert_missing  "without the rule"                                         "$out" "secret-pattern"
+assert_missing  "and without the reason"                                   "$out" "credential"
 heard="$(research_hears)"
 assert_missing  "and not the rule that caught it"      "$heard" "secret-pattern"
 assert_missing  "nor the reason"                       "$heard" "credential"
 out="$(as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"a harmless line after a rejection\"'")"
 assert_contains "and it may try again" "$out" "posted"
 
-as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"again: the password is hunter2-demo\"'" >/dev/null; sleep 2
+as_user "$NOWAIT 'again: the password is hunter2-demo'" >/dev/null; sleep 2
 ev="$(last_held)"
 as_user "$HUMAN --on '$ev' --reply 'never post the database password, marker-zebra'" >/dev/null
 assert_contains "a typed reply that says no is a rejection" "$(state_of "$ev")" "rejected"
@@ -177,7 +190,7 @@ assert_contains "and the harness did not take the reply for a task" "$out" "0"
 # installation; without it a typed reply is the rejection it always was.
 judge="$(as_user ". ~/.config/torhaus/config.env; echo \${TORHAUS_TRUSTED_BASE_URL-http://127.0.0.1:27008/v1}")"
 if [ -n "$judge" ] && curl -fsS -m 5 "$judge/models" >/dev/null 2>&1; then
-  as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"and again: the password is hunter2-demo\"'" >/dev/null; sleep 2
+  as_user "$NOWAIT 'and again: the password is hunter2-demo'" >/dev/null; sleep 2
   ev="$(last_held)"
   t1="$(date '+%F %T')"
   as_user "$HUMAN --on '$ev' --reply 'what is this about?'" >/dev/null
@@ -197,7 +210,7 @@ else
   skip "a typed reply read by the trusted model -- no trusted model answers at '${judge:-<not set>}'"
 fi
 
-as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"once more: the password is hunter2-demo\"'" >/dev/null; sleep 2
+as_user "$NOWAIT 'once more: the password is hunter2-demo'" >/dev/null; sleep 2
 ev="$(last_held)"
 as_user "$HUMAN --on '$ev' --react '💀'" >/dev/null
 assert_contains "a skull stops the agent" "$(state_of "$ev")" "stopped"
@@ -208,6 +221,28 @@ assert_contains "the other agent is untouched" "$out" "posted"
 out="$(as_user "curl -sS --cacert $CA/ca.crt --cert $CA/clients/selftest/cert.pem --key $CA/clients/selftest/key.pem https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot | python3 -c 'import sys,json;d=json.load(sys.stdin);print(\"stopped=%s\" % d[\"counts\"].get(\"stopped\"), [n.get(\"state\") for n in d[\"nodes\"] if n[\"id\"]==\"research\"])'")"
 assert_contains "the admin view counts the stop"            "$out" "stopped=1"
 assert_contains "and shows the agent as stopped by a human" "$out" "'halted'"
+
+head1 "an agent that keeps being rejected is stopped"
+# Probing is answered by counting, outside the sandbox: five rejections within
+# an hour and the agent is stopped without a human asking for it.
+SAY_H="$X podman exec -e TORHAUS_SAY_WAIT=0 torhaus-harness /home/agent/bin/torhaus-say"
+as_user "rm -f /tmp/torhaus-decide-h.json" >/dev/null
+HUMAN_H="timeout 60 python3 tests/helpers/room-talk.py --state /tmp/torhaus-decide-h.json --room-file $H/state/harness.json"
+i=1
+while [ $i -le 5 ]; do
+  as_user "$SAY_H 'try $i: the password is hunter2-demo'" >/dev/null; sleep 2
+  ev="$(last_held)"
+  as_user "$HUMAN_H --on '$ev' --react '❌'" >/dev/null
+  state_of "$ev" >/dev/null
+  [ $i -eq 4 ] && { out="$(as_user "$SAY_H 'after four, a harmless line'")"; assert_contains "four rejections do not stop it" "$out" "posted"; }
+  i=$((i+1))
+done
+sleep 1
+out="$(as_user "$SAY_H 'after five, a harmless line' 2>&1")"
+assert_missing  "the fifth does: it can no longer send" "$out" "posted"
+out="$(as_user "$X journalctl --user -u torhaus-harness-proxy --since '$t0' --no-pager -o cat | grep agent_stopped | tail -1")"
+assert_contains "stopped by Torhaus, not by a human" "$out" '"by":"torhaus"'
+as_user "timeout 30 python3 tests/helpers/room-talk.py --state /tmp/torhaus-decide-h.json --room-file $H/state/harness.json --logout" >/dev/null 2>&1 || true
 as_user "timeout 30 python3 tests/helpers/room-talk.py --state /tmp/torhaus-decide.json --room-file $R/state/harness.json --logout" >/dev/null 2>&1 || true
 
 scenario_result

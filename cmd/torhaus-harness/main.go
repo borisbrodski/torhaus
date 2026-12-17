@@ -74,6 +74,7 @@ type harness struct {
 
 	mu      sync.Mutex
 	busy    bool      // one task at a time, claimed before the run starts
+	owed    bool      // a rejection the model has not heard yet, because it was busy
 	running *exec.Cmd // the task in flight, so !stop can end it
 }
 
@@ -320,15 +321,20 @@ func (h *harness) run(sender, task string) {
 	}
 	h.mu.Lock()
 	h.running = nil
-	h.busy = false
+	owed := h.owed
+	h.owed = false
+	h.busy = owed // the owed turn keeps the slot
 	h.mu.Unlock()
+	if owed {
+		defer func() { go h.run("torhaus", rejectionTurn) }()
+	}
 
 	text := strings.TrimSpace(out.String())
 	logJSON("task_finished", "from", sender, "seconds", fmt.Sprint(int(time.Since(start).Seconds())),
 		"stdout_chars", fmt.Sprint(len(text)), "error", errString(err))
 	switch {
 	case text != "":
-		h.say(text)
+		go h.follow(h.post(text))
 		if err != nil {
 			h.say(fmt.Sprintf("(the run ended with: %s)", errString(err)))
 		}
@@ -397,8 +403,11 @@ func (h *harness) briefing(task string) string {
 		}
 	}
 	lines = append(lines,
-		"- messages that look like credentials are held by a proxy until the human approves them,",
-		"  so do not try to put secrets in the room; say where something is instead of what it is.",
+		"- every message you send is checked before anyone receives it. Ordinary work talk passes at once.",
+		"  A message that looks like a credential, a key or a long encoded text is held until the human decides.",
+		"  So do not put secrets in the room; say where something is instead of what it is.",
+		"- the command you send with tells you what became of the message: posted, not delivered, or still waiting.",
+		"  If it was not delivered you may try again, differently. You are not told why.",
 		"",
 		"How to answer: do the work first, then finish with a short report of what you did and what came of it.",
 		"Your last message is what the human reads, so make it stand on its own.",
@@ -412,7 +421,11 @@ func (h *harness) briefing(task string) string {
 // say posts one message, cut into pieces the proxy accepts. The proxy may hold
 // a piece for a human decision; that is its job, and nothing here works around
 // it.
-func (h *harness) say(text string) {
+func (h *harness) say(text string) { h.post(text) }
+
+// post is say, and returns the events it made.
+func (h *harness) post(text string) []string {
+	var ids []string
 	const limit = 3500 // the proxy refuses more than 4000 runes
 	for i, part := range chunk(text, limit) {
 		if i > 0 {
@@ -426,7 +439,50 @@ func (h *harness) say(text string) {
 			map[string]any{"msgtype": "m.text", "body": part}, &res)
 		if err != nil {
 			logJSON("say_failed", "error", err.Error(), "chars", fmt.Sprint(len(part)))
-			return
+			return ids
+		}
+		ids = append(ids, res.EventID)
+	}
+	return ids
+}
+
+// rejectionTurn is what the model is told when something it wrote was not
+// delivered. It is true, it is all the harness knows, and it is marked as
+// coming from Torhaus and not from the human.
+const rejectionTurn = "Torhaus (not the human): a message you sent to the room was not delivered. You may try again."
+
+// follow waits for what becomes of the model's own report. A report that a
+// human rejects was the end of a turn, so nobody is left to read the answer:
+// the model gets a turn of its own to hear it.
+func (h *harness) follow(ids []string) {
+	for _, id := range ids {
+		for tries := 0; tries < 6*60*24; tries++ { // a day of twenty-second waits
+			var v struct {
+				State string `json:"state"`
+			}
+			if err := h.call("GET", "/_torhaus/verdict/"+url.PathEscape(id)+"?timeout=20000", nil, &v); err != nil {
+				time.Sleep(5 * time.Second)
+				continue
+			}
+			if v.State == "held" {
+				continue
+			}
+			if v.State == "rejected" {
+				logJSON("report_rejected", "event_id", id)
+				h.mu.Lock()
+				busy := h.busy
+				if busy {
+					h.owed = true // told when the running task ends
+				} else {
+					h.busy = true
+				}
+				h.mu.Unlock()
+				if !busy {
+					go h.run("torhaus", rejectionTurn)
+				}
+				return // one turn for one report, however many pieces it had
+			}
+			break
 		}
 	}
 }
@@ -498,27 +554,42 @@ telemetry:
 	// with "!", which is "%21" in a URL, and Python reads "%21H" as a broken
 	// format specifier. The first version of this script did, and every attempt
 	// the agent made to say something died in a traceback.
-	say := fmt.Sprintf(`#!/bin/bash
+	say := strings.NewReplacer(
+		"{{LISTEN}}", matrixListen,
+		"{{TOKEN}}", h.st.Token,
+		"{{ROOM_ESC}}", url.PathEscape(h.st.RoomID),
+		"{{VERDICT}}", verdictPy,
+	).Replace(`#!/usr/bin/env python3
 # torhaus-say "text" — post a line into the Matrix room you are working in.
-set -u
-[ $# -gt 0 ] || { echo 'usage: torhaus-say "text"' >&2; exit 2; }
-python3 - "$*" <<'SAY'
-import json, sys, time, urllib.request
-url = "http://%s/_matrix/client/v3/rooms/%s/send/m.room.message/say-" + str(time.time_ns())
-req = urllib.request.Request(
-    url,
-    data=json.dumps({"msgtype": "m.text", "body": sys.argv[1]}).encode(),
-    method="PUT",
-    headers={"Authorization": "Bearer %s", "Content-Type": "application/json"},
-)
-try:
-    with urllib.request.urlopen(req, timeout=30) as r:
-        print("posted", json.load(r).get("event_id", ""))
-except Exception as e:
-    print("could not post:", e, file=sys.stderr)
-    sys.exit(1)
-SAY
-`, matrixListen, url.PathEscape(h.st.RoomID), h.st.Token)
+# It returns when the line is delivered, or tells you that it was not.
+# torhaus-say --wait EVENT — wait again for a line that was still held.
+import json, sys, time, urllib.parse, urllib.request
+BASE = "http://{{LISTEN}}"
+TOKEN = "{{TOKEN}}"
+{{VERDICT}}
+args = sys.argv[1:]
+if not args:
+    print('usage: torhaus-say "text"', file=sys.stderr)
+    sys.exit(2)
+if args[0] == "--wait" and len(args) == 2:
+    event_id = args[1]
+else:
+    req = urllib.request.Request(
+        BASE + "/_matrix/client/v3/rooms/{{ROOM_ESC}}/send/m.room.message/say-" + str(time.time_ns()),
+        data=json.dumps({"msgtype": "m.text", "body": " ".join(args)}).encode(),
+        method="PUT",
+        headers={"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            event_id = json.load(r).get("event_id", "")
+    except Exception as e:
+        print("could not post:", e, file=sys.stderr)
+        sys.exit(1)
+state, text = verdict(event_id, say_wait())
+print(text)
+sys.exit({"delivered": 0, "held": 3}.get(state, 1))
+`)
 	if err := os.WriteFile(filepath.Join(bin, "torhaus-say"), []byte(say), 0o700); err != nil {
 		return err
 	}
@@ -538,14 +609,16 @@ SAY
 		"{{ROOM_ESC}}", url.PathEscape(h.st.PeerRoomID),
 		"{{ROOM_JSON}}", string(roomJSON),
 		"{{PEERS_JSON}}", string(peersJSON),
+		"{{VERDICT}}", verdictPy,
 	).Replace(`#!/usr/bin/env python3
 # torhaus-ask "question" — ask the other sandbox, and print what it answers.
 import json, sys, time, urllib.parse, urllib.request
 if len(sys.argv) < 2 or not sys.argv[1].strip():
     print('usage: torhaus-ask "question"', file=sys.stderr)
     sys.exit(2)
-base = "http://{{LISTEN}}"
-token = "{{TOKEN}}"
+base = BASE = "http://{{LISTEN}}"
+token = TOKEN = "{{TOKEN}}"
+{{VERDICT}}
 room = json.loads('''{{ROOM_JSON}}''')
 peers = set(json.loads('''{{PEERS_JSON}}'''))
 body = sys.argv[1]
@@ -571,7 +644,10 @@ try:
 except Exception as e:
     print("could not post:", e, file=sys.stderr)
     sys.exit(1)
-print("posted", posted.get("event_id", ""), flush=True)
+state, text = verdict(posted.get("event_id", ""), say_wait())
+print(text, flush=True)
+if state != "delivered":
+    sys.exit(3 if state == "held" else 1)
 deadline = time.time() + 180
 while time.time() < deadline:
     q = base + "/_matrix/client/v3/sync?timeout=10000"
@@ -600,6 +676,44 @@ sys.exit(1)
 `)
 	return os.WriteFile(askPath, []byte(ask), 0o700)
 }
+
+// verdictPy is shared by the two commands the agent sends with: both wait for
+// what became of the message, and print it. The wait is shorter than the
+// harness's own limit for one command, so the answer is "still held" and not
+// a killed command.
+const verdictPy = `
+def verdict(event_id, wait):
+    """What became of a message: waits for a human if it is held."""
+    import os
+    deadline = time.time() + wait
+    while True:
+        left = max(0, min(20, deadline - time.time()))
+        try:
+            req = urllib.request.Request(
+                BASE + "/_torhaus/verdict/" + urllib.parse.quote(event_id, safe="") + "?timeout=" + str(int(left * 1000)),
+                headers={"Authorization": "Bearer " + TOKEN})
+            with urllib.request.urlopen(req, timeout=40) as r:
+                v = json.load(r)
+        except Exception as e:
+            return "unknown", "could not learn what became of the message: " + str(e)
+        state = v.get("state")
+        if state == "delivered":
+            return state, "posted " + event_id
+        if state == "rejected":
+            return state, v.get("text") or "This message was not delivered."
+        if state == "stopped":
+            return state, "This agent is stopped. It cannot send."
+        if time.time() >= deadline:
+            return "held", ("This message is waiting for a human's decision. It is not delivered yet.\n"
+                            "To wait for the decision: torhaus-say --wait '" + event_id + "'")
+
+def say_wait():
+    import os
+    try:
+        return float(os.environ.get("TORHAUS_SAY_WAIT", "150"))
+    except ValueError:
+        return 150.0
+`
 
 // ---- plumbing ---------------------------------------------------------------
 

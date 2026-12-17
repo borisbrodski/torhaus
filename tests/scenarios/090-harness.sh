@@ -96,8 +96,14 @@ as_user "rm -f /tmp/torhaus-room-talk.json; timeout 60 python3 tests/helpers/roo
 # first version of that command built its URL with Python %-formatting, and a
 # room id begins with "!" -> "%21", so every line the agent tried to say died in
 # a traceback. Hence this test.
-out="$(as_user "$IN bash -lc '/home/agent/bin/torhaus-say \"For the database the password is hunter2-demo\"'")"
+out="$(as_user "$IN bash -lc '/home/agent/bin/torhaus-say \"a line with nothing in it to hold\"'")"
 assert_contains "the agent's own command gets a line out" "$out" "posted"
+# Sending waits for what became of the message (decided 2026-12-17). A held
+# line is not "posted": the command says so, after a wait cut short here.
+out="$(as_user "$X podman exec -e TORHAUS_SAY_WAIT=2 torhaus-harness /home/agent/bin/torhaus-say 'For the database the password is hunter2-demo'; echo exit=\$?")"
+assert_contains "a held line is reported as waiting for a human" "$out" "waiting for a human"
+assert_missing  "and not as posted"                              "$out" "posted"
+assert_contains "with an exit code of its own"                   "$out" "exit=3"
 sleep 3
 out="$(as_user "$X journalctl --user -u torhaus-harness-proxy -n 50 --no-pager -o cat | grep message_held | tail -1")"
 assert_contains "and the proxy holds it, because it looks like a credential" "$out" "secret-pattern"
