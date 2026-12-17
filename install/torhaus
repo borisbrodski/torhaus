@@ -221,6 +221,47 @@ cmd_fetch() {
 
 # ---- per-user install --------------------------------------------------------
 
+# The trusted model is reached the way the agents' model is: through a gateway
+# of its own, on a Unix socket, pinned to one model and logged. The hold proxy
+# has no network at all, and this keeps it that way. The socket is in a
+# directory no sandbox has mounted.
+TRUSTED_SOCK="$DATA/trusted/model.sock"
+trusted_conf() { # trusted_conf url|model
+  ( [ -f "$CONF/config.env" ] && . "$CONF/config.env"
+    case "$1" in
+      url)   echo "${TORHAUS_TRUSTED_BASE_URL-http://127.0.0.1:27008/v1}" ;;
+      model) echo "${TORHAUS_TRUSTED_MODEL-gemma-4-26b-moe}" ;;
+    esac )
+}
+judge_args() {
+  [ -n "$(trusted_conf url)" ] && printf -- ' -judge-socket %s -judge-model %s' "$TRUSTED_SOCK" "$(trusted_conf model)"
+  return 0
+}
+trusted_unit() {
+  if [ -z "$(trusted_conf url)" ]; then
+    sysd disable -q --now torhaus-trusted.service 2>/dev/null || true
+    rm -f "$UNITS/torhaus-trusted.service"
+    return 0
+  fi
+  install -d -m 0700 "$(dirname "$TRUSTED_SOCK")"
+  unit_write torhaus-trusted <<UNIT
+[Unit]
+Description=Torhaus gateway to the trusted model: reads a human's typed reply
+
+[Service]
+ExecStart=$BIN/torhaus-gateway -socket $TRUSTED_SOCK -upstream $(trusted_conf url) -model $(trusted_conf model)
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+UNIT
+  sysd daemon-reload
+  sysd enable -q --now torhaus-trusted.service
+  sysd restart torhaus-trusted.service
+}
+
 write_default_config() {
   install -d -m 0700 "$CONF"
   [ -f "$CONF/config.env" ] && { ok "config kept: $CONF/config.env"; return; }
@@ -238,6 +279,12 @@ TORHAUS_MODEL_NAME=general
 
 # What the agent is told it is talking to.
 TORHAUS_GUEST_MODEL_BASE_URL=http://10.0.0.1:8080/v1
+
+# The trusted model: a different one than the agent's, from a different vendor.
+# It reads a human's typed reply to a held message. Leave the URL empty and a
+# typed reply is simply a rejection.
+TORHAUS_TRUSTED_BASE_URL=http://127.0.0.1:27008/v1
+TORHAUS_TRUSTED_MODEL=gemma-4-26b-moe
 EOF
   chmod 0600 "$CONF/config.env"
   ok "wrote $CONF/config.env"
@@ -617,7 +664,7 @@ cmd_status() {
     say "  services         :"
     local u
     for u in torhaus-demo-synapse torhaus-demo-proxy torhaus-e2ee-crypto torhaus-edge torhaus-admin \
-             torhaus-gateway torhaus-harness-proxy torhaus-harness torhaus-research; do
+             torhaus-gateway torhaus-trusted torhaus-harness-proxy torhaus-harness torhaus-research; do
       [ -f "$UNITS/$u.service" ] || continue
       say "    $(sysd is-active "$u.service" 2>/dev/null || true)  $u"
     done
@@ -1107,7 +1154,7 @@ cmd_harness_install() {
     if [ "$new_room" = 0 ] && harness_room_alive; then
       step "keeping the room and the account that are already there"
       local u
-      for u in torhaus-harness torhaus-harness-proxy torhaus-gateway; do
+      for u in torhaus-harness torhaus-harness-proxy torhaus-gateway torhaus-trusted; do
         sysd disable -q --now "$u.service" >/dev/null 2>&1 || true
       done
       podman rm -f torhaus-harness >/dev/null 2>&1 || true
@@ -1172,7 +1219,7 @@ WantedBy=default.target
 UNIT
   unit_agent_side torhaus-harness-proxy "Torhaus harness: the hold proxy of the harness room" \
     "torhaus-demo-synapse.service" \
-    "$HDIR/bin/torhaus-demo proxy -dir $HDIR -upstream $MDIR/synapse/run/main.sock"
+    "$HDIR/bin/torhaus-demo proxy -dir $HDIR -upstream $MDIR/synapse/run/main.sock$(judge_args)"
   # The sandbox. --network=none is the fence: no interface, so no address to
   # reach, no name to resolve and nothing to scan. What goes in: two sockets,
   # its own home, its own workspace, its token, and the harness binary.
@@ -1196,6 +1243,7 @@ WantedBy=default.target
 UNIT
   sysd daemon-reload
   sysd enable -q --now torhaus-gateway.service
+  trusted_unit
   sysd enable -q --now torhaus-harness-proxy.service
   sleep 2
   sysd enable -q --now torhaus-harness.service
@@ -1230,7 +1278,7 @@ cmd_harness_status() {
   say ""
   step "services"
   local u
-  for u in torhaus-gateway torhaus-harness-proxy torhaus-harness; do
+  for u in torhaus-gateway torhaus-trusted torhaus-harness-proxy torhaus-harness; do
     say "  $(sysd is-active "$u.service" 2>/dev/null || true)  $u"
   done
   say ""
@@ -1253,7 +1301,7 @@ cmd_harness_uninstall() {
     cmd_research_uninstall --yes
   fi
   local u
-  for u in torhaus-harness torhaus-harness-proxy torhaus-gateway; do
+  for u in torhaus-harness torhaus-harness-proxy torhaus-gateway torhaus-trusted; do
     sysd disable -q --now "$u.service" >/dev/null 2>&1 || true
   done
   podman rm -f torhaus-harness >/dev/null 2>&1 || true
@@ -1261,7 +1309,7 @@ cmd_harness_uninstall() {
   while [ $i -lt 30 ] && podman ps --format '{{.Names}}' 2>/dev/null | grep -qx 'torhaus-harness'; do
     sleep 1; i=$((i+1))
   done
-  rm -f "$UNITS"/torhaus-harness*.service "$UNITS/torhaus-gateway.service"
+  rm -f "$UNITS"/torhaus-harness*.service "$UNITS/torhaus-gateway.service" "$UNITS/torhaus-trusted.service"
   sysd daemon-reload || true
   rm -rf "$HDIR"
   ok "removed"
@@ -1520,7 +1568,7 @@ cmd_matrix_uninstall() {
   local u
   for u in torhaus-demo-bot-a torhaus-demo-bot-b torhaus-demo-proxy torhaus-demo-synapse \
            torhaus-e2ee-bot-a torhaus-e2ee-bot-b torhaus-e2ee-proxy torhaus-e2ee-crypto \
-           torhaus-research torhaus-harness torhaus-harness-proxy torhaus-gateway \
+           torhaus-research torhaus-harness torhaus-harness-proxy torhaus-gateway torhaus-trusted \
            torhaus-edge torhaus-admin; do
     sysd disable -q --now "$u.service" >/dev/null 2>&1 || true
   done
@@ -1532,7 +1580,7 @@ cmd_matrix_uninstall() {
   done
   rm -f "$UNITS"/torhaus-demo-*.service "$UNITS"/torhaus-e2ee-*.service \
         "$UNITS"/torhaus-harness*.service "$UNITS/torhaus-research.service" \
-        "$UNITS/torhaus-gateway.service" \
+        "$UNITS/torhaus-gateway.service" "$UNITS/torhaus-trusted.service" \
         "$UNITS/torhaus-edge.service" "$UNITS/torhaus-admin.service"
   sysd daemon-reload || true
   podman rm -f torhaus-demo-synapse torhaus-e2ee-crypto >/dev/null 2>&1 || true

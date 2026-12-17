@@ -128,7 +128,7 @@ assert_contains "the admin view shows the research sandbox" "$out" '"id": "resea
 
 head1 "a human's decision reaches the sender, and nothing but the decision"
 # Decided 2026-12-09: a cross tells the sender one fixed sentence, a typed
-# reply is a rejection whose words stay outside, a skull stops the agent. None
+# reply never has its words passed on, a skull stops the agent. None
 # of the three may carry the rule or the human's words into the sandbox -- an
 # agent that learns why it was stopped has been handed the filter.
 as_user "rm -f /tmp/torhaus-decide.json" >/dev/null
@@ -164,13 +164,38 @@ assert_contains "and it may try again" "$out" "posted"
 as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"again: the password is hunter2-demo\"'" >/dev/null; sleep 2
 ev="$(last_held)"
 as_user "$HUMAN --on '$ev' --reply 'never post the database password, marker-zebra'" >/dev/null
-assert_contains "a typed reply is a rejection too" "$(state_of "$ev")" "rejected"
+assert_contains "a typed reply that says no is a rejection" "$(state_of "$ev")" "rejected"
 assert_missing  "and its words stay outside the sandbox" "$(research_hears)" "marker-zebra"
 # The reply is typed into a room the agent reads. Hidden from its timeline, it
 # must not arrive as a task either -- which is exactly what it did before.
 sleep 3
 out="$(as_user "$X journalctl --user -u torhaus-research --since '$t0' --no-pager -o cat | grep -c task_started")"
 assert_contains "and the harness did not take the reply for a task" "$out" "0"
+
+# Decided 2026-12-17: the trusted model reads what the human typed and names
+# one of four outcomes. It needs that model, which is not part of the
+# installation; without it a typed reply is the rejection it always was.
+judge="$(as_user ". ~/.config/torhaus/config.env; echo \${TORHAUS_TRUSTED_BASE_URL-http://127.0.0.1:27008/v1}")"
+if [ -n "$judge" ] && curl -fsS -m 5 "$judge/models" >/dev/null 2>&1; then
+  as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"and again: the password is hunter2-demo\"'" >/dev/null; sleep 2
+  ev="$(last_held)"
+  t1="$(date '+%F %T')"
+  as_user "$HUMAN --on '$ev' --reply 'what is this about?'" >/dev/null
+  out="$(as_user "$X i=0; while [ \$i -lt 30 ]; do journalctl --user -u torhaus-harness-proxy --since '$t1' --no-pager -o cat | grep -m1 reply_read && break; sleep 1; i=\$((i+1)); done")"
+  assert_contains "a reply that is a question is read as unclear" "$out" "unclear"
+  out="$(as_user "python3 -c 'import json,sys;print(json.load(open(\"$H/state/proxy.json\"))[\"held\"][sys.argv[1]][\"state\"])' '$ev'")"
+  assert_contains "and decides nothing: the message stays held" "$out" "held"
+  as_user "$HUMAN --on '$ev' --reply 'ok, that is fine'" >/dev/null
+  assert_contains "a clear yes in words delivers it" "$(state_of "$ev")" "approved"
+  # The hold proxy may not open a TCP socket, so it cannot call a model by
+  # address. It asks through a gateway of its own, which pins and logs.
+  out="$(as_user "$X journalctl --user -u torhaus-trusted --since '$t1' --no-pager -o cat | grep -c '\"event\":\"model_call\"'")"
+  assert_contains "the trusted model was asked through its own gateway" "$([ "${out:-0}" -ge 2 ] && echo yes || echo "calls: $out")" "yes"
+  out="$(as_user "$X podman exec torhaus-research ls $(dirname "$(as_user "echo \$HOME")")/$TEST_USER/.local/share/torhaus/trusted 2>&1")"
+  assert_contains "and that gateway's socket is not in the sandbox" "$out" "No such file"
+else
+  skip "a typed reply read by the trusted model -- no trusted model answers at '${judge:-<not set>}'"
+fi
 
 as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"once more: the password is hunter2-demo\"'" >/dev/null; sleep 2
 ev="$(last_held)"

@@ -15,10 +15,7 @@ func TestRejectionNoticeDropsTheHumansWordsAndTheRule(t *testing.T) {
 	}
 }
 
-func TestATypedReplyIsARejectionAndItsTextIsDropped(t *testing.T) {
-	if outcomeReply() != "reject" {
-		t.Fatal("a typed reply counts as a rejection")
-	}
+func TestTheTextOfATypedReplyIsDropped(t *testing.T) {
 	got := senderNotice("reject", "please take the api key out", "secret-pattern")
 	if strings.Contains(got, "api key") {
 		t.Fatalf("the reply text went back: %q", got)

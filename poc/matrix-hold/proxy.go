@@ -93,6 +93,8 @@ type proxy struct {
 	log       []json.RawMessage // decrypted events, newest last
 	logWait   chan struct{}     // closed when the log grew
 	seen      map[string]bool   // reaction ids already acted on
+
+	judge *replyJudge // reads a human's typed reply; nil means a reply is a rejection
 }
 
 func (p *proxy) save() {
@@ -111,11 +113,22 @@ func runProxy(args []string) error {
 	tlsKey := fs.String("tls-key", "", "key for -tls-cert")
 	tlsCA := fs.String("tls-ca", "", "the installation's CA; set it and every HTTPS client must present a certificate from it")
 	tlsRevoked := fs.String("tls-revoked", "", "file of revoked serial numbers, read on every handshake")
+	judgeURL := fs.String("judge-url", "", "trusted model that reads a human's typed reply, OpenAI-compatible base URL; without it a typed reply is a rejection")
+	judgeSocket := fs.String("judge-socket", "", "Unix socket of the gateway to the trusted model; takes the place of -judge-url")
+	judgeModel := fs.String("judge-model", "", "model name for -judge-url")
 	fs.Parse(args)
 	if *dir == "" {
 		return errors.New("-dir is required")
 	}
 	p := &proxy{stateFile: filepath.Join(*dir, "state", "proxy.json")}
+	switch {
+	case *judgeSocket != "":
+		// The usual way: a gateway of its own, on a Unix socket. This process
+		// is not allowed a TCP socket, and does not need one.
+		p.judge = &replyJudge{url: "http://trusted/v1", model: *judgeModel, hc: unixHTTP(*judgeSocket, 60*time.Second)}
+	case *judgeURL != "":
+		p.judge = &replyJudge{url: *judgeURL, model: *judgeModel}
+	}
 	p.setupFile = filepath.Join(*dir, "state", "setup.json")
 	if err := readJSON(p.setupFile, &p.setup); err != nil {
 		return err
@@ -879,7 +892,7 @@ func (p *proxy) approvalLoop() {
 						p.onReaction(roomID, ev.Sender, ev.Content.Relates.EventID, ev.Content.Relates.Key)
 					}
 					if ev.Type == "m.room.message" && ev.Content.Relates.Reply.EventID != "" {
-						p.onReply(ev.Sender, ev.Content.Relates.Reply.EventID, ev.Content.Body)
+						p.onReply(roomID, ev.EventID, ev.Sender, ev.Content.Relates.Reply.EventID, ev.Content.Body)
 					}
 				}
 			}
@@ -914,40 +927,48 @@ func (p *proxy) onReaction(roomID, sender, target, key string) {
 	}
 	switch outcome(key) {
 	case "approve":
-		raw, err := p.fetchEvent(roomID, target)
-		if err != nil {
-			logJSON("approve_failed", "error", err.Error())
-			return
-		}
-		p.mu.Lock()
-		if h.State != "held" {
-			p.mu.Unlock()
-			return
-		}
-		h.State, h.DecidedBy = "approved", sender
-		for id := range p.agentIDs {
-			if id == h.Sender {
-				continue
-			}
-			if p.st.Pending[id] == nil {
-				p.st.Pending[id] = map[string][]json.RawMessage{}
-			}
-			p.st.Pending[id][roomID] = append(p.st.Pending[id][roomID], raw)
-		}
-		warn := h.WarnReaction
-		p.save()
-		p.mu.Unlock()
-		logJSON("message_approved", "event_id", target, "by", sender)
-		if warn != "" {
-			_ = p.torhaus.do("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/redact/"+url.PathEscape(warn)+"/"+randHex(8), map[string]any{}, nil)
-		}
-		p.sayInRoom(roomID, "✅ Delivered to the other agents. Approved by "+sender+".")
-		p.report(h.ApprovalID, "✅ Delivered to the other agents.")
+		p.finishApprove(h, sender)
 	case "reject":
 		p.finishReject(h, sender, "")
 	case "stop":
 		p.finishStop(h, sender)
 	}
+}
+
+// finishApprove hands the held message to the other agents.
+func (p *proxy) finishApprove(h *heldMsg, sender string) {
+	p.mu.Lock()
+	target, roomID := h.EventID, h.RoomID
+	p.mu.Unlock()
+	raw, err := p.fetchEvent(roomID, target)
+	if err != nil {
+		logJSON("approve_failed", "error", err.Error())
+		return
+	}
+	p.mu.Lock()
+	if h.State != "held" {
+		p.mu.Unlock()
+		return
+	}
+	h.State, h.DecidedBy = "approved", sender
+	for id := range p.agentIDs {
+		if id == h.Sender {
+			continue
+		}
+		if p.st.Pending[id] == nil {
+			p.st.Pending[id] = map[string][]json.RawMessage{}
+		}
+		p.st.Pending[id][roomID] = append(p.st.Pending[id][roomID], raw)
+	}
+	warn := h.WarnReaction
+	p.save()
+	p.mu.Unlock()
+	logJSON("message_approved", "event_id", target, "by", sender)
+	if warn != "" {
+		_ = p.torhaus.do("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/redact/"+url.PathEscape(warn)+"/"+randHex(8), map[string]any{}, nil)
+	}
+	p.sayInRoom(roomID, "✅ Delivered to the other agents. Approved by "+sender+".")
+	p.report(h.ApprovalID, "✅ Delivered to the other agents.")
 }
 
 // finishReject withholds the message and tells the sender the fixed sentence.
@@ -1025,8 +1046,10 @@ func (p *proxy) queueFor(agent, room, text string) {
 	p.st.Pending[agent][room] = append(p.st.Pending[agent][room], raw)
 }
 
-// onReply treats a human's typed reply as a rejection and drops the text.
-func (p *proxy) onReply(sender, target, body string) {
+// onReply acts on a human's typed reply to a held message. A trusted model
+// names what the words ask for; the words themselves go nowhere else. When no
+// model is configured, or it does not answer clearly, nothing is delivered.
+func (p *proxy) onReply(room, replyID, sender, target, body string) {
 	p.mu.Lock()
 	h := p.st.Held[target]
 	if h == nil {
@@ -1042,8 +1065,21 @@ func (p *proxy) onReply(sender, target, body string) {
 	if !held || sender == p.setup.Torhaus.UserID || !p.approvers[sender] {
 		return
 	}
-	if outcomeReply() != "reject" {
-		return
+	kind := p.judge.read(ownWords(body))
+	logJSON("reply_read", "event_id", h.EventID, "by", sender, "as", kind)
+	if room != "" && replyID != "" {
+		if _, err := p.torhaus.sendEvent(room, "m.reaction", map[string]any{
+			"m.relates_to": map[string]any{"rel_type": "m.annotation", "event_id": replyID, "key": replyMark(kind)},
+		}); err != nil {
+			logJSON("reply_mark_failed", "error", err.Error())
+		}
 	}
-	p.finishReject(h, sender, body)
+	switch kind {
+	case "approve":
+		p.finishApprove(h, sender)
+	case "reject":
+		p.finishReject(h, sender, body)
+	case "stop":
+		p.finishStop(h, sender)
+	}
 }

@@ -22,10 +22,6 @@ func outcome(key string) string {
 	}
 }
 
-// A typed reply on the held message counts as a rejection. The words themselves
-// are not an input to what the agent hears.
-func outcomeReply() string { return "reject" }
-
 // senderNotice is what the sender may hear. humanText and rule are accepted
 // and dropped: neither the reply nor the rule name may enter the sandbox.
 func senderNotice(kind, humanText, rule string) string {

@@ -169,7 +169,7 @@ func (p *proxy) tailCrypto() {
 			generation = gen
 		}
 		type reaction struct{ room, sender, target, key string }
-		type reply struct{ sender, target, body string }
+		type reply struct{ room, id, sender, target, body string }
 		var acts []reaction
 		var replies []reply
 		p.mu.Lock()
@@ -201,7 +201,7 @@ func (p *proxy) tailCrypto() {
 				acts = append(acts, reaction{ev.RoomID, ev.Sender, ev.Content.Relates.EventID, ev.Content.Relates.Key})
 			}
 			if ev.Type == "m.room.message" && ev.Content.Relates.Reply.EventID != "" {
-				replies = append(replies, reply{ev.Sender, ev.Content.Relates.Reply.EventID, ev.Content.Body})
+				replies = append(replies, reply{ev.RoomID, ev.EventID, ev.Sender, ev.Content.Relates.Reply.EventID, ev.Content.Body})
 			}
 		}
 		since = next
@@ -214,7 +214,7 @@ func (p *proxy) tailCrypto() {
 			p.onReaction(a.room, a.sender, a.target, a.key)
 		}
 		for _, r := range replies {
-			p.onReply(r.sender, r.target, r.body)
+			p.onReply(r.room, r.id, r.sender, r.target, r.body)
 		}
 	}
 }
