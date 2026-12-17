@@ -54,7 +54,7 @@ type heldMsg struct {
 	Sender       string    `json:"sender"`
 	Rule         string    `json:"rule"`
 	Reason       string    `json:"reason"`
-	State        string    `json:"state"` // held | approved | rejected
+	State        string    `json:"state"` // held | approved | rejected | stopped
 	At           time.Time `json:"at"`
 	WarnReaction string    `json:"warn_reaction,omitempty"`
 	NoticeID     string    `json:"notice_id,omitempty"`   // the hold notice; a reaction there counts too
@@ -64,9 +64,12 @@ type heldMsg struct {
 
 type proxyState struct {
 	Held map[string]*heldMsg `json:"held"`
-	// Pending[agent user id][room id] = approved events still to deliver.
+	// Pending[agent user id][room id] = approved events still to deliver,
+	// and the fixed sentence a rejection owes the sender.
 	Pending map[string]map[string][]json.RawMessage `json:"pending"`
-	Since   string                                  `json:"since"`
+	// Stopped agents do not send again until a human starts them.
+	Stopped map[string]bool `json:"stopped,omitempty"`
+	Since   string          `json:"since"`
 }
 
 type proxy struct {
@@ -123,6 +126,9 @@ func runProxy(args []string) error {
 	}
 	if p.st.Pending == nil {
 		p.st.Pending = map[string]map[string][]json.RawMessage{}
+	}
+	if p.st.Stopped == nil {
+		p.st.Stopped = map[string]bool{}
 	}
 	sock := *upstream
 	if sock == "" {
@@ -351,6 +357,14 @@ func (p *proxy) agentSend(w http.ResponseWriter, r *http.Request, agent, tok str
 	if !p.roomAllowed(agent, room) {
 		logJSON("agent_denied", "agent", agent, "reason", "room not allowed", "room", room)
 		mxDeny(w, 403, "M_FORBIDDEN", "room not allowed")
+		return
+	}
+	p.mu.Lock()
+	stopped := p.st.Stopped[agent]
+	p.mu.Unlock()
+	if stopped {
+		logJSON("agent_denied", "agent", agent, "reason", "stopped")
+		mxDeny(w, 403, "M_FORBIDDEN", "this agent is stopped")
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
@@ -728,7 +742,33 @@ func (p *proxy) visibleToAgent(e any, agent string) bool {
 		// held and rejected: never. approved: delivered through Pending, once.
 		return false
 	}
+	if p.aboutAHold(ev) {
+		return false
+	}
 	return true
+}
+
+// aboutAHold says whether a message is a reply to a held message or to one of
+// the notices about it. Such a reply is a human's decision with their reasons
+// in it, and the reasons stay outside the sandbox -- also when they were typed
+// into a room the agent reads. Caller holds p.mu.
+func (p *proxy) aboutAHold(ev map[string]any) bool {
+	content, _ := ev["content"].(map[string]any)
+	rel, _ := content["m.relates_to"].(map[string]any)
+	in, _ := rel["m.in_reply_to"].(map[string]any)
+	target, _ := in["event_id"].(string)
+	if target == "" {
+		return false
+	}
+	if p.st.Held[target] != nil {
+		return true
+	}
+	for _, h := range p.st.Held {
+		if h.NoticeID == target || h.ApprovalID == target {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- human side ---------------------------------------------------------------
@@ -812,10 +852,14 @@ func (p *proxy) approvalLoop() {
 							Sender  string `json:"sender"`
 							EventID string `json:"event_id"`
 							Content struct {
+								Body    string `json:"body"`
 								Relates struct {
 									RelType string `json:"rel_type"`
 									EventID string `json:"event_id"`
 									Key     string `json:"key"`
+									Reply   struct {
+										EventID string `json:"event_id"`
+									} `json:"m.in_reply_to"`
 								} `json:"m.relates_to"`
 							} `json:"content"`
 						} `json:"events"`
@@ -833,6 +877,9 @@ func (p *proxy) approvalLoop() {
 				for _, ev := range rm.Timeline.Events {
 					if ev.Type == "m.reaction" && ev.Content.Relates.RelType == "m.annotation" {
 						p.onReaction(roomID, ev.Sender, ev.Content.Relates.EventID, ev.Content.Relates.Key)
+					}
+					if ev.Type == "m.room.message" && ev.Content.Relates.Reply.EventID != "" {
+						p.onReply(ev.Sender, ev.Content.Relates.Reply.EventID, ev.Content.Body)
 					}
 				}
 			}
@@ -865,8 +912,8 @@ func (p *proxy) onReaction(roomID, sender, target, key string) {
 		logJSON("reaction_ignored", "reason", "not an approver", "sender", sender, "event_id", target)
 		return
 	}
-	switch key {
-	case "✅":
+	switch outcome(key) {
+	case "approve":
 		raw, err := p.fetchEvent(roomID, target)
 		if err != nil {
 			logJSON("approve_failed", "error", err.Error())
@@ -896,22 +943,107 @@ func (p *proxy) onReaction(roomID, sender, target, key string) {
 		}
 		p.sayInRoom(roomID, "✅ Delivered to the other agents. Approved by "+sender+".")
 		p.report(h.ApprovalID, "✅ Delivered to the other agents.")
-	case "❌":
-		p.mu.Lock()
-		if h.State != "held" {
-			p.mu.Unlock()
-			return
-		}
-		h.State, h.DecidedBy = "rejected", sender
-		p.save()
-		p.mu.Unlock()
-		logJSON("message_rejected", "event_id", target, "by", sender)
-		err := p.torhaus.do("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/redact/"+url.PathEscape(target)+"/"+randHex(8),
-			map[string]any{"reason": "rejected by " + sender}, nil)
-		if err != nil {
-			logJSON("redact_failed", "error", err.Error())
-		}
-		p.sayInRoom(roomID, "❌ Deleted, never delivered to other agents. Rejected by "+sender+".")
-		p.report(h.ApprovalID, "❌ Deleted, never delivered to other agents.")
+	case "reject":
+		p.finishReject(h, sender, "")
+	case "stop":
+		p.finishStop(h, sender)
 	}
+}
+
+// finishReject withholds the message and tells the sender the fixed sentence.
+// humanText is the approver's reply, when there was one. It is not forwarded.
+func (p *proxy) finishReject(h *heldMsg, sender, humanText string) {
+	p.mu.Lock()
+	if h.State != "held" {
+		p.mu.Unlock()
+		return
+	}
+	h.State, h.DecidedBy = "rejected", sender
+	p.queueFor(h.Sender, h.RoomID, senderNotice("reject", humanText, h.Rule))
+	target := h.EventID
+	roomID := h.RoomID
+	approval := h.ApprovalID
+	p.save()
+	p.mu.Unlock()
+	logJSON("message_rejected", "event_id", target, "by", sender)
+	err := p.torhaus.do("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/redact/"+url.PathEscape(target)+"/"+randHex(8),
+		map[string]any{"reason": "rejected by " + sender}, nil)
+	if err != nil {
+		logJSON("redact_failed", "error", err.Error())
+	}
+	p.sayInRoom(roomID, "❌ Not delivered. The sender may try again, and was not told why. Rejected by "+sender+".")
+	p.report(approval, "❌ Not delivered. The sender may try again, and was not told why.")
+}
+
+// finishStop withholds the message and refuses further sends from that agent.
+func (p *proxy) finishStop(h *heldMsg, sender string) {
+	p.mu.Lock()
+	if h.State != "held" {
+		p.mu.Unlock()
+		return
+	}
+	h.State, h.DecidedBy = "stopped", sender
+	if p.st.Stopped == nil {
+		p.st.Stopped = map[string]bool{}
+	}
+	p.st.Stopped[h.Sender] = true
+	target := h.EventID
+	roomID := h.RoomID
+	approval := h.ApprovalID
+	agent := h.Sender
+	p.save()
+	p.mu.Unlock()
+	logJSON("agent_stopped", "event_id", target, "agent", agent, "by", sender)
+	err := p.torhaus.do("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/redact/"+url.PathEscape(target)+"/"+randHex(8),
+		map[string]any{"reason": "stopped by " + sender}, nil)
+	if err != nil {
+		logJSON("redact_failed", "error", err.Error())
+	}
+	p.sayInRoom(roomID, "💀 Stopped "+agent+". It cannot send until a human starts it again.")
+	p.report(approval, "💀 Stopped "+agent+". It cannot send until a human starts it again.")
+}
+
+// queueFor hands one plain sentence to one agent on its next sync.
+// The caller holds p.mu. Nothing but the sentence is copied in.
+func (p *proxy) queueFor(agent, room, text string) {
+	if text == "" || agent == "" || room == "" {
+		return
+	}
+	raw, err := json.Marshal(map[string]any{
+		"type":             "m.room.message",
+		"sender":           p.setup.Torhaus.UserID,
+		"event_id":         "$notice-" + randHex(8),
+		"origin_server_ts": time.Now().UnixMilli(),
+		"content":          map[string]any{"msgtype": "m.text", "body": text},
+	})
+	if err != nil {
+		return
+	}
+	if p.st.Pending[agent] == nil {
+		p.st.Pending[agent] = map[string][]json.RawMessage{}
+	}
+	p.st.Pending[agent][room] = append(p.st.Pending[agent][room], raw)
+}
+
+// onReply treats a human's typed reply as a rejection and drops the text.
+func (p *proxy) onReply(sender, target, body string) {
+	p.mu.Lock()
+	h := p.st.Held[target]
+	if h == nil {
+		for _, c := range p.st.Held {
+			if c.NoticeID == target || c.ApprovalID == target {
+				h = c
+				break
+			}
+		}
+	}
+	held := h != nil && h.State == "held"
+	p.mu.Unlock()
+	if !held || sender == p.setup.Torhaus.UserID || !p.approvers[sender] {
+		return
+	}
+	if outcomeReply() != "reject" {
+		return
+	}
+	p.finishReject(h, sender, body)
 }

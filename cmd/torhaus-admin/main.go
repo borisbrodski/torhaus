@@ -38,7 +38,7 @@ type node struct {
 	// the installation and decides its column. They are not the same question:
 	// the edge and the gateway are both doors, and they are at opposite ends.
 	Zone   string            `json:"zone"`  // human | door | hold | store | agents | way-out | outside
-	State  string            `json:"state"` // up | down | unknown | planned
+	State  string            `json:"state"` // up | down | failed | halted | unknown | planned
 	Detail string            `json:"detail,omitempty"`
 	Facts  map[string]string `json:"facts,omitempty"`
 }
@@ -55,7 +55,7 @@ type link struct {
 
 type event struct {
 	At     time.Time `json:"at"`
-	Kind   string    `json:"kind"` // held | approved | rejected | passed
+	Kind   string    `json:"kind"` // held | approved | rejected | stopped | passed
 	Who    string    `json:"who"`
 	Text   string    `json:"text"`
 	Reason string    `json:"reason,omitempty"`
@@ -242,9 +242,20 @@ func collect() snapshot {
 		e event
 	}
 	var evs []ev
-	held, approved, rejected := 0, 0, 0
+	held, approved, rejected, stops := 0, 0, 0, 0
 	heldIn := map[string]int{}
+	// Agents a human has stopped. A stopped agent's process is still running
+	// -- systemd says "up" -- but nothing it says is accepted any more, and a
+	// picture that showed it green would hide the most serious decision there is.
+	halted := map[string]bool{}
 	countHolds := func(name string, st map[string]any) {
+		if sm, ok := st["stopped"].(map[string]any); ok {
+			for account, on := range sm {
+				if b, _ := on.(bool); b {
+					halted[account] = true
+				}
+			}
+		}
 		hm, ok := st["held"].(map[string]any)
 		if !ok {
 			return
@@ -260,6 +271,8 @@ func collect() snapshot {
 				approved++
 			case "rejected":
 				rejected++
+			case "stopped":
+				stops++
 			}
 			at, _ := time.Parse(time.RFC3339, str(m["at"]))
 			evs = append(evs, ev{at, event{
@@ -281,6 +294,13 @@ func collect() snapshot {
 	s.Counts["held"] = held
 	s.Counts["approved"] = approved
 	s.Counts["rejected"] = rejected
+	s.Counts["stopped"] = stops
+	for i := range s.Nodes {
+		if n := &s.Nodes[i]; n.State == "up" && halted[n.Facts["account"]] {
+			n.State = "halted"
+			n.Detail = "stopped by a human: it runs, and nothing it sends is accepted"
+		}
+	}
 	s.Counts["certificates"] = len(dirsIn(filepath.Join(dataDir, "ca", "clients")))
 	s.Counts["revoked"] = countLines(filepath.Join(dataDir, "ca", "revoked"))
 

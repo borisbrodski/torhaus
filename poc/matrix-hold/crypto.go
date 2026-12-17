@@ -169,7 +169,9 @@ func (p *proxy) tailCrypto() {
 			generation = gen
 		}
 		type reaction struct{ room, sender, target, key string }
+		type reply struct{ sender, target, body string }
 		var acts []reaction
+		var replies []reply
 		p.mu.Lock()
 		logLen := len(p.log)
 		for _, raw := range evs {
@@ -179,10 +181,14 @@ func (p *proxy) tailCrypto() {
 				RoomID  string `json:"room_id"`
 				EventID string `json:"event_id"`
 				Content struct {
+					Body    string `json:"body"`
 					Relates struct {
 						RelType string `json:"rel_type"`
 						EventID string `json:"event_id"`
 						Key     string `json:"key"`
+						Reply   struct {
+							EventID string `json:"event_id"`
+						} `json:"m.in_reply_to"`
 					} `json:"m.relates_to"`
 				} `json:"content"`
 			}
@@ -194,6 +200,9 @@ func (p *proxy) tailCrypto() {
 			if ev.Type == "m.reaction" && ev.Content.Relates.RelType == "m.annotation" {
 				acts = append(acts, reaction{ev.RoomID, ev.Sender, ev.Content.Relates.EventID, ev.Content.Relates.Key})
 			}
+			if ev.Type == "m.room.message" && ev.Content.Relates.Reply.EventID != "" {
+				replies = append(replies, reply{ev.Sender, ev.Content.Relates.Reply.EventID, ev.Content.Body})
+			}
 		}
 		since = next
 		if len(p.log) > logLen {
@@ -203,6 +212,9 @@ func (p *proxy) tailCrypto() {
 		p.mu.Unlock()
 		for _, a := range acts {
 			p.onReaction(a.room, a.sender, a.target, a.key)
+		}
+		for _, r := range replies {
+			p.onReply(r.sender, r.target, r.body)
 		}
 	}
 }

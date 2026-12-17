@@ -76,7 +76,7 @@ Tested, in both the plain and the encrypted variant:
   and is refused at `/keys/upload`, `/keys/query`, `/keys/claim`,
   `/sendToDevice` and key backup;
 - the homeserver stores ciphertext; the flagged secret appears nowhere in clear;
-- a rejected message is redacted, not merely hidden;
+- a rejected message is redacted, and the sender is told one fixed sentence, not the reason;
 - the approving reaction is only accepted from an allowlisted human;
 - agent devices are cross-signed, and keys survive a restart.
 
@@ -128,11 +128,13 @@ tests/run --user torhaus-t2        # wipe that user, install from scratch, check
 tests/run --user torhaus-t2 030    # one scenario
 ```
 
-190 assertions today, across a clean install, the image build, a VM boot with
+229 assertions today, across a clean install, the image build, a VM boot with
 the fence and in-guest agent self-checks, idempotent updates with a deliberately
 tampered download, the certificate authority, the Matrix channel — installed
-twice, to check that a rebuild does not move the human's password — and the
-harness with its gateway. See [tests/README.md](tests/README.md).
+twice, to check that a rebuild does not move the human's password, and killed
+outright, to check that it comes back — the harness with its gateway, and a
+second sandbox, where a human's three decisions on a held message are played
+through. See [tests/README.md](tests/README.md).
 
 ## Running the prototypes
 

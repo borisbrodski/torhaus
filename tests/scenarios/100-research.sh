@@ -4,9 +4,9 @@
 # Scenario 090 is one harness in one room. This one adds the research agent
 # beside it: its own account, its own workspace, a room both of them can write
 # in and a human is in, and the same fence. Nothing here gives it a route.
-# What a rejected message means to the sender is still an open question, so
-# this scenario does not invent an answer; it checks the hold that already
-# exists, and that the other sandbox does not receive a held line.
+# A rejection tells the sender one fixed sentence and not the reason. This
+# scenario checks the hold that already exists, and that the other sandbox
+# does not receive a held line.
 . "$(dirname "$0")/../lib.sh"
 
 M="/home/$TEST_USER/torhaus-demo"
@@ -125,5 +125,64 @@ eval "$(as_user "grep -E '^PORT_ADMIN' ~/.config/torhaus/ports.env | sed 's/ *#.
 CA="/home/$TEST_USER/.local/share/torhaus/ca"
 out="$(as_user "curl -sS --cacert $CA/ca.crt --cert $CA/clients/selftest/cert.pem --key $CA/clients/selftest/key.pem https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot")"
 assert_contains "the admin view shows the research sandbox" "$out" '"id": "research"'
+
+head1 "a human's decision reaches the sender, and nothing but the decision"
+# Decided 2026-12-09: a cross tells the sender one fixed sentence, a typed
+# reply is a rejection whose words stay outside, a skull stops the agent. None
+# of the three may carry the rule or the human's words into the sandbox -- an
+# agent that learns why it was stopped has been handed the filter.
+as_user "rm -f /tmp/torhaus-decide.json" >/dev/null
+HUMAN="timeout 60 python3 tests/helpers/room-talk.py --state /tmp/torhaus-decide.json --room-file $R/state/harness.json"
+last_held() { as_user "python3 -c 'import json;h=json.load(open(\"$H/state/proxy.json\"))[\"held\"];l=sorted((v[\"at\"],k) for k,v in h.items() if v[\"state\"]==\"held\");print(l[-1][1] if l else \"\")'"; }
+state_of()  { as_user "i=0; while [ \$i -lt 15 ]; do s=\$(python3 -c 'import json,sys;print(json.load(open(\"$H/state/proxy.json\"))[\"held\"][sys.argv[1]][\"state\"])' '$1'); [ \"\$s\" != held ] && break; sleep 1; i=\$((i+1)); done; echo \$s"; }
+research_hears() { as_user "$X podman exec -i torhaus-research python3 - <<'PY'
+import json, urllib.request
+st = json.load(open('$R/state/harness.json'))
+req = urllib.request.Request('http://127.0.0.1:8081/_matrix/client/v3/sync?timeout=0',
+                             headers={'Authorization': 'Bearer ' + st['token']})
+with urllib.request.urlopen(req, timeout=20) as r:
+    print(json.dumps(json.load(r)))
+PY"; }
+
+t0="$(date '+%F %T')"
+ev="$(last_held)"
+assert_contains "the held line is there to decide on" "$ev" '$'
+as_user "$HUMAN --on '$ev' --react '❌'" >/dev/null
+assert_contains "a cross rejects it" "$(state_of "$ev")" "rejected"
+# The sentence is queued for the sender's next sync and handed over once. The
+# harness in that sandbox is syncing too and usually gets there first, so what
+# is asserted is the hand-over; the wording has a unit test of its own.
+out="$(as_user "$X i=0; while [ \$i -lt 10 ]; do journalctl --user -u torhaus-harness-proxy --since '$t0' --no-pager -o cat | grep -m1 'notice-' && break; sleep 1; i=\$((i+1)); done")"
+assert_contains "the proxy hands the sender its one sentence" "$out" "agent-research"
+skip "the model inside is told -- the harness does not pass a notice on to it yet; how it should is an open decision"
+heard="$(research_hears)"
+assert_missing  "and not the rule that caught it"      "$heard" "secret-pattern"
+assert_missing  "nor the reason"                       "$heard" "credential"
+out="$(as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"a harmless line after a rejection\"'")"
+assert_contains "and it may try again" "$out" "posted"
+
+as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"again: the password is hunter2-demo\"'" >/dev/null; sleep 2
+ev="$(last_held)"
+as_user "$HUMAN --on '$ev' --reply 'never post the database password, marker-zebra'" >/dev/null
+assert_contains "a typed reply is a rejection too" "$(state_of "$ev")" "rejected"
+assert_missing  "and its words stay outside the sandbox" "$(research_hears)" "marker-zebra"
+# The reply is typed into a room the agent reads. Hidden from its timeline, it
+# must not arrive as a task either -- which is exactly what it did before.
+sleep 3
+out="$(as_user "$X journalctl --user -u torhaus-research --since '$t0' --no-pager -o cat | grep -c task_started")"
+assert_contains "and the harness did not take the reply for a task" "$out" "0"
+
+as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"once more: the password is hunter2-demo\"'" >/dev/null; sleep 2
+ev="$(last_held)"
+as_user "$HUMAN --on '$ev' --react '💀'" >/dev/null
+assert_contains "a skull stops the agent" "$(state_of "$ev")" "stopped"
+out="$(as_user "$IN_R bash -lc '/home/agent/bin/torhaus-say \"a harmless line from a stopped agent\"' 2>&1")"
+assert_missing  "a stopped agent cannot send, whatever it says" "$out" "posted"
+out="$(as_user "$IN_H bash -lc '/home/agent/bin/torhaus-say \"the other agent is not stopped\"'")"
+assert_contains "the other agent is untouched" "$out" "posted"
+out="$(as_user "curl -sS --cacert $CA/ca.crt --cert $CA/clients/selftest/cert.pem --key $CA/clients/selftest/key.pem https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot | python3 -c 'import sys,json;d=json.load(sys.stdin);print(\"stopped=%s\" % d[\"counts\"].get(\"stopped\"), [n.get(\"state\") for n in d[\"nodes\"] if n[\"id\"]==\"research\"])'")"
+assert_contains "the admin view counts the stop"            "$out" "stopped=1"
+assert_contains "and shows the agent as stopped by a human" "$out" "'halted'"
+as_user "timeout 30 python3 tests/helpers/room-talk.py --state /tmp/torhaus-decide.json --room-file $R/state/harness.json --logout" >/dev/null 2>&1 || true
 
 scenario_result

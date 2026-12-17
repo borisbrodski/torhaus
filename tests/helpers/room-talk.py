@@ -8,6 +8,8 @@ can, and if it cannot, neither can they.
 
   room-talk.py --send "do something"
   room-talk.py --watch 240 --expect "done" --from @agent-hermes:...
+  room-talk.py --on '$event' --react '❌'        # decide on a held message
+  room-talk.py --on '$event' --reply "words"     # a typed reply counts as a rejection
   room-talk.py --logout
 
 The session is kept in /tmp so several calls share one device, and --logout
@@ -86,6 +88,28 @@ class Human:
                         {"msgtype": "m.text", "body": text}, self.s["token"])
         print("sent", out.get("event_id", ""))
 
+    def join(self):
+        """An invitation is not membership, and only a member can react."""
+        esc = urllib.parse.quote(self.s["room"], safe="")
+        self.call("POST", "/_matrix/client/v3/join/%s" % esc, {}, self.s["token"])
+
+    def react(self, target, key):
+        self.join()
+        esc = urllib.parse.quote(self.s["room"], safe="")
+        out = self.call("PUT", "/_matrix/client/v3/rooms/%s/send/m.reaction/test-%d" % (esc, time.time_ns()),
+                        {"m.relates_to": {"rel_type": "m.annotation", "event_id": target, "key": key}},
+                        self.s["token"])
+        print("reacted", out.get("event_id", ""))
+
+    def reply(self, target, text):
+        self.join()
+        esc = urllib.parse.quote(self.s["room"], safe="")
+        out = self.call("PUT", "/_matrix/client/v3/rooms/%s/send/m.room.message/test-%d" % (esc, time.time_ns()),
+                        {"msgtype": "m.text", "body": text,
+                         "m.relates_to": {"m.in_reply_to": {"event_id": target}}},
+                        self.s["token"])
+        print("replied", out.get("event_id", ""))
+
     def mark(self):
         """Remember where the timeline is now, so a later watch sees only what comes after."""
         r = self.call("GET", "/_matrix/client/v3/sync?timeout=0", None, self.s["token"])
@@ -144,6 +168,9 @@ def main():
     ap.add_argument("--watch", type=float, default=0)
     ap.add_argument("--expect", default="")
     ap.add_argument("--from", dest="sender", default="")
+    ap.add_argument("--on", default="", help="the event a reaction or reply is about")
+    ap.add_argument("--react", default="")
+    ap.add_argument("--reply", default="")
     ap.add_argument("--logout", action="store_true")
     a = ap.parse_args()
     h = Human(a.base, a.room_file, a.state)
@@ -152,6 +179,10 @@ def main():
         h.mark()
     if a.send:
         h.send(a.send)
+    if a.react:
+        h.react(a.on, a.react)
+    if a.reply:
+        h.reply(a.on, a.reply)
     if a.watch:
         rc = h.watch(a.watch, a.expect, a.sender)
     if a.logout:
