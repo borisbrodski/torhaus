@@ -88,10 +88,24 @@ func main() {
 	keyFile := flag.String("tls-key", "", "key for -tls-cert")
 	caFile := flag.String("tls-ca", "", "the installation's CA")
 	revoked := flag.String("tls-revoked", "", "file of revoked serial numbers")
+	watchSock := flag.String("watch", "", "the watchman's control socket; with it the view shows health and can stop and start parts")
 	flag.Parse()
 
 	prefix := strings.TrimSuffix(*base, "/")
 	mux := http.NewServeMux()
+	mux.HandleFunc(prefix+"/api/watch", func(w http.ResponseWriter, r *http.Request) {
+		code, body := watchCall(*watchSock, "GET", "/status")
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(code)
+		w.Write(body)
+	})
+	act := &actions{
+		verify:    matrixLogin(filepath.Join(demoDir, "synapse", "run", "main.sock")),
+		approvers: approversFrom(filepath.Join(demoDir, "state", "setup.json")),
+		forward:   func(path string) (int, []byte) { return watchCall(*watchSock, "POST", path) },
+	}
+	mux.HandleFunc(prefix+"/api/act", act.handle)
 	mux.HandleFunc(prefix+"/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, collect())
 	})

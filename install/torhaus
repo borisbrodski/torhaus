@@ -492,7 +492,7 @@ cmd_build() {
   install -d -m 0700 "$BIN"
   require_mem 2048 "building the Torhaus services"
   local what
-  for what in torhaus-edge torhaus-admin torhaus-gateway torhaus-harness; do
+  for what in torhaus-edge torhaus-admin torhaus-gateway torhaus-harness torhaus-watch; do
     [ -d "$REPO/cmd/$what" ] || continue
     step "building $what"
     ( cd "$REPO" && CGO_ENABLED=0 GOFLAGS=-mod=mod GOCACHE="$CACHE/go-build" \
@@ -1031,7 +1031,7 @@ UNIT
 Description=Torhaus admin: the view an installation has of itself
 
 [Service]
-ExecStart=$BIN/torhaus-admin -listen 127.0.0.1:$PORT_ADMIN -base-path /admin -static $REPO/ui/admin/dist -tls-cert $CA_DIR/servers/admin/cert.pem -tls-key $CA_DIR/servers/admin/key.pem -tls-ca $CA_CRT -tls-revoked $CA_DIR/revoked
+ExecStart=$BIN/torhaus-admin -listen 127.0.0.1:$PORT_ADMIN -base-path /admin -static $REPO/ui/admin/dist -tls-cert $CA_DIR/servers/admin/cert.pem -tls-key $CA_DIR/servers/admin/key.pem -tls-ca $CA_CRT -tls-revoked $CA_DIR/revoked -watch $DATA/watch/control.sock
 Restart=always
 RestartSec=5
 
@@ -1219,7 +1219,7 @@ WantedBy=default.target
 UNIT
   unit_agent_side torhaus-harness-proxy "Torhaus harness: the hold proxy of the harness room" \
     "torhaus-demo-synapse.service" \
-    "$HDIR/bin/torhaus-demo proxy -dir $HDIR -upstream $MDIR/synapse/run/main.sock$(judge_args)"
+    "$HDIR/bin/torhaus-demo proxy -dir $HDIR -upstream $MDIR/synapse/run/main.sock -control $DATA/watch/proxy-harness.sock$(judge_args)"
   # The sandbox. --network=none is the fence: no interface, so no address to
   # reach, no name to resolve and nothing to scan. What goes in: two sockets,
   # its own home, its own workspace, its token, and the harness binary.
@@ -1588,6 +1588,96 @@ cmd_matrix_uninstall() {
   ok "removed"
 }
 
+# ---- the watchman ------------------------------------------------------------
+#
+# One service that looks at all the others: starts what should run, keeps
+# stopped what should be stopped, gives up on a crash loop and says so, watches
+# disk, memory and load, and tells the humans in the admin view and in a Matrix
+# room no agent is in. It is also the one place that stops and starts an agent.
+#
+# Its directory holds its control socket, and the hold proxy's. No sandbox has
+# it mounted: whoever reaches these sockets can start a stopped agent.
+WDIR="$DATA/watch"
+
+# An install or uninstall stops and starts parts on purpose. The watchman
+# would put them back, so it steps aside first and returns at the end.
+watch_pause() { sysd stop torhaus-watch.service >/dev/null 2>&1 || true; }
+
+watch_unit() {
+  if [ ! -x "$BIN/torhaus-watch" ] || [ ! -f "$MDIR/state/setup.json" ]; then
+    sysd disable -q --now torhaus-watch.service >/dev/null 2>&1 || true
+    rm -f "$UNITS/torhaus-watch.service"
+    return 0
+  fi
+  matrix_ports
+  install -d -m 0700 "$WDIR"
+  local args="-dir $WDIR -ca $CA_CRT -matrix-socket $MDIR/synapse/run/main.sock -setup $MDIR/state/setup.json"
+  args="$args -check homeserver=unix:$MDIR/synapse/run/main.sock"
+  [ -n "${PORT_EDGE_TLS:-}" ] && args="$args -check door=https://127.0.0.1:$PORT_EDGE_TLS/_matrix/client/versions"
+  if [ -f "$HDIR/state/harness.json" ]; then
+    args="$args -proxy-control $WDIR/proxy-harness.sock -agent hermes=torhaus-harness.service"
+    [ -f "$RDIR/state/harness.json" ] && args="$args -agent research=torhaus-research.service"
+  fi
+  unit_write torhaus-watch <<UNIT
+[Unit]
+Description=Torhaus watchman: looks at every other part, keeps a record, tells the humans
+
+[Service]
+ExecStart=$BIN/torhaus-watch $args
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+UNIT
+  sysd daemon-reload
+  sysd enable -q torhaus-watch.service
+  sysd restart torhaus-watch.service
+  ok "the watchman looks after the parts (torhaus watch status)"
+}
+
+watch_call() { # watch_call METHOD PATH
+  [ -S "$WDIR/control.sock" ] || die "the watchman is not running (systemctl --user status torhaus-watch)"
+  curl -sS -m 60 -X "$1" --unix-socket "$WDIR/control.sock" "http://watch$2"
+  echo
+}
+
+cmd_watch() {
+  case "${1:-status}" in
+    status) watch_call GET /status | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+for u in d["units"]:
+    note = " (set to stay stopped)" if u["want"] == "stopped" else (" (GIVEN UP: keeps failing)" if u.get("given_up") else "")
+    print("  %-34s %s%s" % (u["name"], u["active"], note))
+r = d["resources"]
+print("  disk free %.0f%%, memory available %.0f%%, load %.1f on %d cores" % (r["disk_free_pct"], r["mem_avail_pct"], r["load1"], r["cpus"]))
+for k, v in sorted(d["checks"].items()):
+    print("  %-34s %s" % (k, v))
+for e in d["events"][-10:]:
+    print("  %s  %-5s %s" % (e["at"][:19], e["level"], e["text"]))
+' ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
+cmd_agent() { # torhaus agent stop|start NAME   (NAME may be 'all' for stop)
+  case "${1:-}" in
+    stop|start) [ -n "${2:-}" ] || die "which agent? e.g. $0 agent $1 hermes"
+                watch_call POST "/agents/$2/$1" ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
+cmd_part() { # torhaus part stop|start UNIT
+  case "${1:-}" in
+    stop|start) [ -n "${2:-}" ] || die "which part? e.g. $0 part $1 torhaus-demo-bot-a.service"
+                watch_call POST "/units/$2/$1" ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
 usage() {
   cat <<EOF
 torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
@@ -1618,6 +1708,12 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
                                  a second sandbox, no network and no private data,
                                  in a room both agents share and a human can read
   torhaus research status | research uninstall
+  torhaus watch status           what the watchman sees: every part, disk, memory,
+                                 and what it did about it
+  torhaus agent stop NAME|all    stop an agent: nothing it sends is accepted, and
+                                 its sandbox is stopped and stays stopped
+  torhaus agent start NAME       start it again
+  torhaus part stop|start UNIT   keep any part stopped, or run it again
   torhaus build                  build the Torhaus services with a pinned Go
   torhaus toolchain [--force]    fetch that Go toolchain
   torhaus update                 report what is behind the pinned versions
@@ -1654,26 +1750,29 @@ case "${1:-}" in
                  *) usage; exit 1 ;;
                esac ;;
   harness)     shift; case "${1:-}" in
-                 install)   shift; cmd_harness_install "$@" ;;
+                 install)   shift; watch_pause; cmd_harness_install "$@"; watch_unit ;;
                  status)    shift; cmd_harness_status "$@" ;;
-                 uninstall) shift; cmd_harness_uninstall "$@" ;;
+                 uninstall) shift; watch_pause; cmd_harness_uninstall "$@"; watch_unit ;;
                  *) usage; exit 1 ;;
                esac ;;
   research)    shift; case "${1:-}" in
-                 install)   shift; cmd_research_install "$@" ;;
+                 install)   shift; watch_pause; cmd_research_install "$@"; watch_unit ;;
                  status)    shift; cmd_research_status "$@" ;;
-                 uninstall) shift; cmd_research_uninstall "$@" ;;
+                 uninstall) shift; watch_pause; cmd_research_uninstall "$@"; watch_unit ;;
                  *) usage; exit 1 ;;
                esac ;;
   matrix)      shift; case "${1:-}" in
-                 install)   shift; cmd_matrix_install "$@" ;;
+                 install)   shift; watch_pause; cmd_matrix_install "$@"; watch_unit ;;
                  status)    shift; cmd_matrix_status "$@" ;;
-                 uninstall) shift; cmd_matrix_uninstall "$@" ;;
+                 uninstall) shift; watch_pause; cmd_matrix_uninstall "$@"; watch_unit ;;
                  *) usage; exit 1 ;;
                esac ;;
   update)      shift; cmd_update "$@" ;;
   status)      shift; cmd_status "$@" ;;
-  uninstall)   shift; cmd_uninstall "$@" ;;
+  uninstall)   shift; watch_pause; cmd_uninstall "$@"; watch_unit ;;
+  watch)       shift; cmd_watch "$@" ;;
+  agent)       shift; cmd_agent "$@" ;;
+  part)        shift; cmd_part "$@" ;;
   -h|--help|help|"") usage ;;
   *) usage; exit 1 ;;
 esac

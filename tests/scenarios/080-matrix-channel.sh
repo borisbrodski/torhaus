@@ -168,6 +168,6 @@ assert_contains "and it opens the new installation" "$out" "access_token"
 # scenarios that come after this one.
 tok="$(printf '%s' "$out" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("access_token",""))' 2>/dev/null)"
 [ -n "$tok" ] && as_user "curl -sS -o /dev/null --cacert $CA/ca.crt --cert $CA/clients/selftest/cert.pem --key $CA/clients/selftest/key.pem -X POST -H 'Authorization: Bearer $tok' --data '{}' https://127.0.0.1:$PORT_MATRIX/_matrix/client/v3/logout" >/dev/null 2>&1
-as_user "rm -f /tmp/torhaus-room-talk.json" >/dev/null 2>&1
+as_user "rm -f /home/$TEST_USER/.cache/torhaus-room-talk.json" >/dev/null 2>&1
 
 scenario_result

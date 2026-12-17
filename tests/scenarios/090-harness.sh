@@ -23,7 +23,7 @@ X="export XDG_RUNTIME_DIR=/run/user/\$(id -u);"
 IN="$X podman exec torhaus-harness"
 
 head1 "installing the harness"
-out="$(as_user "$X timeout 1800 ./install/torhaus harness install --force 2>&1 | tail -30")"
+out="$(as_user "$X timeout 1800 ./install/torhaus harness install --force 2>&1 | tail -60")"
 assert_contains "the sandbox image is there or gets built" "$out" "torhaus-agent:"
 # A reinstall keeps the room that is already there, so the message differs
 # between the first run and the next; what must be true either way is that the
@@ -91,7 +91,7 @@ assert_contains "and it may not write in another room" "$out" "http=403"
 head1 "its words are checked like everyone else's"
 # Where the human's timeline stands now, before anything is sent: a reaction
 # that arrives in between would otherwise be history by the time we look.
-as_user "rm -f /tmp/torhaus-room-talk.json; timeout 60 python3 tests/helpers/room-talk.py --mark >/dev/null 2>&1" || true
+as_user "rm -f /home/$TEST_USER/.cache/torhaus-room-talk.json; timeout 60 python3 tests/helpers/room-talk.py --mark >/dev/null 2>&1" || true
 # Sent with the very command the agent is given for talking while it works. The
 # first version of that command built its URL with Python %-formatting, and a
 # room id begins with "!" -> "%21", so every line the agent tried to say died in

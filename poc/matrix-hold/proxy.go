@@ -117,6 +117,7 @@ func runProxy(args []string) error {
 	tlsCA := fs.String("tls-ca", "", "the installation's CA; set it and every HTTPS client must present a certificate from it")
 	tlsRevoked := fs.String("tls-revoked", "", "file of revoked serial numbers, read on every handshake")
 	judgeURL := fs.String("judge-url", "", "trusted model that reads a human's typed reply, OpenAI-compatible base URL; without it a typed reply is a rejection")
+	controlSock := fs.String("control", "", "Unix socket for stopping and starting agents; put it where no sandbox can reach it")
 	rejectLimit := fs.Int("reject-limit", 5, "an agent with this many rejected messages within an hour is stopped; 0 switches it off")
 	judgeSocket := fs.String("judge-socket", "", "Unix socket of the gateway to the trusted model; takes the place of -judge-url")
 	judgeModel := fs.String("judge-model", "", "model name for -judge-url")
@@ -188,6 +189,13 @@ func runProxy(args []string) error {
 	}
 	errc := make(chan error, 4)
 	go func() { errc <- http.Serve(agentL, http.HandlerFunc(p.agentHandler)) }()
+	if *controlSock != "" {
+		cl, err := listenUnix(*controlSock)
+		if err != nil {
+			return err
+		}
+		go func() { errc <- http.Serve(cl, http.HandlerFunc(p.controlHandler)) }()
+	}
 	hh := p.humanHandler(sock)
 	// There is deliberately no Unix socket and no plaintext port on the human
 	// side. Both used to exist, and both were a way around the client

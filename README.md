@@ -128,13 +128,14 @@ tests/run --user torhaus-t2        # wipe that user, install from scratch, check
 tests/run --user torhaus-t2 030    # one scenario
 ```
 
-245 assertions today, across a clean install, the image build, a VM boot with
+276 assertions today, across a clean install, the image build, a VM boot with
 the fence and in-guest agent self-checks, idempotent updates with a deliberately
 tampered download, the certificate authority, the Matrix channel — installed
 twice, to check that a rebuild does not move the human's password, and killed
 outright, to check that it comes back — the harness with its gateway, and a
 second sandbox, where a human's three decisions on a held message are played
-through. See [tests/README.md](tests/README.md).
+through, and the watchman, which restarts what stops and is the one place
+that stops and starts an agent. See [tests/README.md](tests/README.md).
 
 ## Running the prototypes
 

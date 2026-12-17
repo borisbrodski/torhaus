@@ -77,6 +77,7 @@ class Human:
 
     def _save(self, s=None):
         s = s if s is not None else self.s
+        os.makedirs(os.path.dirname(self.state_file) or ".", exist_ok=True)
         with open(self.state_file, "w") as f:
             json.dump(s, f)
         os.chmod(self.state_file, 0o600)
@@ -162,7 +163,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default=os.path.join(HOME, "torhaus-demo"))
     ap.add_argument("--room-file", default=os.path.join(HOME, "torhaus-harness/state/harness.json"))
-    ap.add_argument("--state", default="/tmp/torhaus-room-talk.json")
+    # Under the user's own home: /tmp is shared, and a file left there by one
+    # installation's user cannot be replaced by another's.
+    ap.add_argument("--state", default=os.path.join(HOME, ".cache/torhaus-room-talk.json"))
     ap.add_argument("--send")
     ap.add_argument("--mark", action="store_true")
     ap.add_argument("--watch", type=float, default=0)

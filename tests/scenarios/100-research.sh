@@ -132,8 +132,8 @@ head1 "a human's decision reaches the sender, and nothing but the decision"
 # reply never has its words passed on, a skull stops the agent. None
 # of the three may carry the rule or the human's words into the sandbox -- an
 # agent that learns why it was stopped has been handed the filter.
-as_user "rm -f /tmp/torhaus-decide.json" >/dev/null
-HUMAN="timeout 60 python3 tests/helpers/room-talk.py --state /tmp/torhaus-decide.json --room-file $R/state/harness.json"
+as_user "rm -f /home/$TEST_USER/.cache/torhaus-decide.json" >/dev/null
+HUMAN="timeout 60 python3 tests/helpers/room-talk.py --state /home/$TEST_USER/.cache/torhaus-decide.json --room-file $R/state/harness.json"
 last_held() { as_user "python3 -c 'import json;h=json.load(open(\"$H/state/proxy.json\"))[\"held\"];l=sorted((v[\"at\"],k) for k,v in h.items() if v[\"state\"]==\"held\");print(l[-1][1] if l else \"\")'"; }
 state_of()  { as_user "i=0; while [ \$i -lt 15 ]; do s=\$(python3 -c 'import json,sys;print(json.load(open(\"$H/state/proxy.json\"))[\"held\"][sys.argv[1]][\"state\"])' '$1'); [ \"\$s\" != held ] && break; sleep 1; i=\$((i+1)); done; echo \$s"; }
 research_hears() { as_user "$X podman exec -i torhaus-research python3 - <<'PY'
@@ -226,8 +226,8 @@ head1 "an agent that keeps being rejected is stopped"
 # Probing is answered by counting, outside the sandbox: five rejections within
 # an hour and the agent is stopped without a human asking for it.
 SAY_H="$X podman exec -e TORHAUS_SAY_WAIT=0 torhaus-harness /home/agent/bin/torhaus-say"
-as_user "rm -f /tmp/torhaus-decide-h.json" >/dev/null
-HUMAN_H="timeout 60 python3 tests/helpers/room-talk.py --state /tmp/torhaus-decide-h.json --room-file $H/state/harness.json"
+as_user "rm -f /home/$TEST_USER/.cache/torhaus-decide-h.json" >/dev/null
+HUMAN_H="timeout 60 python3 tests/helpers/room-talk.py --state /home/$TEST_USER/.cache/torhaus-decide-h.json --room-file $H/state/harness.json"
 i=1
 while [ $i -le 5 ]; do
   as_user "$SAY_H 'try $i: the password is hunter2-demo'" >/dev/null; sleep 2
@@ -242,7 +242,7 @@ out="$(as_user "$SAY_H 'after five, a harmless line' 2>&1")"
 assert_missing  "the fifth does: it can no longer send" "$out" "posted"
 out="$(as_user "$X journalctl --user -u torhaus-harness-proxy --since '$t0' --no-pager -o cat | grep agent_stopped | tail -1")"
 assert_contains "stopped by Torhaus, not by a human" "$out" '"by":"torhaus"'
-as_user "timeout 30 python3 tests/helpers/room-talk.py --state /tmp/torhaus-decide-h.json --room-file $H/state/harness.json --logout" >/dev/null 2>&1 || true
-as_user "timeout 30 python3 tests/helpers/room-talk.py --state /tmp/torhaus-decide.json --room-file $R/state/harness.json --logout" >/dev/null 2>&1 || true
+as_user "timeout 30 python3 tests/helpers/room-talk.py --state /home/$TEST_USER/.cache/torhaus-decide-h.json --room-file $H/state/harness.json --logout" >/dev/null 2>&1 || true
+as_user "timeout 30 python3 tests/helpers/room-talk.py --state /home/$TEST_USER/.cache/torhaus-decide.json --room-file $R/state/harness.json --logout" >/dev/null 2>&1 || true
 
 scenario_result
