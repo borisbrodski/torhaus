@@ -18,6 +18,7 @@ export const ZONES = [
   { id: "door", label: "the door" },
   { id: "hold", label: "the hold" },
   { id: "store", label: "the store" },
+  { id: "demo", label: "demo scripts" },
   { id: "agents", label: "the agents" },
   { id: "way-out", label: "the way out" },
   { id: "outside", label: "outside" },
@@ -31,12 +32,14 @@ const ZONE_OF_KIND = {
   service: "hold",
   store: "store",
   agent: "agents",
+  script: "demo",
+  watch: "door",
   vm: "agents",
   outside: "outside",
 };
 
 export const COL_W = 280;
-export const ROW_H = 136;
+export const ROW_H = 150;
 export const HEADER_Y = -100;
 
 function zoneIndex(n) {

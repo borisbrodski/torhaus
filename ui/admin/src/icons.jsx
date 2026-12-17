@@ -9,7 +9,7 @@
 import React from "react";
 import { roleOf } from "./roles.js";
 
-export { roleOf, ROLE_LABEL, KIND_LABEL } from "./roles.js";
+export { roleOf, ROLE_LABEL, KIND_LABEL, ROLE_HUE } from "./roles.js";
 
 const S = {
   width: 22,
@@ -118,7 +118,36 @@ export const OutsideIcon = () => (
   </svg>
 );
 
+// A page of lines: a script. It does what it was written to do and nothing
+// else; there is no model behind it.
+export const ScriptIcon = () => (
+  <svg {...S}>
+    <path d="M7 3.5h7.5L19 8v12.5H7z" />
+    <path d="M14.5 3.5V8H19M10 12h6M10 15h6M10 18h3.5" />
+  </svg>
+);
+
+// A chip with a tick: the model whose word is taken as advice.
+export const JudgeIcon = () => (
+  <svg {...S}>
+    <rect x="6.5" y="6.5" width="11" height="11" rx="1.4" />
+    <path d="M9.4 12.2l1.9 1.9 3.4-3.8" />
+    <path d="M9.5 6.5V3.6M14.5 6.5V3.6M9.5 20.4v-2.9M14.5 20.4v-2.9M6.5 9.5H3.6M6.5 14.5H3.6M20.4 9.5h-2.9M20.4 14.5h-2.9" />
+  </svg>
+);
+
+// An eye: the watchman looks, and tells.
+export const WatchIcon = () => (
+  <svg {...S}>
+    <path d="M2.8 12s3.4-6.2 9.2-6.2 9.2 6.2 9.2 6.2-3.4 6.2-9.2 6.2S2.8 12 2.8 12z" />
+    <circle cx="12" cy="12" r="2.7" />
+  </svg>
+);
+
 const BY_ROLE = {
+  script: ScriptIcon,
+  judge: JudgeIcon,
+  watch: WatchIcon,
   person: HumanIcon,
   wall: WallIcon,
   gate: GateIcon,

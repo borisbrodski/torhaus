@@ -415,6 +415,13 @@ func (s *service) control(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	verb := parts[2]
+	// Who asked, as the caller names them: the admin service passes the human
+	// it checked, the command line says it is the command line. It is a note
+	// for the record, not a permission -- reaching this socket is the permission.
+	who := r.URL.Query().Get("by")
+	if who == "" {
+		who = "Someone on the host"
+	}
 	switch parts[0] {
 	case "agents":
 		names := []string{parts[1]}
@@ -432,7 +439,7 @@ func (s *service) control(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, n := range names {
-			if err := s.agent(n, verb); err != nil {
+			if err := s.agent(n, verb, who); err != nil {
 				reply(502, map[string]string{"error": err.Error()})
 				return
 			}
@@ -443,7 +450,7 @@ func (s *service) control(w http.ResponseWriter, r *http.Request) {
 			reply(404, map[string]string{"error": "no such part: " + parts[1]})
 			return
 		}
-		s.unit(parts[1], verb, "A human")
+		s.unit(parts[1], verb, who)
 		reply(200, map[string]string{"unit": parts[1], "state": verb})
 	default:
 		reply(404, map[string]string{"error": "agents or units"})
@@ -477,7 +484,7 @@ func (s *service) unit(unit, verb, who string) {
 // agent closes or opens an agent's mouth at the hold proxy first, then stops
 // or starts its process. In that order for a stop: whatever the process still
 // tries on its way down is already refused.
-func (s *service) agent(name, verb string) error {
+func (s *service) agent(name, verb, who string) error {
 	if s.proxyControl != "" {
 		resp, err := unixHTTP(s.proxyControl, 10*time.Second).Post("http://unix/agents/"+url.PathEscape(name)+"/"+verb, "application/json", nil)
 		if err != nil {
@@ -488,7 +495,7 @@ func (s *service) agent(name, verb string) error {
 			return fmt.Errorf("the hold proxy said %s", resp.Status)
 		}
 	}
-	s.unit(s.agents[name], verb, "A human")
+	s.unit(s.agents[name], verb, who)
 	return nil
 }
 

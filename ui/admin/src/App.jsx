@@ -14,16 +14,19 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { layout } from "./layout.js";
-import { RoleIcon, roleOf, ROLE_LABEL, KIND_LABEL } from "./icons.jsx";
+import { RoleIcon, roleOf, ROLE_LABEL, KIND_LABEL, ROLE_HUE } from "./icons.jsx";
 
 const API = "/admin/api/snapshot";
+const WATCH = "/admin/api/watch";
+const ACT = "/admin/api/act";
+const WHO = "torhaus.admin.who.v1"; // the name only; a password is never kept
 const POSITIONS = "torhaus.admin.positions.v1";
 
 const STATE_LABEL = {
   up: "running",
   down: "stopped",
   failed: "failed",
-  halted: "stopped by a human",
+  halted: "stopped",
   unknown: "unknown",
   planned: "planned",
 };
@@ -50,7 +53,10 @@ function TorhausNode({ data, selected }) {
   const h = { isConnectable: false };
   const role = roleOf(data);
   return (
-    <div className={`node node-${data.kind} role-${role} state-${data.state} ${selected ? "is-selected" : ""}`}>
+    <div
+      className={`node node-${data.kind} role-${role} state-${data.state} ${selected ? "is-selected" : ""}`}
+      style={{ "--hue": ROLE_HUE[role] ?? "#8da3c2" }}
+    >
       <Handle {...h} id="in-l" type="target" position={Position.Left} />
       <Handle {...h} id="out-l" type="source" position={Position.Left} />
       <Handle {...h} id="in-r" type="target" position={Position.Right} />
@@ -100,9 +106,15 @@ const GROUPS = [
   },
   {
     id: "b-agents",
-    label: "the agents · no network",
+    label: "sandboxes · no network",
     pad: 18,
     member: (n) => (n.zone ?? "") === "agents",
+  },
+  {
+    id: "b-demo",
+    label: "demo scripts · plain processes",
+    pad: 18,
+    member: (n) => (n.zone ?? "") === "demo",
   },
 ];
 
@@ -241,10 +253,13 @@ function Board({ snap, selected, setSelected }) {
         // which); the words appear when they matter -- something is held, or
         // the human clicked one end of it.
         label: l.held > 0 ? `${l.held} held` : touches(l) ? l.label : undefined,
-        // Animation is reserved for the line a human has asked about. Twelve
-        // lines crawling at once is noise, and it drowns the one signal that
-        // must stay visible: the state dots.
-        animated: !!touches(l),
+        // Every line that can carry something moves, in the direction it
+        // carries it (asked for 2026-12-17). A line that is not possible yet
+        // stands still, which is how the two are told apart at a glance. The
+        // crawl is slow and faint in the stylesheet; the line a human asked
+        // about runs faster.
+        animated: l.kind !== "blocked",
+        className: touches(l) ? "is-asked" : "",
         style: { ...style, opacity: dim ? 0.18 : 1 },
         labelStyle: { fill: "#c3d3e8", fontSize: 11, opacity: dim ? 0.25 : 1 },
         labelBgStyle: { fill: "#060b16", fillOpacity: 0.92 },
@@ -279,7 +294,7 @@ function Board({ snap, selected, setSelected }) {
         pannable
         zoomable
         maskColor="rgba(4,7,14,.75)"
-        nodeColor={(n) => (n.type === "torhaus" ? "#1a9bff" : "transparent")}
+        nodeColor={(n) => (n.type === "torhaus" ? (ROLE_HUE[roleOf(n.data)] ?? "#1a9bff") : "transparent")}
         nodeStrokeWidth={0}
       />
       <Controls position="top-left" showInteractive={false} />
@@ -294,7 +309,7 @@ function Board({ snap, selected, setSelected }) {
           <i className="l-plain" /> nothing asked of the caller
         </div>
         <div className="legend-row">
-          <i className="l-blocked" /> not possible yet
+          <i className="l-blocked" /> not possible yet, stands still
         </div>
         <button onClick={resetLayout}>reset layout</button>
       </Panel>
@@ -306,8 +321,14 @@ export default function App() {
   const [snap, setSnap] = useState(null);
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState(null);
+  const [watch, setWatch] = useState(null);
+  const [asking, setAsking] = useState(null); // the action a human is about to confirm
 
   const load = useCallback(() => {
+    fetch(WATCH, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(setWatch)
+      .catch(() => setWatch(null));
     fetch(API, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
       .then((s) => {
@@ -350,7 +371,17 @@ export default function App() {
           <Counter n={counts.certificates ?? 0} label="certificates" />
           <Counter n={counts.revoked ?? 0} label="revoked" tone={counts.revoked ? "bad" : undefined} />
         </div>
+        {watch && (
+          <button
+            className="stop-all"
+            title="Stop every agent: nothing they send is accepted, and their sandboxes are stopped"
+            onClick={() => setAsking({ kind: "agents", name: "all", verb: "stop", label: "every agent" })}
+          >
+            STOP ALL AGENTS
+          </button>
+        )}
       </header>
+      <Health watch={watch} />
 
       <main>
         <div className="canvas">
@@ -384,6 +415,7 @@ export default function App() {
                     <code>{v}</code>
                   </p>
                 ))}
+              {watch && <NodeActions node={shown} ask={setAsking} />}
               <button onClick={() => setSelected(null)}>back to events</button>
             </section>
           ) : (
@@ -405,10 +437,163 @@ export default function App() {
                   <li className="muted">nothing has been held yet</li>
                 )}
               </ul>
+              {watch && (
+                <>
+                  <h2 className="second">Watchman</h2>
+                  <p className="muted">what stopped, what was started, what a human did</p>
+                  <ul className="events">
+                    {[...(watch.events ?? [])].reverse().slice(0, 30).map((e, i) => (
+                      <li key={i} className={`ev ev-w-${e.level}`}>
+                        <div className="ev-head">
+                          <span className="ev-kind">{e.level}</span>
+                          <span className="ev-when">{new Date(e.at).toLocaleString()}</span>
+                        </div>
+                        <div className="ev-reason">{e.text}</div>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
             </section>
           )}
         </aside>
       </main>
+      {asking && <Confirm action={asking} close={() => setAsking(null)} done={load} />}
+    </div>
+  );
+}
+
+// The machine's state in one line, from the watchman: the three things that
+// fill up, and the two things that must answer.
+function Health({ watch }) {
+  if (!watch) {
+    return <div className="health health-none">no watchman answers: nothing is looking after the parts</div>;
+  }
+  const r = watch.resources ?? {};
+  const bad = Object.fromEntries((watch.findings ?? []).map((f) => [f.what, f.level]));
+  const down = (watch.units ?? []).filter((u) => u.active !== "active" && u.want !== "stopped");
+  const kept = (watch.units ?? []).filter((u) => u.want === "stopped");
+  return (
+    <div className="health">
+      <span className={`h ${bad.disk ?? "ok"}`}>disk {Math.round(r.disk_free_pct ?? 0)}% free</span>
+      <span className={`h ${bad.memory ?? "ok"}`}>memory {Math.round(r.mem_avail_pct ?? 0)}% available</span>
+      <span className={`h ${bad.cpu ?? "ok"}`}>
+        load {(r.load1 ?? 0).toFixed(1)} on {r.cpus ?? "?"} cores
+      </span>
+      {Object.entries(watch.checks ?? {}).map(([k, v]) => (
+        <span key={k} className={`h ${v === "ok" ? "ok" : "alarm"}`} title={v}>
+          {k} {v === "ok" ? "answers" : "does not answer"}
+        </span>
+      ))}
+      <span className={`h ${down.length ? "alarm" : "ok"}`} title={down.map((u) => u.name).join(", ")}>
+        {down.length ? `${down.length} part${down.length > 1 ? "s" : ""} down` : `all ${(watch.units ?? []).length - kept.length} parts run`}
+      </span>
+      {kept.length > 0 && (
+        <span className="h warn" title={kept.map((u) => u.name).join(", ")}>
+          {kept.length} kept stopped
+        </span>
+      )}
+    </div>
+  );
+}
+
+// What a human can do about the node that is open. An agent is stopped as an
+// agent: its voice first, then its sandbox. Any other part can be kept
+// stopped -- except the door and the watchman, which this page needs.
+function NodeActions({ node, ask }) {
+  if (node.agent) {
+    const stopped = node.state === "halted" || node.state === "down";
+    return stopped ? (
+      <button className="act act-start" onClick={() => ask({ kind: "agents", name: node.agent, verb: "start", label: node.label })}>
+        Start this agent again
+      </button>
+    ) : (
+      <button className="act act-stop" onClick={() => ask({ kind: "agents", name: node.agent, verb: "stop", label: node.label })}>
+        STOP this agent
+      </button>
+    );
+  }
+  if (!node.unit || node.id === "edge" || node.id === "watchman") return null;
+  return node.state === "up" ? (
+    <button className="act" onClick={() => ask({ kind: "units", name: node.unit, verb: "stop", label: node.label })}>
+      Stop this part and keep it stopped
+    </button>
+  ) : (
+    <button className="act act-start" onClick={() => ask({ kind: "units", name: node.unit, verb: "start", label: node.label })}>
+      Run this part again
+    </button>
+  );
+}
+
+const CONSEQUENCE = {
+  "agents/stop": "Nothing it sends is accepted from this moment, and its sandbox is stopped and stays stopped until a human starts it.",
+  "agents/start": "It may send again, and its sandbox is started. Do this only if you know why it was stopped.",
+  "units/stop": "The part is stopped and the watchman keeps it stopped. What depends on it stops working.",
+  "units/start": "The part is started, and the watchman keeps it running again.",
+};
+
+// The second click. The page is shown to anyone who reaches the door; an
+// action is taken only for a human who proves who they are, every time.
+function Confirm({ action, close, done }) {
+  const [user, setUser] = useState(() => {
+    try {
+      return localStorage.getItem(WHO) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const submit = (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    fetch(ACT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: action.kind, name: action.name, verb: action.verb, user, password }),
+    })
+      .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
+      .then(({ ok, j }) => {
+        if (!ok) throw new Error(j.error ?? "refused");
+        try {
+          localStorage.setItem(WHO, user);
+        } catch {
+          /* the name is a convenience */
+        }
+        done();
+        close();
+      })
+      .catch((err) => setError(err.message))
+      .finally(() => setBusy(false));
+  };
+  const stop = action.verb === "stop";
+  return (
+    <div className="veil" onClick={close}>
+      <form className={`confirm ${stop ? "is-stop" : ""}`} onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+        <h2>
+          {stop ? "Stop" : "Start"} {action.label}?
+        </h2>
+        <p>{CONSEQUENCE[`${action.kind}/${action.verb}`]}</p>
+        <label>
+          Your Matrix name
+          <input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="username" autoFocus={!user} />
+        </label>
+        <label>
+          Your password
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus={!!user} />
+        </label>
+        {error && <p className="err">{error}</p>}
+        <div className="confirm-row">
+          <button type="button" onClick={close}>
+            cancel
+          </button>
+          <button type="submit" className={stop ? "act-stop" : "act-start"} disabled={busy || !user || !password}>
+            {busy ? "…" : stop ? "Stop" : "Start"}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

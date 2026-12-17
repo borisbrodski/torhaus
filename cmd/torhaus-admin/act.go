@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"time"
@@ -60,7 +61,7 @@ func (a *actions) handle(w http.ResponseWriter, r *http.Request) {
 		reply(http.StatusForbidden, "this account may not act here")
 		return
 	}
-	code, body := a.forward("/" + req.Kind + "/" + req.Name + "/" + req.Verb)
+	code, body := a.forward("/" + req.Kind + "/" + req.Name + "/" + req.Verb + "?by=" + url.QueryEscape(id))
 	logEvent("admin_action", "user", id, "action", req.Kind+"/"+req.Name+"/"+req.Verb, "status", http.StatusText(code))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)

@@ -51,11 +51,11 @@ aside h2 { margin: 0 0 .2rem; font-size: 1rem; }
 .fact { display: flex; justify-content: space-between; gap: 1rem; font-size: .85rem; border-bottom: 1px solid var(--line); padding: .4rem 0; }
 .fact span { color: var(--muted); }
 .fact code { font-family: var(--mono); font-size: .78rem; }
-aside button {
+aside button, .confirm button {
   margin-top: 1rem; background: rgba(255,255,255,.05); color: var(--ink);
   border: 1px solid var(--line); border-radius: 8px; padding: .4rem .8rem; cursor: pointer;
 }
-aside button:hover { border-color: #294063; }
+aside button:hover, .confirm button:hover { border-color: #294063; }
 
 .events { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: .6rem; }
 .ev { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .7rem; background: var(--navy-800); }
@@ -216,3 +216,67 @@ aside button:hover { border-color: #294063; }
   font-family: var(--mono); font-size: .6rem; letter-spacing: .14em; text-transform: uppercase;
   white-space: nowrap;
 }
+
+/* ------------------------------------------------------------ role colours
+   One hue per role, set on the node as --hue (roles.js). It colours the icon
+   chip, the left edge of the card and the small label above the name. State
+   keeps green, amber and red to itself. */
+.node { border-left: 3px solid var(--hue, var(--line)); }
+.node .node-ico {
+  color: var(--hue);
+  border-color: color-mix(in srgb, var(--hue) 45%, transparent);
+  background: color-mix(in srgb, var(--hue) 13%, transparent);
+}
+.node .node-kind { color: color-mix(in srgb, var(--hue) 75%, var(--muted)); }
+.role-script { border-style: dashed; border-left-style: solid; opacity: .9; }
+.role-script .node-ico { border-radius: 3px; }
+.role-judge .node-ico { border-radius: 6px; }
+.role-watch { border-radius: 999px 14px 14px 999px; }
+.role-watch .node-ico { border-radius: 50%; }
+
+/* ------------------------------------------------------------ moving lines
+   Every possible path crawls, slowly and faintly; the one a human asked about
+   runs. A blocked path does not move at all. */
+.react-flow__edge.animated path.react-flow__edge-path { stroke-dasharray: 7 9; animation: dashdraw 2.4s linear infinite; }
+.react-flow__edge.animated.is-asked path.react-flow__edge-path { animation-duration: .7s; stroke-width: 3; }
+@media (prefers-reduced-motion: reduce) {
+  .react-flow__edge.animated path.react-flow__edge-path { animation: none; }
+}
+
+/* ------------------------------------------------------------ health line */
+.health { display: flex; flex-wrap: wrap; gap: .5rem; padding: .45rem 1.2rem; border-bottom: 1px solid var(--line);
+          background: var(--navy-900); font-family: var(--mono); font-size: .72rem; }
+.health .h { padding: .18rem .6rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.health .h.ok::before, .health .h.warn::before, .health .h.alarm::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: .45rem; vertical-align: 1px; }
+.health .h.ok::before { background: var(--ok); }
+.health .h.warn { color: var(--warn); border-color: rgba(251,191,36,.45); }
+.health .h.warn::before { background: var(--warn); }
+.health .h.alarm { color: var(--bad); border-color: rgba(248,113,113,.6); background: rgba(248,113,113,.08); }
+.health .h.alarm::before { background: var(--bad); }
+.health-none { color: var(--warn); }
+
+/* ------------------------------------------------------------ acting */
+.stop-all { margin: 0 0 0 1.2rem; background: #b91c1c; border: 1px solid #f87171; color: #fff; font-weight: 700;
+            letter-spacing: .08em; font-size: .78rem; padding: .65rem 1rem; border-radius: 10px; cursor: pointer; }
+.stop-all:hover { background: #dc2626; }
+button.act { display: block; width: 100%; text-align: center; }
+button.act-stop { background: #b91c1c; border-color: #f87171; color: #fff; font-weight: 700; }
+button.act-start { background: rgba(74,222,128,.12); border-color: rgba(74,222,128,.5); color: var(--ok); }
+.veil { position: fixed; inset: 0; background: rgba(2,4,9,.72); display: grid; place-items: center; z-index: 50; }
+.confirm { width: min(26rem, 92vw); background: var(--navy-800); border: 1px solid var(--line); border-radius: 14px; padding: 1.3rem 1.4rem; }
+.confirm.is-stop { border-color: rgba(248,113,113,.6); }
+.confirm h2 { margin: 0 0 .5rem; }
+.confirm p { color: var(--muted); font-size: .88rem; line-height: 1.45; margin: 0 0 .9rem; }
+.confirm p.err { color: var(--bad); }
+.confirm label { display: block; font-size: .74rem; color: var(--muted); margin-bottom: .7rem; }
+.confirm input { display: block; width: 100%; margin-top: .25rem; background: var(--navy-950); color: var(--ink);
+                 border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; font-size: .95rem; }
+.confirm-row { display: flex; justify-content: flex-end; gap: .6rem; }
+.confirm-row button { margin-top: .3rem; }
+.confirm-row button:disabled { opacity: .45; cursor: default; }
+h2.second { margin-top: 1.6rem; }
+.ev-w-alarm .ev-kind { color: var(--bad); }
+.ev-w-warn .ev-kind { color: var(--warn); }
+.ev-w-ok .ev-kind { color: var(--ok); }
+.ev-w-info .ev-kind { color: var(--muted); }

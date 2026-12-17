@@ -40,7 +40,7 @@ func act(a *actions, method, body string) *httptest.ResponseRecorder {
 func TestAnApproverWithTheirPasswordActs(t *testing.T) {
 	var fw []string
 	w := act(actor(&fw), "POST", `{"kind":"agents","name":"hermes","verb":"stop","user":"boris","password":"right"}`)
-	if w.Code != 200 || len(fw) != 1 || fw[0] != "/agents/hermes/stop" {
+	if w.Code != 200 || len(fw) != 1 || fw[0] != "/agents/hermes/stop?by=%40boris%3Atest" {
 		t.Fatalf("code %d, forwarded %v, body %s", w.Code, fw, w.Body)
 	}
 }
@@ -84,7 +84,7 @@ func TestThePasswordIsNotInTheAnswer(t *testing.T) {
 	if strings.Contains(w.Body.String(), "right") {
 		t.Fatalf("the answer repeats the password: %s", w.Body)
 	}
-	if len(fw) != 1 || fw[0] != "/units/torhaus-edge.service/stop" {
+	if len(fw) != 1 || fw[0] != "/units/torhaus-edge.service/stop?by=%40boris%3Atest" {
 		t.Fatalf("%v", fw)
 	}
 }

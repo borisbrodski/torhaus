@@ -49,6 +49,8 @@ out="$(as_user "$SAY_H 'still stopped' 2>&1")"
 assert_missing  "the harness arrives here stopped" "$out" "posted"
 out="$(as_user "$X ./install/torhaus agent start hermes 2>&1")"
 assert_contains "a command on the host starts it" "$out" '"state":"start"'
+out="$(as_user "tail -3 $W/events.jsonl")"
+assert_contains "the record says it was the command line" "$out" "on the command line started torhaus-harness.service"
 sleep 8
 out="$(as_user "$SAY_H 'started again' 2>&1")"
 assert_contains "and it can send again" "$out" "posted"
@@ -80,6 +82,13 @@ out="$(as_user "curl -sS -m 10 --unix-socket $W/proxy-harness.sock http://p/agen
 assert_contains "the research agent may send again" "$out" '"research":"running"'
 out="$(as_user "$X journalctl --user -u torhaus-admin -n 30 --no-pager -o cat")"
 assert_contains "the admin service wrote down who acted" "$out" "admin_action"
+out="$(as_user "tail -5 $W/events.jsonl")"
+assert_contains "and the watchman's record names the human" "$out" "@boris:"
+out="$(as_user "$ADMIN https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot")"
+assert_contains "the picture has the trusted model in it"        "$out" '"id": "trusted-model"'
+assert_contains "and the watchman"                               "$out" '"id": "watchman"'
+assert_contains "the demo scripts are drawn as scripts"          "$out" '"kind": "script"'
+assert_contains "an agent carries the name it is stopped by"     "$out" '"agent": "research"'
 assert_missing  "and never the password"                 "$out" "$PW"
 
 head1 "none of this is reachable from a sandbox"

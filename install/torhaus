@@ -1639,7 +1639,9 @@ UNIT
 
 watch_call() { # watch_call METHOD PATH
   [ -S "$WDIR/control.sock" ] || die "the watchman is not running (systemctl --user status torhaus-watch)"
-  curl -sS -m 60 -X "$1" --unix-socket "$WDIR/control.sock" "http://watch$2"
+  local by=""
+  [ "$1" = POST ] && by="?by=$(id -un)%20on%20the%20command%20line"
+  curl -sS -m 60 -X "$1" --unix-socket "$WDIR/control.sock" "http://watch$2$by"
   echo
 }
 

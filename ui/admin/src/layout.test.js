@@ -50,3 +50,16 @@ test("a zone with nothing in it grows no column", () => {
     ["the human"],
   );
 });
+
+test("demo scripts get a column of their own, left of the agents", () => {
+  const { placed } = layout(
+    [
+      { id: "agent-a", kind: "script", zone: "demo" },
+      { id: "harness", kind: "agent", zone: "agents" },
+      { id: "synapse", kind: "store", zone: "store" },
+    ],
+    [],
+  );
+  const x = Object.fromEntries(placed.map((p) => [p.node.id, p.x]));
+  assert.ok(x.synapse < x["agent-a"] && x["agent-a"] < x.harness);
+});

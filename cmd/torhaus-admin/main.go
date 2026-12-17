@@ -41,6 +41,11 @@ type node struct {
 	State  string            `json:"state"` // up | down | failed | halted | unknown | planned
 	Detail string            `json:"detail,omitempty"`
 	Facts  map[string]string `json:"facts,omitempty"`
+	// What the watchman calls this node, so the view can ask it to stop or
+	// start the right thing. Unit is the systemd unit behind the node; Agent is
+	// set for the two sandboxes, whose stop also closes their mouth.
+	Unit  string `json:"unit,omitempty"`
+	Agent string `json:"agent,omitempty"`
 }
 
 type link struct {
@@ -168,19 +173,19 @@ func collect() snapshot {
 
 	add(node{ID: "human", Kind: "human", Zone: "human", Label: "Human", State: "up",
 		Detail: "Element, through the door"})
-	add(node{ID: "edge", Kind: "door", Zone: "door", Label: "Edge", State: unitState(units, "torhaus-edge.service"),
+	add(node{ID: "edge", Unit: "torhaus-edge.service", Kind: "door", Zone: "door", Label: "Edge", State: unitState(units, "torhaus-edge.service"),
 		Detail: "presents edge-from-outside"})
 
 	// The Matrix side, if this installation has it.
 	setup := readJSON(filepath.Join(demoDir, "state", "setup.json"))
 	proxyState := readJSON(filepath.Join(demoDir, "state", "proxy.json"))
 	if setup != nil {
-		add(node{ID: "matrix-proxy", Kind: "hold", Zone: "hold", Label: "Matrix proxy",
+		add(node{ID: "matrix-proxy", Unit: "torhaus-demo-proxy.service", Kind: "hold", Zone: "hold", Label: "Matrix proxy",
 			State:  unitState(units, "torhaus-demo-proxy.service"),
 			Detail: "holds flagged messages", Facts: map[string]string{
 				"server": str(setup["server_name"]),
 			}})
-		add(node{ID: "synapse", Kind: "store", Zone: "store", Label: "Synapse",
+		add(node{ID: "synapse", Unit: "torhaus-demo-synapse.service", Kind: "store", Zone: "store", Label: "Synapse",
 			State:  unitState(units, "torhaus-demo-synapse.service"),
 			Detail: "no network device, unix socket only"})
 		if agents, ok := setup["agents"].(map[string]any); ok {
@@ -191,8 +196,13 @@ func collect() snapshot {
 			sort.Strings(names)
 			for _, k := range names {
 				a, _ := agents[k].(map[string]any)
-				add(node{ID: "agent-" + k, Kind: "agent", Zone: "agents", Label: "agent-" + k, State: unitState(units, "torhaus-demo-bot-"+k+".service"),
-					Detail: str(a["user_id"])})
+				// Not agents: two small scripted programs from the first demo, run
+				// as plain processes to show a message being held. No model is in
+				// them and no sandbox is around them, and the picture says so.
+				add(node{ID: "agent-" + k, Unit: "torhaus-demo-bot-" + k + ".service", Kind: "script", Zone: "demo",
+					Label: "demo script " + k, State: unitState(units, "torhaus-demo-bot-"+k+".service"),
+					Detail: "a scripted program, no model, not sandboxed",
+					Facts:  map[string]string{"account": str(a["user_id"]), "network": "none: it may only open Unix sockets"}})
 			}
 		}
 	}
@@ -203,16 +213,16 @@ func collect() snapshot {
 	harness := readJSON(filepath.Join(hrnsDir, "state", "harness.json"))
 	harnessProxy := readJSON(filepath.Join(hrnsDir, "state", "proxy.json"))
 	if harness != nil {
-		add(node{ID: "harness-proxy", Kind: "hold", Zone: "hold", Label: "Harness proxy",
+		add(node{ID: "harness-proxy", Unit: "torhaus-harness-proxy.service", Kind: "hold", Zone: "hold", Label: "Harness proxy",
 			State:  unitState(units, "torhaus-harness-proxy.service"),
 			Detail: "the same hold, for the harness room"})
-		add(node{ID: "gateway", Kind: "door", Zone: "way-out", Label: "Gateway",
+		add(node{ID: "gateway", Unit: "torhaus-gateway.service", Kind: "door", Zone: "way-out", Label: "Gateway",
 			State:  unitState(units, "torhaus-gateway.service"),
 			Detail: "one pinned model, the key stays here, every call logged",
 			Facts: map[string]string{
 				"model": str(harness["model"]),
 			}})
-		add(node{ID: "harness", Kind: "agent", Zone: "agents", Label: "Harness",
+		add(node{ID: "harness", Unit: "torhaus-harness.service", Agent: "hermes", Kind: "agent", Zone: "agents", Label: "Harness",
 			State:  unitState(units, "torhaus-harness.service"),
 			Detail: "Hermes in a sandbox with no network device",
 			Facts: map[string]string{
@@ -225,9 +235,9 @@ func collect() snapshot {
 	// nothing else. It is drawn only once it has been installed.
 	research := readJSON(filepath.Join(rschDir, "state", "harness.json"))
 	if research != nil {
-		add(node{ID: "research", Kind: "agent", Zone: "agents", Label: "Research",
+		add(node{ID: "research", Unit: "torhaus-research.service", Agent: "research", Kind: "agent", Zone: "agents", Label: "Research",
 			State:  unitState(units, "torhaus-research.service"),
-			Detail: "second sandbox: no network, no private data",
+			Detail: "second sandbox, no private data, no way out yet",
 			Facts: map[string]string{
 				"account": str(research["user_id"]),
 				"sandbox": "podman, --network=none",
@@ -245,8 +255,34 @@ func collect() snapshot {
 		_ = img
 	}
 
-	add(node{ID: "model", Kind: "outside", Zone: "outside", Label: "Model", State: "unknown",
-		Detail: "reached by the gateway only"})
+	conf := readEnv(filepath.Join(home, ".config", "torhaus", "config.env"))
+	modelName := conf["TORHAUS_MODEL_NAME"]
+	if harness != nil && str(harness["model"]) != "" {
+		modelName = str(harness["model"])
+	}
+	add(node{ID: "model", Kind: "outside", Zone: "outside", Label: "Agent model", State: "unknown",
+		Detail: "untrusted by design; reached by the gateway only",
+		Facts:  map[string]string{"model": modelName, "trust": "untrusted: it is treated as the attacker"}})
+	// The trusted model and the gateway to it exist once a hold proxy has one.
+	trusted := units["torhaus-trusted.service"] != ""
+	if trusted {
+		tm := conf["TORHAUS_TRUSTED_MODEL"]
+		if tm == "" {
+			tm = "gemma-4-26b-moe"
+		}
+		add(node{ID: "trusted-gateway", Unit: "torhaus-trusted.service", Kind: "door", Zone: "way-out", Label: "Trusted gateway",
+			State:  unitState(units, "torhaus-trusted.service"),
+			Detail: "the hold proxy's only way to the trusted model; pinned and logged",
+			Facts:  map[string]string{"model": tm, "reachable from a sandbox": "no"}})
+		add(node{ID: "trusted-model", Kind: "outside", Zone: "outside", Label: "Trusted model", State: "unknown",
+			Detail: "reads a human's typed reply; a different vendor than the agent's model",
+			Facts:  map[string]string{"model": tm, "trust": "trusted: it advises, code decides"}})
+	}
+	if units["torhaus-watch.service"] != "" {
+		add(node{ID: "watchman", Unit: "torhaus-watch.service", Kind: "watch", Zone: "door", Label: "Watchman",
+			State:  unitState(units, "torhaus-watch.service"),
+			Detail: "looks at every part, keeps the record, stops and starts"})
+	}
 
 	// What the hold has done so far. Every hold proxy in the installation is
 	// read, not just the demo one: a message the harness proxy stopped is
@@ -308,12 +344,22 @@ func collect() snapshot {
 	s.Counts["held"] = held
 	s.Counts["approved"] = approved
 	s.Counts["rejected"] = rejected
-	s.Counts["stopped"] = stops
+	// Agents that are stopped now, not stops there have ever been: an agent a
+	// human started again is no longer one of them.
+	_ = stops
+	s.Counts["stopped"] = 0
 	for i := range s.Nodes {
-		if n := &s.Nodes[i]; n.State == "up" && halted[n.Facts["account"]] {
-			n.State = "halted"
-			n.Detail = "stopped by a human: it runs, and nothing it sends is accepted"
+		n := &s.Nodes[i]
+		if n.Agent == "" || !halted[n.Facts["account"]] {
+			continue
 		}
+		if n.State == "up" {
+			n.Detail = "stopped: its sandbox runs, and nothing it sends is accepted"
+		} else {
+			n.Detail = "stopped: its sandbox is down, and nothing it sends would be accepted"
+		}
+		n.State = "halted"
+		s.Counts["stopped"]++
 	}
 	s.Counts["certificates"] = len(dirsIn(filepath.Join(dataDir, "ca", "clients")))
 	s.Counts["revoked"] = countLines(filepath.Join(dataDir, "ca", "revoked"))
@@ -341,6 +387,10 @@ func collect() snapshot {
 		link1(link{ID: "research-proxy", From: "research", To: "harness-proxy", Kind: "internal", Label: "one shared room"})
 		link1(link{ID: "research-gateway", From: "research", To: "gateway", Kind: "internal", Label: "unix socket, same pin"})
 		link1(link{ID: "harness-research", From: "harness", To: "research", Kind: "internal", Label: "the room a human can read"})
+	}
+	if trusted && harness != nil {
+		link1(link{ID: "harness-proxy-trusted", From: "harness-proxy", To: "trusted-gateway", Kind: "internal", Label: "a human's typed reply, nothing else"})
+		link1(link{ID: "trusted-gateway-model", From: "trusted-gateway", To: "trusted-model", Kind: "plain", Label: "pinned to one model"})
 	}
 	for _, vm := range dirsIn(filepath.Join(dataDir, "vms")) {
 		link1(link{ID: "vm-" + vm + "-model", From: "vm-" + vm, To: "model", Kind: "blocked",
@@ -456,4 +506,20 @@ func logEvent(event string, kv ...string) {
 	}
 	b.WriteString("}")
 	fmt.Println(b.String())
+}
+
+// readEnv reads KEY=value lines; comments and anything else are skipped.
+func readEnv(path string) map[string]string {
+	out := map[string]string{}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if k, v, ok := strings.Cut(line, "="); ok && !strings.HasPrefix(line, "#") {
+			out[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
+		}
+	}
+	return out
 }
