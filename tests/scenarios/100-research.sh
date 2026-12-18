@@ -157,6 +157,8 @@ eval "$(as_user "grep -E '^PORT_ADMIN' ~/.config/torhaus/ports.env | sed 's/ *#.
 CA="/home/$TEST_USER/.local/share/torhaus/ca"
 out="$(as_user "curl -sS --cacert $CA/ca.crt --cert $CA/clients/selftest/cert.pem --key $CA/clients/selftest/key.pem https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot")"
 assert_contains "the admin view shows the research sandbox" "$out" '"id": "research"'
+assert_contains "and whether an agent is working"            "$out" '"activity": "idle"'
+assert_missing  "no line joins the two agents directly: they talk through the hold" "$out" '"id": "harness-research"'
 
 head1 "a human's decision reaches the sender, and nothing but the decision"
 # Decided 2026-12-09: a cross tells the sender one fixed sentence, a typed

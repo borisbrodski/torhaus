@@ -88,3 +88,19 @@ func TestThePasswordIsNotInTheAnswer(t *testing.T) {
 		t.Fatalf("%v", fw)
 	}
 }
+
+// Asked for 2026-12-18: on a test or showroom installation the stop and start
+// buttons work without a login. It is a setting of the installation, off
+// unless set, and the record says that nobody was identified.
+func TestAShowroomInstallationActsWithoutALogin(t *testing.T) {
+	var got []string
+	a := actor(&got)
+	a.open = true
+	w := act(a, "POST", `{"kind":"agents","name":"hermes","verb":"stop"}`)
+	if w.Code != 200 || len(got) != 1 || !strings.HasPrefix(got[0], "/agents/hermes/stop?by=") || !strings.Contains(got[0], "no+login") {
+		t.Fatalf("%d %s %v", w.Code, w.Body, got)
+	}
+	if w := act(a, "POST", `{"kind":"files","name":"x","verb":"delete"}`); w.Code != http.StatusBadRequest || len(got) != 1 {
+		t.Fatalf("an unknown action went through: %d %v", w.Code, got)
+	}
+}

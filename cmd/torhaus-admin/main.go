@@ -46,6 +46,10 @@ type node struct {
 	// set for the two sandboxes, whose stop also closes their mouth.
 	Unit  string `json:"unit,omitempty"`
 	Agent string `json:"agent,omitempty"`
+	// Activity is "busy" or "idle" for an agent that says which, and empty for
+	// everything else. Since is when that began.
+	Activity string `json:"activity,omitempty"`
+	Since    string `json:"since,omitempty"`
 }
 
 type link struct {
@@ -75,6 +79,38 @@ type snapshot struct {
 	Links        []link         `json:"links"`
 	Events       []event        `json:"events"`
 	Counts       map[string]int `json:"counts"`
+	Actions      string         `json:"actions"` // "login" or "open"
+}
+
+// actionsMode tells the page whether a button asks who is pressing it.
+var actionsMode = "login"
+
+// activityOf reads what a harness wrote about itself: "busy", "idle", or ""
+// when nothing is known. A sandbox that is not running is not busy whatever
+// the file says, and a "busy" older than any task may last is a leftover.
+func activityOf(file, state string, now time.Time) (string, string) {
+	if state != "up" {
+		return "", ""
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return "", ""
+	}
+	var v struct {
+		Busy  bool   `json:"busy"`
+		Since string `json:"since"`
+	}
+	if json.Unmarshal(b, &v) != nil {
+		return "", ""
+	}
+	since, err := time.Parse(time.RFC3339, v.Since)
+	if err != nil {
+		return "", ""
+	}
+	if v.Busy && now.Sub(since) < 2*time.Hour {
+		return "busy", v.Since
+	}
+	return "idle", v.Since
 }
 
 var (
@@ -93,6 +129,7 @@ func main() {
 	keyFile := flag.String("tls-key", "", "key for -tls-cert")
 	caFile := flag.String("tls-ca", "", "the installation's CA")
 	revoked := flag.String("tls-revoked", "", "file of revoked serial numbers")
+	openActions := flag.Bool("open-actions", false, "showroom: stop and start work without a login. Anyone who reaches the page can use them")
 	watchSock := flag.String("watch", "", "the watchman's control socket; with it the view shows health and can stop and start parts")
 	flag.Parse()
 
@@ -109,6 +146,11 @@ func main() {
 		verify:    matrixLogin(filepath.Join(demoDir, "synapse", "run", "main.sock")),
 		approvers: approversFrom(filepath.Join(demoDir, "state", "setup.json")),
 		forward:   func(path string) (int, []byte) { return watchCall(*watchSock, "POST", path) },
+		open:      *openActions,
+	}
+	if *openActions {
+		actionsMode = "open"
+		logEvent("admin_actions_open", "note", "stop and start need no login on this installation")
 	}
 	mux.HandleFunc(prefix+"/api/act", act.handle)
 	mux.HandleFunc(prefix+"/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
@@ -158,6 +200,7 @@ func collect() snapshot {
 	s := snapshot{
 		Installation: filepath.Base(home),
 		TakenAt:      time.Now(),
+		Actions:      actionsMode,
 		Counts:       map[string]int{},
 		// Empty, not nil. A nil slice marshals to `null`, and a page that is
 		// handed `null` where it was promised a list stops rendering at the
@@ -215,7 +258,11 @@ func collect() snapshot {
 	if harness != nil {
 		add(node{ID: "harness-proxy", Unit: "torhaus-harness-proxy.service", Kind: "hold", Zone: "hold", Label: "Harness proxy",
 			State:  unitState(units, "torhaus-harness-proxy.service"),
-			Detail: "the same hold, for the harness room"})
+			Detail: "every message of both agents passes here: pattern rules, then a human",
+			Facts: map[string]string{
+				"checks today": "pattern rules hold a message; a human decides; a typed reply is read by the trusted model",
+				"not built":    "supervision of every message by the trusted model, and the rephraser between the two agents",
+			}})
 		add(node{ID: "gateway", Unit: "torhaus-gateway.service", Kind: "door", Zone: "way-out", Label: "Gateway",
 			State:  unitState(units, "torhaus-gateway.service"),
 			Detail: "one pinned model, the key stays here, every call logged",
@@ -224,7 +271,7 @@ func collect() snapshot {
 			}})
 		add(node{ID: "harness", Unit: "torhaus-harness.service", Agent: "hermes", Kind: "agent", Zone: "agents", Label: "Harness",
 			State:  unitState(units, "torhaus-harness.service"),
-			Detail: "Hermes in a sandbox with no network device",
+			Detail: "Hermes in a sandbox with no network device and no way to the web",
 			Facts: map[string]string{
 				"account": str(harness["user_id"]),
 				"sandbox": "podman, --network=none",
@@ -280,8 +327,9 @@ func collect() snapshot {
 		}
 		add(node{ID: "trusted-gateway", Unit: "torhaus-trusted.service", Kind: "door", Zone: "way-out", Label: "Trusted gateway",
 			State:  unitState(units, "torhaus-trusted.service"),
-			Detail: "the hold proxy's only way to the trusted model; pinned and logged",
-			Facts:  map[string]string{"model": tm, "reachable from a sandbox": "no"}})
+			Detail: "used by the hold only, to read a human's typed reply; no agent traffic passes here",
+			Facts: map[string]string{"model": tm, "reachable from a sandbox": "no",
+				"what it does not do": "it does not supervise the agents' reasoning or their model traffic; that is not built"}})
 		add(node{ID: "trusted-model", Kind: "outside", Zone: "outside", Label: "Trusted model", State: "unknown",
 			Detail: "reads a human's typed reply; a different vendor than the agent's model",
 			Facts:  map[string]string{"model": tm, "trust": "trusted: it advises, code decides"}})
@@ -358,6 +406,10 @@ func collect() snapshot {
 	s.Counts["stopped"] = 0
 	for i := range s.Nodes {
 		n := &s.Nodes[i]
+		if n.Agent != "" {
+			dir := map[string]string{"hermes": hrnsDir, "research": rschDir}[n.Agent]
+			n.Activity, n.Since = activityOf(filepath.Join(dir, "home", ".torhaus", "activity.json"), n.State, s.TakenAt)
+		}
 		if n.Agent == "" || !halted[n.Facts["account"]] {
 			continue
 		}
@@ -392,9 +444,8 @@ func collect() snapshot {
 		link1(link{ID: "gateway-model", From: "gateway", To: "model", Kind: "plain", Label: "the only way out"})
 	}
 	if research != nil && harness != nil {
-		link1(link{ID: "research-proxy", From: "research", To: "harness-proxy", Kind: "internal", Label: "one shared room"})
+		link1(link{ID: "research-proxy", From: "research", To: "harness-proxy", Kind: "internal", Label: "questions and answers between the two agents pass the hold"})
 		link1(link{ID: "research-gateway", From: "research", To: "gateway", Kind: "internal", Label: "unix socket, same pin"})
-		link1(link{ID: "harness-research", From: "harness", To: "research", Kind: "internal", Label: "the room a human can read"})
 	}
 	if research != nil && units["torhaus-fetch.service"] != "" {
 		link1(link{ID: "research-fetch", From: "research", To: "fetch", Kind: "internal", Label: "an address, nothing else"})

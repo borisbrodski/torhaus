@@ -286,6 +286,11 @@ TORHAUS_GUEST_MODEL_BASE_URL=http://10.0.0.1:8080/v1
 TORHAUS_TRUSTED_BASE_URL=http://127.0.0.1:27008/v1
 TORHAUS_TRUSTED_MODEL=gemma-4-26b-moe
 
+# The stop and start buttons of the admin view: "login" asks for a Matrix name
+# and password each time, "open" asks for nothing. Open is for a showroom:
+# anyone who reaches the page can then stop and start parts.
+TORHAUS_ADMIN_ACTIONS=login
+
 # The research agent's way out: the sites it may fetch pages from, subdomains
 # included. HTTPS only, public addresses only, every address logged. Leave it
 # empty and the research agent has no way out at all.
@@ -1036,7 +1041,7 @@ UNIT
 Description=Torhaus admin: the view an installation has of itself
 
 [Service]
-ExecStart=$BIN/torhaus-admin -listen 127.0.0.1:$PORT_ADMIN -base-path /admin -static $REPO/ui/admin/dist -tls-cert $CA_DIR/servers/admin/cert.pem -tls-key $CA_DIR/servers/admin/key.pem -tls-ca $CA_CRT -tls-revoked $CA_DIR/revoked -watch $DATA/watch/control.sock
+ExecStart=$BIN/torhaus-admin -listen 127.0.0.1:$PORT_ADMIN -base-path /admin -static $REPO/ui/admin/dist -tls-cert $CA_DIR/servers/admin/cert.pem -tls-key $CA_DIR/servers/admin/key.pem -tls-ca $CA_CRT -tls-revoked $CA_DIR/revoked -watch $DATA/watch/control.sock$( [ "$( . "$CONF/config.env"; echo "${TORHAUS_ADMIN_ACTIONS:-login}")" = open ] && echo " -open-actions")
 Restart=always
 RestartSec=5
 
@@ -1717,6 +1722,33 @@ cmd_part() { # torhaus part stop|start UNIT
   esac
 }
 
+cmd_admin() { # torhaus admin actions open|login
+  [ "${1:-}" = actions ] || { usage; exit 1; }
+  local want="${2:-}" unit="$UNITS/torhaus-admin.service"
+  case "$want" in
+    open|login) ;;
+    "") say "the buttons of the admin view: $( . "$CONF/config.env"; echo "${TORHAUS_ADMIN_ACTIONS:-login}")"; return 0 ;;
+    *) die "open or login" ;;
+  esac
+  [ -f "$unit" ] || die "the admin view is not installed"
+  if grep -q '^TORHAUS_ADMIN_ACTIONS=' "$CONF/config.env"; then
+    sed -i "s/^TORHAUS_ADMIN_ACTIONS=.*/TORHAUS_ADMIN_ACTIONS=$want/" "$CONF/config.env"
+  else
+    printf '\nTORHAUS_ADMIN_ACTIONS=%s\n' "$want" >> "$CONF/config.env"
+  fi
+  # Only this one line of this one unit changes. Nothing is rebuilt, and the
+  # rooms stay as they are.
+  sed -i '/^ExecStart=/s/ -open-actions//' "$unit"
+  [ "$want" = open ] && sed -i '/^ExecStart=/s/$/ -open-actions/' "$unit"
+  sysd daemon-reload
+  sysd restart torhaus-admin.service
+  if [ "$want" = open ]; then
+    warn "stop and start in the admin view now need no login: anyone who reaches the page can use them"
+  else
+    ok "stop and start in the admin view ask for a Matrix name and password"
+  fi
+}
+
 usage() {
   cat <<EOF
 torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
@@ -1753,6 +1785,7 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
                                  its sandbox is stopped and stays stopped
   torhaus agent start NAME       start it again
   torhaus part stop|start UNIT   keep any part stopped, or run it again
+  torhaus admin actions [open|login]  whether the admin view's buttons ask for a login (open: showroom only)
   torhaus build                  build the Torhaus services with a pinned Go
   torhaus toolchain [--force]    fetch that Go toolchain
   torhaus update                 report what is behind the pinned versions
@@ -1812,6 +1845,7 @@ case "${1:-}" in
   watch)       shift; cmd_watch "$@" ;;
   agent)       shift; cmd_agent "$@" ;;
   part)        shift; cmd_part "$@" ;;
+  admin)       shift; cmd_admin "$@" ;;
   -h|--help|help|"") usage ;;
   *) usage; exit 1 ;;
 esac

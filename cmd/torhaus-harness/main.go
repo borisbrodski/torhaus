@@ -132,6 +132,7 @@ func main() {
 		}
 		h.fetchListen = *fetchListen
 	}
+	h.noteActivity(false)
 	if err := h.writeHarnessConfig(*matrixListen); err != nil {
 		log.Fatalf("harness: config: %v", err)
 	}
@@ -273,7 +274,23 @@ func (h *harness) onMessage(sender, body string) {
 		}
 		h.busy = true
 		h.mu.Unlock()
+		h.noteActivity(true)
 		go h.run(sender, body)
+	}
+}
+
+// noteActivity writes down whether a task is running, for the admin view. The
+// file lies in the sandbox's home, so it is the sandbox's own word: good for a
+// picture, and nothing outside decides anything by it.
+func (h *harness) noteActivity(busy bool) {
+	dir := filepath.Join(h.home, ".torhaus")
+	if os.MkdirAll(dir, 0o755) != nil {
+		return
+	}
+	b, _ := json.Marshal(map[string]any{"busy": busy, "since": time.Now().UTC().Format(time.RFC3339)})
+	tmp := filepath.Join(dir, "activity.json.tmp")
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		_ = os.Rename(tmp, filepath.Join(dir, "activity.json"))
 	}
 }
 
@@ -335,6 +352,7 @@ func (h *harness) run(sender, task string) {
 	h.owed = false
 	h.busy = owed // the owed turn keeps the slot
 	h.mu.Unlock()
+	h.noteActivity(owed)
 	if owed {
 		defer func() { go h.run("torhaus", rejectionTurn) }()
 	}
@@ -503,6 +521,7 @@ func (h *harness) follow(ids []string) {
 				}
 				h.mu.Unlock()
 				if !busy {
+					h.noteActivity(true)
 					go h.run("torhaus", rejectionTurn)
 				}
 				return // one turn for one report, however many pieces it had

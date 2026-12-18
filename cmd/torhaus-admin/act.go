@@ -21,6 +21,10 @@ type actions struct {
 	verify    func(user, password string) (userID string, err error)
 	approvers func() map[string]bool
 	forward   func(path string) (int, []byte)
+	// open is the showroom setting: the buttons work without a login. Whoever
+	// reaches the page can then stop and start parts, and the record cannot
+	// say who it was.
+	open bool
 }
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9@._-]{1,80}$`)
@@ -44,6 +48,15 @@ func (a *actions) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if (req.Kind != "agents" && req.Kind != "units") || (req.Verb != "stop" && req.Verb != "start") || !safeName.MatchString(req.Name) {
 		reply(http.StatusBadRequest, "unknown action")
+		return
+	}
+	if a.open {
+		const by = "the admin page (no login)"
+		code, body := a.forward("/" + req.Kind + "/" + req.Name + "/" + req.Verb + "?by=" + url.QueryEscape(by))
+		logEvent("admin_action", "user", by, "action", req.Kind+"/"+req.Name+"/"+req.Verb, "status", http.StatusText(code))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		w.Write(body)
 		return
 	}
 	if req.User == "" || req.Password == "" {

@@ -54,7 +54,7 @@ function TorhausNode({ data, selected }) {
   const role = roleOf(data);
   return (
     <div
-      className={`node node-${data.kind} role-${role} state-${data.state} ${selected ? "is-selected" : ""}`}
+      className={`node node-${data.kind} role-${role} state-${data.state} ${data.activity ? `is-${data.activity}` : ""} ${selected ? "is-selected" : ""}`}
       style={{ "--hue": ROLE_HUE[role] ?? "#8da3c2" }}
     >
       <Handle {...h} id="in-l" type="target" position={Position.Left} />
@@ -69,7 +69,10 @@ function TorhausNode({ data, selected }) {
           <span className="dot" title={STATE_LABEL[data.state] ?? data.state} />
           {ROLE_LABEL[role] ?? KIND_LABEL[data.kind] ?? data.kind}
         </div>
-        <div className="node-label">{data.label}</div>
+        <div className="node-label">
+          {data.label}
+          {data.activity && <span className={`activity activity-${data.activity}`}>{data.activity === "busy" ? "working" : "idle"}</span>}
+        </div>
         {data.detail && <div className="node-detail">{data.detail}</div>}
       </div>
     </div>
@@ -106,7 +109,7 @@ const GROUPS = [
   },
   {
     id: "b-agents",
-    label: "sandboxes · no network",
+    label: "sandboxes · out only through a gateway",
     pad: 18,
     member: (n) => (n.zone ?? "") === "agents",
   },
@@ -234,6 +237,14 @@ function Board({ snap, selected, setSelected }) {
     const pos = new Map(nodes.map((n) => [n.id, n.position]));
     const touches = (l) => selected && (l.from === selected.id || l.to === selected.id);
     const any = selected && (snap?.links ?? []).some(touches);
+    // A line at an agent moves only while that agent works (asked for
+    // 2026-12-18): an idle agent's lines stand still. Parts that do not say
+    // whether they work keep their lines moving.
+    const act = new Map((snap?.nodes ?? []).map((n) => [n.id, n.activity]));
+    const resting = (l) => {
+      const ends = [act.get(l.from), act.get(l.to)].filter(Boolean);
+      return ends.length > 0 && !ends.includes("busy");
+    };
     return (snap?.links ?? []).map((l) => {
       const a = pos.get(l.from);
       const b = pos.get(l.to);
@@ -258,7 +269,7 @@ function Board({ snap, selected, setSelected }) {
         // stands still, which is how the two are told apart at a glance. The
         // crawl is slow and faint in the stylesheet; the line a human asked
         // about runs faster.
-        animated: l.kind !== "blocked",
+        animated: l.kind !== "blocked" && !resting(l),
         className: touches(l) ? "is-asked" : "",
         style: { ...style, opacity: dim ? 0.18 : 1 },
         labelStyle: { fill: "#c3d3e8", fontSize: 11, opacity: dim ? 0.25 : 1 },
@@ -310,6 +321,9 @@ function Board({ snap, selected, setSelected }) {
         </div>
         <div className="legend-row">
           <i className="l-blocked" /> not possible yet, stands still
+        </div>
+        <div className="legend-row">
+          <i className="l-rest" /> at an idle agent: stands still
         </div>
         <button onClick={resetLayout}>reset layout</button>
       </Panel>
@@ -458,7 +472,7 @@ export default function App() {
           )}
         </aside>
       </main>
-      {asking && <Confirm action={asking} close={() => setAsking(null)} done={load} />}
+      {asking && <Confirm action={asking} open={snap?.actions === "open"} close={() => setAsking(null)} done={load} />}
     </div>
   );
 }
@@ -534,7 +548,7 @@ const CONSEQUENCE = {
 
 // The second click. The page is shown to anyone who reaches the door; an
 // action is taken only for a human who proves who they are, every time.
-function Confirm({ action, close, done }) {
+function Confirm({ action, open, close, done }) {
   const [user, setUser] = useState(() => {
     try {
       return localStorage.getItem(WHO) ?? "";
@@ -552,7 +566,7 @@ function Confirm({ action, close, done }) {
     fetch(ACT, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: action.kind, name: action.name, verb: action.verb, user, password }),
+      body: JSON.stringify(open ? { kind: action.kind, name: action.name, verb: action.verb } : { kind: action.kind, name: action.name, verb: action.verb, user, password }),
     })
       .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
       .then(({ ok, j }) => {
@@ -576,20 +590,26 @@ function Confirm({ action, close, done }) {
           {stop ? "Stop" : "Start"} {action.label}?
         </h2>
         <p>{CONSEQUENCE[`${action.kind}/${action.verb}`]}</p>
-        <label>
-          Your Matrix name
-          <input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="username" autoFocus={!user} />
-        </label>
-        <label>
-          Your password
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus={!!user} />
-        </label>
+        {open ? (
+          <p className="showroom">Showroom installation: no login is asked. Anyone who reaches this page can do this.</p>
+        ) : (
+          <>
+            <label>
+              Your Matrix name
+              <input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="username" autoFocus={!user} />
+            </label>
+            <label>
+              Your password
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus={!!user} />
+            </label>
+          </>
+        )}
         {error && <p className="err">{error}</p>}
         <div className="confirm-row">
           <button type="button" onClick={close}>
             cancel
           </button>
-          <button type="submit" className={stop ? "act-stop" : "act-start"} disabled={busy || !user || !password}>
+          <button type="submit" className={stop ? "act-stop" : "act-start"} disabled={busy || (!open && (!user || !password))} autoFocus={open}>
             {busy ? "…" : stop ? "Stop" : "Start"}
           </button>
         </div>

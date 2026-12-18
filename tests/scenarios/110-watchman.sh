@@ -82,6 +82,35 @@ out="$(as_user "curl -sS -m 10 --unix-socket $W/proxy-harness.sock http://p/agen
 assert_contains "the research agent may send again" "$out" '"research":"running"'
 out="$(as_user "$X journalctl --user -u torhaus-admin -n 30 --no-pager -o cat")"
 assert_contains "the admin service wrote down who acted" "$out" "admin_action"
+
+head1 "a showroom installation: the buttons ask for no login, when it is switched on"
+# Asked for 2026-12-18. Off unless switched on; switching touches one line of
+# one unit and rebuilds nothing.
+ACT="$ADMIN -w ' http=%{http_code}' -H 'Content-Type: application/json' https://127.0.0.1:$PORT_ADMIN/admin/api/act"
+out="$(as_user "$ADMIN https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot")"
+assert_contains "the page is told that a login is asked" "$out" '"actions": "login"'
+out="$(as_user "$ACT -d '{\"kind\":\"agents\",\"name\":\"research\",\"verb\":\"stop\"}'")"
+assert_contains "without a login nothing happens" "$out" "http=403"
+room_before="$(as_user "python3 -c 'import json;print(json.load(open(\"/home/$TEST_USER/torhaus-research/state/harness.json\"))[\"room_id\"])'")"
+out="$(as_user "$X ./install/torhaus admin actions open 2>&1")"
+assert_contains "switching it on says what that means" "$out" "anyone who reaches the page"
+as_user "i=0; while [ \$i -lt 20 ]; do $ADMIN -o /dev/null https://127.0.0.1:$PORT_ADMIN/admin/api/health 2>/dev/null && break; sleep 1; i=\$((i+1)); done" >/dev/null
+out="$(as_user "$ADMIN https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot")"
+assert_contains "the page is told" "$out" '"actions": "open"'
+out="$(as_user "$ACT -d '{\"kind\":\"agents\",\"name\":\"research\",\"verb\":\"stop\"}'")"
+assert_contains "now the button works without one" "$out" "http=200"
+out="$(as_user "curl -sS -m 10 --unix-socket $W/proxy-harness.sock http://p/agents")"
+assert_contains "the research agent is stopped" "$out" '"research":"stopped"'
+out="$(as_user "$ACT -d '{\"kind\":\"agents\",\"name\":\"research\",\"verb\":\"start\"}'")"
+assert_contains "and started again" "$out" "http=200"
+out="$(as_user "$X journalctl --user -u torhaus-admin -n 20 --no-pager -o cat")"
+assert_contains "the record says nobody was identified" "$out" "no login"
+out="$(as_user "$X ./install/torhaus admin actions login 2>&1")"
+assert_contains "switching it off again" "$out" "ask for a Matrix name and password"
+as_user "i=0; while [ \$i -lt 20 ]; do $ADMIN -o /dev/null https://127.0.0.1:$PORT_ADMIN/admin/api/health 2>/dev/null && break; sleep 1; i=\$((i+1)); done" >/dev/null
+out="$(as_user "$ACT -d '{\"kind\":\"agents\",\"name\":\"research\",\"verb\":\"stop\"}'")"
+assert_contains "and a login is asked again" "$out" "http=403"
+assert_contains "the rooms were not touched" "$(as_user "python3 -c 'import json;print(json.load(open(\"/home/$TEST_USER/torhaus-research/state/harness.json\"))[\"room_id\"])'")" "$room_before"
 out="$(as_user "tail -5 $W/events.jsonl")"
 assert_contains "and the watchman's record names the human" "$out" "@boris:"
 out="$(as_user "$ADMIN https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot")"

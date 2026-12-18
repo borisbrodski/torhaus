@@ -280,3 +280,14 @@ h2.second { margin-top: 1.6rem; }
 .ev-w-warn .ev-kind { color: var(--warn); }
 .ev-w-ok .ev-kind { color: var(--ok); }
 .ev-w-info .ev-kind { color: var(--muted); }
+
+/* Whether an agent works right now. Idle steps back a little; it is still there. */
+.node.is-idle { opacity: .62; }
+.node.is-idle.is-selected, .node.is-idle:hover { opacity: 1; }
+.activity { margin-left: .45rem; font-size: .62rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  padding: .08rem .38rem; border-radius: 999px; vertical-align: middle; border: 1px solid currentColor; }
+.activity-busy { color: #fbbf24; animation: working 1.4s ease-in-out infinite; }
+.activity-idle { color: var(--muted); }
+@keyframes working { 50% { opacity: .45; } }
+.legend .l-rest { border-color: #6b7f9c; opacity: .6; }
+.confirm .showroom { color: #fbbf24; font-size: .85rem; }
