@@ -160,6 +160,24 @@ assert_contains "the admin view shows the research sandbox" "$out" '"id": "resea
 assert_contains "and whether an agent is working"            "$out" '"activity": "idle"'
 assert_missing  "no line joins the two agents directly: they talk through the hold" "$out" '"id": "harness-research"'
 
+head1 "the show view: the same installation for people who are not engineers"
+# Asked for 2026-12-19: a second look, on its own page, with a switch between
+# the two. It draws what the parts' records say happened, as it happens.
+ADM="curl -sS --cacert $CA/ca.crt --cert $CA/clients/selftest/cert.pem --key $CA/clients/selftest/key.pem https://127.0.0.1:$PORT_ADMIN/admin"
+assert_contains "the show page is served"            "$(as_user "$ADM/show.html")" "Torhaus · live"
+assert_contains "and it links back to the engineer's view" "$(as_user "$ADM/show.html")" "ENGINEER VIEW"
+assert_contains "the engineer's view is still what the address opens" "$(as_user "$ADM/")" "Torhaus · admin"
+out="$(as_user "$ADM/api/flow?after=0")"
+assert_contains "the feed says a message was held on its way between the agents" "$out" '"outcome": "held"'
+assert_contains "from whom"                                  "$out" '"from": "harness"'
+assert_contains "and to whom"                                "$out" '"to": "research"'
+assert_missing  "the feed carries no text of any message"    "$out" "hunter2"
+as_user "$IN_R python3 -c \"import urllib.request,json;urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8080/v1/chat/completions',data=json.dumps({'model':'x','max_tokens':8,'messages':[{'role':'user','content':'Say ok.'}]}).encode(),headers={'Content-Type':'application/json'}),timeout=120).read()\"" >/dev/null 2>&1
+sleep 2
+out="$(as_user "$ADM/api/flow?after=0")"
+assert_contains "a model call from the research sandbox is known as the research agent's" "$out" '"from": "research"'
+assert_contains "(as thinking, with a beginning)" "$out" '"outcome": "start"'
+
 head1 "a human's decision reaches the sender, and nothing but the decision"
 # Decided 2026-12-09: a cross tells the sender one fixed sentence, a typed
 # reply never has its words passed on, a skull stops the agent. None

@@ -6,6 +6,8 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   base: "/admin/",
   plugins: [react()],
-  build: { outDir: "dist", emptyOutDir: true, sourcemap: false },
+  // Two pages: the engineer's view, and the show view for people who are not
+  // engineers. The second shares no code with the first.
+  build: { outDir: "dist", emptyOutDir: true, sourcemap: false, rollupOptions: { input: { main: "index.html", show: "show.html" } } },
   server: { port: 5173 },
 });

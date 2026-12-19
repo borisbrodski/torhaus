@@ -45,11 +45,15 @@ type gateway struct {
 	auth     string       // Authorization for the upstream, or ""
 	hc       *http.Client // to the upstream
 	maxBody  int64
+	caller   string // which sandbox this socket belongs to; set by the gateway, never by the caller
 }
 
 var calls atomic.Uint64
 
 func main() {
+	var others socketList
+	flag.Var(&others, "socket-for", "NAME=PATH: one more socket, for another sandbox; the record names the caller by its socket (repeatable)")
+	caller := flag.String("caller", "harness", "what the record calls whoever uses -socket")
 	socket := flag.String("socket", "", "Unix socket to listen on; the sandbox gets this path and nothing else")
 	upstream := flag.String("upstream", "", "where the model actually is, e.g. http://127.0.0.1:27010/v1")
 	model := flag.String("model", "", "the model name every request is rewritten to")
@@ -96,8 +100,37 @@ func main() {
 		"upstream_credential", map[bool]string{true: "ours, from a file the sandbox cannot read", false: "none needed"}[g.auth != ""],
 		"allowed", "GET /v1/models, POST /v1/chat/completions, POST /v1/completions",
 	)
-	srv := &http.Server{Handler: http.HandlerFunc(g.handle), ReadHeaderTimeout: 20 * time.Second}
+	for _, o := range others {
+		name, path, _ := strings.Cut(o, "=")
+		ol, err := listenUnix(path)
+		if err != nil {
+			log.Fatalf("gateway: -socket-for %s: %v", o, err)
+		}
+		logJSON("gateway_socket", "caller", name, "socket", path)
+		osrv := &http.Server{Handler: http.HandlerFunc(g.as(name).handle), ReadHeaderTimeout: 20 * time.Second}
+		go func() { log.Fatal(osrv.Serve(ol)) }()
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(g.as(*caller).handle), ReadHeaderTimeout: 20 * time.Second}
 	log.Fatal(srv.Serve(l))
+}
+
+type socketList []string
+
+func (s *socketList) String() string { return strings.Join(*s, ",") }
+func (s *socketList) Set(v string) error {
+	name, path, ok := strings.Cut(v, "=")
+	if !ok || name == "" || path == "" {
+		return errors.New("want NAME=PATH")
+	}
+	*s = append(*s, v)
+	return nil
+}
+
+// as is the same gateway seen from one sandbox's socket.
+func (g *gateway) as(caller string) *gateway {
+	c := *g
+	c.caller = caller
+	return &c
 }
 
 // listenUnix replaces a stale socket and keeps the permissions tight: the
@@ -184,9 +217,10 @@ func (g *gateway) completion(w http.ResponseWriter, r *http.Request, n uint64, s
 	if g.auth != "" {
 		req.Header.Set("Authorization", g.auth)
 	}
+	logJSON("model_call_started", "n", fmt.Sprint(n), "caller", g.caller)
 	resp, err := g.hc.Do(req)
 	if err != nil {
-		logJSON("model_call_failed", "n", fmt.Sprint(n), "error", err.Error(),
+		logJSON("model_call_failed", "n", fmt.Sprint(n), "caller", g.caller, "error", err.Error(),
 			"ms", fmt.Sprint(time.Since(start).Milliseconds()))
 		deny(w, 502, "upstream", "the model did not answer")
 		return
@@ -202,6 +236,7 @@ func (g *gateway) completion(w http.ResponseWriter, r *http.Request, n uint64, s
 
 	fields := []string{
 		"n", fmt.Sprint(n),
+		"caller", g.caller,
 		"path", r.URL.Path,
 		"model_asked_for", asked,
 		"model_used", g.model,
@@ -290,5 +325,7 @@ func logJSON(event string, kv ...string) {
 		fmt.Fprintf(&b, `,%q:%q`, kv[i], kv[i+1])
 	}
 	b.WriteString("}")
-	fmt.Println(b.String())
+	fmt.Fprintln(logOut, b.String())
 }
+
+var logOut io.Writer = os.Stdout

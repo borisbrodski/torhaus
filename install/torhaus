@@ -1219,7 +1219,7 @@ cmd_harness_install() {
 Description=Torhaus gateway: the only way an agent reaches a model
 
 [Service]
-ExecStart=$BIN/torhaus-gateway -socket $HDIR/run/model.sock -upstream $model_url -model $model$auth_arg
+ExecStart=$BIN/torhaus-gateway -socket $HDIR/run/model.sock -socket-for research=$DATA/gateway/research.sock -upstream $model_url -model $model$auth_arg
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
@@ -1405,7 +1405,7 @@ cmd_research_install() {
   cat > "$RDIR/bin/wait-sockets.sh" <<EOF
 #!/bin/bash
 for i in \$(seq 40); do
-  [ -S "$HDIR/run/agents.sock" ] && [ -S "$HDIR/run/model.sock" ] && exit 0
+  [ -S "$HDIR/run/agents.sock" ] && [ -S "$DATA/gateway/research.sock" ] && exit 0
   sleep 1
 done
 echo "the harness sockets are not there" >&2
@@ -1452,7 +1452,7 @@ PartOf=torhaus-harness-proxy.service torhaus-gateway.service
 [Service]
 ExecStartPre=$RDIR/bin/wait-sockets.sh
 ExecStartPre=-/usr/bin/podman rm -f torhaus-research
-ExecStart=/usr/bin/podman run --rm --name torhaus-research --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $RDIR/state/harness.json:$RDIR/state/harness.json:ro -v $RDIR/home:/home/agent -v $RDIR/workspace:/workspace -v $HDIR/run/agents.sock:/run/torhaus/agents.sock -v $HDIR/run/model.sock:/run/torhaus/model.sock -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro$fetch_mount localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $RDIR/state/harness.json -matrix-socket /run/torhaus/agents.sock -model-socket /run/torhaus/model.sock$fetch_arg
+ExecStart=/usr/bin/podman run --rm --name torhaus-research --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $RDIR/state/harness.json:$RDIR/state/harness.json:ro -v $RDIR/home:/home/agent -v $RDIR/workspace:/workspace -v $HDIR/run/agents.sock:/run/torhaus/agents.sock -v $DATA/gateway/research.sock:/run/torhaus/model.sock -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro$fetch_mount localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $RDIR/state/harness.json -matrix-socket /run/torhaus/agents.sock -model-socket /run/torhaus/model.sock$fetch_arg
 ExecStop=/usr/bin/podman stop -t 10 torhaus-research
 Restart=on-failure
 RestartSec=5

@@ -505,10 +505,10 @@ func (p *proxy) agentSend(w http.ResponseWriter, r *http.Request, agent, tok str
 		return
 	}
 	if hit == nil {
-		logJSON("message_passed", "agent", agent, "event_id", out.EventID)
+		logJSON("message_passed", "agent", agent, "event_id", out.EventID, "room", room)
 		return
 	}
-	logJSON("message_held", "agent", agent, "event_id", out.EventID, "rule", hit.ID)
+	logJSON("message_held", "agent", agent, "event_id", out.EventID, "rule", hit.ID, "room", room)
 	go p.announceHold(out.EventID, room, agent, body, hit)
 }
 

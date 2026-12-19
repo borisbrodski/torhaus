@@ -385,6 +385,9 @@ export default function App() {
           <Counter n={counts.certificates ?? 0} label="certificates" />
           <Counter n={counts.revoked ?? 0} label="revoked" tone={counts.revoked ? "bad" : undefined} />
         </div>
+        <a className="look-switch" href="show.html" title="the same installation, drawn for people who are not engineers">
+          SHOW VIEW →
+        </a>
         {watch && (
           <button
             className="stop-all"

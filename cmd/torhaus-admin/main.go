@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -70,6 +71,8 @@ type event struct {
 	Reason string    `json:"reason,omitempty"`
 	Room   string    `json:"room,omitempty"`
 	ID     string    `json:"id,omitempty"`
+	// Source says which hold it was; the show view draws only the harness one.
+	Source string `json:"source,omitempty"`
 }
 
 type snapshot struct {
@@ -80,6 +83,9 @@ type snapshot struct {
 	Events       []event        `json:"events"`
 	Counts       map[string]int `json:"counts"`
 	Actions      string         `json:"actions"` // "login" or "open"
+	// Rooms names the room the two agents share, so a page can tell a held
+	// question to the other agent from a held report to the human.
+	Rooms map[string]string `json:"rooms,omitempty"`
 }
 
 // actionsMode tells the page whether a button asks who is pressing it.
@@ -156,6 +162,20 @@ func main() {
 	mux.HandleFunc(prefix+"/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, collect())
 	})
+	live := newFlow(func() rooms {
+		return rooms{
+			human:  str(readJSON(filepath.Join(hrnsDir, "state", "harness.json"))["room_id"]),
+			agents: str(readJSON(filepath.Join(rschDir, "state", "harness.json"))["room_id"]),
+		}
+	})
+	go live.follow()
+	mux.HandleFunc(prefix+"/api/flow", func(w http.ResponseWriter, r *http.Request) {
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		live.mu.Lock()
+		head := live.seq
+		live.mu.Unlock()
+		writeJSON(w, map[string]any{"head": head, "events": live.after(after)})
+	})
 	mux.HandleFunc(prefix+"/api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "time": time.Now()})
 	})
@@ -201,6 +221,7 @@ func collect() snapshot {
 		Installation: filepath.Base(home),
 		TakenAt:      time.Now(),
 		Actions:      actionsMode,
+		Rooms:        map[string]string{"agents": str(readJSON(filepath.Join(rschDir, "state", "harness.json"))["room_id"])},
 		Counts:       map[string]int{},
 		// Empty, not nil. A nil slice marshals to `null`, and a page that is
 		// handed `null` where it was promised a list stops rendering at the
@@ -382,7 +403,8 @@ func collect() snapshot {
 			}
 			at, _ := time.Parse(time.RFC3339, str(m["at"]))
 			evs = append(evs, ev{at, event{
-				At: at, Kind: state, Who: str(m["sender"]),
+				Source: name,
+				At:     at, Kind: state, Who: str(m["sender"]),
 				Reason: str(m["reason"]), Room: str(m["room_id"]), ID: id,
 				Text: str(m["rule"]),
 			}})

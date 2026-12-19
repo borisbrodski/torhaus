@@ -1,0 +1,133 @@
+/* The show view: the same installation, drawn for someone who is not a
+   technician. Dark, calm, and nothing moves unless something happens. */
+:root {
+  --bg: #03060d; --ink: #dbe7ff; --dim: #6f86ad;
+  --human: #ffcf7a; --gate: #4cc3ff; --fire: #ff8a2a; --judge: #3de0c2;
+  --harness: #a58bff; --research: #f08cff; --lock: #53e3ff; --model: #ff6fae; --web: #7fb2ff;
+  --ok: #4ade80; --held: #ffb020; --bad: #ff4d4d;
+  --font: "Eurostile", "Bank Gothic", "Rajdhani", "Saira", "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #000; color: var(--ink); font-family: var(--font); overflow: hidden; }
+#stage { position: absolute; inset: 0; margin: auto; aspect-ratio: 16 / 9; max-width: 100vw; max-height: 100vh;
+  width: min(100vw, calc(100vh * 16 / 9)); background: radial-gradient(120% 90% at 50% 45%, #0a1426 0%, #050912 55%, #020409 100%); overflow: hidden; }
+#sky, #scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+#scene svg { position: absolute; left: 0; top: 1.5%; width: 100%; height: 88%; }
+#stage::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(100% 100% at 50% 50%, transparent 55%, rgba(0,0,0,.6) 100%),
+    repeating-linear-gradient(0deg, rgba(255,255,255,.018) 0 1px, transparent 1px 3px); }
+
+/* ---- the frame ---- */
+#top { position: absolute; left: 0; right: 0; top: 0; display: flex; justify-content: space-between; align-items: center;
+  padding: 1.1vw 1.6vw; z-index: 3; font-size: clamp(11px, 1.05vw, 20px); letter-spacing: .22em; }
+.brand { color: #8fa9d6; } .brand b { color: #fff; font-weight: 700; }
+.mode { margin-left: 1.2em; padding: .25em .8em; border: 1px solid currentColor; border-radius: 999px; font-size: .78em; color: var(--dim); }
+.mode.live { color: var(--ok); } .mode.live::before { content: "● "; animation: blink 1.6s infinite; }
+.mode.sim { color: var(--held); } .mode.lost { color: var(--bad); }
+.top-right { display: flex; gap: 1.6em; align-items: center; color: var(--dim); }
+.held-count { color: var(--held); border: 1px solid var(--held); padding: .25em .8em; border-radius: 999px; animation: breathe 1.8s infinite; }
+.switch { color: var(--gate); text-decoration: none; border: 1px solid rgba(76,195,255,.4); padding: .35em .9em; border-radius: 6px; }
+.switch:hover { background: rgba(76,195,255,.12); }
+#caption { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; padding: 0 3vw 1.5vw; text-align: center; pointer-events: none;
+  background: linear-gradient(0deg, rgba(2,4,9,.95) 35%, transparent); }
+#line { font-size: clamp(14px, 1.75vw, 34px); line-height: 1.25; color: #fff; min-height: 2.5em; display: flex; align-items: flex-end; justify-content: center;
+  text-shadow: 0 0 18px rgba(120,170,255,.45); }
+#line.tone-held { color: var(--held); text-shadow: 0 0 22px rgba(255,176,32,.5); }
+#line.tone-bad { color: #ff8f8f; } #line.tone-ok { color: #a8f5c2; }
+#line.fresh { animation: rise .5s ease-out; }
+#log { list-style: none; margin: .5vw 0 0; padding: 0; font-size: clamp(9px, .85vw, 16px); color: var(--dim); letter-spacing: .04em; height: 2.6em; overflow: hidden; }
+#log li:nth-child(2) { opacity: .55; } #log li time { color: #40557a; margin-right: .8em; }
+
+/* ---- the scene ---- */
+svg text { font-family: var(--font); text-anchor: middle; }
+.st-title { fill: #eaf2ff; font-size: 21px; letter-spacing: .2em; font-weight: 600; }
+.st-sub { fill: var(--dim); font-size: 14px; letter-spacing: .08em; }
+.perimeter rect { fill: rgba(40,80,160,.035); stroke: #2c5fb8; stroke-width: 2; stroke-dasharray: 2 14; stroke-linecap: round; animation: march 60s linear infinite; }
+.perimeter text { fill: #35598f; font-size: 13px; letter-spacing: .34em; }
+.conduit { fill: none; stroke: #1b2d4d; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+.conduit-flow { fill: none; stroke: #6fa8ff; stroke-width: 2; stroke-dasharray: 3 15; stroke-linecap: round; stroke-linejoin: round; opacity: .12; }
+.conduit-flow.on { opacity: .95; stroke-width: 3; animation: flow .7s linear infinite; filter: url(#glow); }
+.conduit-flow.on.back { animation-direction: reverse; }
+.station { transition: opacity .6s, filter .6s; }
+.station.is-down { filter: grayscale(1) brightness(.45); }
+.station.is-down .st-sub { fill: var(--bad); }
+
+.op-aura { fill: var(--human); opacity: .12; } .op-ring { fill: #0b0f18; stroke: var(--human); stroke-width: 3; }
+.op-ring.thin { fill: none; stroke-width: 1; stroke-dasharray: 3 9; animation: spin 40s linear infinite; transform-box: fill-box; transform-origin: center; }
+.op-body { fill: var(--human); } .op-set { fill: none; stroke: #fff3d6; stroke-width: 3; } .op-ear { fill: #fff3d6; }
+
+.gate-aura { fill: var(--gate); opacity: .1; } .gate-frame { stroke: var(--gate); stroke-width: 2.5; }
+.gate-opening { fill: #04101c; } .gate-bars line { stroke: rgba(76,195,255,.35); stroke-width: 3; }
+.gate-scan { fill: var(--gate); filter: url(#glow); animation: scan 3.4s ease-in-out infinite; }
+
+.wall-aura { fill: var(--fire); opacity: .16; animation: breathe 3s ease-in-out infinite; }
+.tongue { transform-box: fill-box; transform-origin: 50% 100%; animation: flicker 1s ease-in-out infinite alternate; }
+.flames.back { opacity: .95; } .flames.front { opacity: .8; mix-blend-mode: screen; }
+#st-wall.flare .wall-aura { opacity: .5; } #st-wall.flare .flames { filter: url(#heat) brightness(1.5); transform-box: fill-box; }
+.scan-ring { stroke: var(--fire); transform-box: fill-box; transform-origin: center; animation: spin 14s linear infinite; }
+.scan-core { fill: rgba(255,138,42,.12); } .shield { fill: none; stroke: #ffd9a8; stroke-width: 2.5; stroke-linejoin: round; }
+#st-wall.scanning .scan-ring { animation-duration: 1s; stroke: #fff; }
+#st-wall.v-ok .scan-ring, #st-wall.v-ok .shield { stroke: var(--ok); } #st-wall.v-ok .scan-core { fill: rgba(74,222,128,.35); }
+#st-wall.v-held .scan-ring, #st-wall.v-held .shield { stroke: var(--held); } #st-wall.v-held .scan-core { fill: rgba(255,176,32,.4); }
+#st-wall.v-bad .scan-ring, #st-wall.v-bad .shield { stroke: var(--bad); } #st-wall.v-bad .scan-core { fill: rgba(255,77,77,.45); }
+.verdict { font-size: 24px; letter-spacing: .24em; font-weight: 700; fill: #fff; opacity: 0; transition: opacity .25s; filter: url(#glow); }
+.verdict.small { font-size: 17px; } .verdict.show { opacity: 1; }
+.verdict.t-ok { fill: var(--ok); } .verdict.t-held { fill: var(--held); } .verdict.t-bad { fill: var(--bad); } .verdict.t-judge { fill: var(--judge); }
+
+.judge-aura { fill: var(--judge); opacity: .1; } .judge-gem { fill: #06201d; stroke: var(--judge); stroke-width: 2.5; }
+.judge-facet { fill: none; stroke: var(--judge); stroke-width: 1.2; opacity: .6; }
+#st-judge.busy .judge-gem { fill: #0f5a4f; animation: breathe .7s infinite; } #st-judge.busy .judge-aura { opacity: .4; }
+.radar { fill: #06101c; stroke: #5d86c9; stroke-width: 2; } .radar.thin { fill: none; stroke-width: 1; opacity: .5; }
+.sweep { fill: #7fb2ff; opacity: .4; transform-origin: 0 0; animation: spin 5s linear infinite; }
+
+.cell { --c: var(--harness); } #st-research { --c: var(--research); }
+.cell-aura { fill: var(--c); opacity: .07; transition: opacity .6s; } .cell-shell { fill: #0a0e1a; stroke: var(--c); stroke-width: 3; }
+.orbit { fill: none; stroke: var(--c); stroke-width: 1.5; opacity: .22; stroke-dasharray: 4 10; }
+.orbits { transform-box: fill-box; transform-origin: center; animation: spin 50s linear infinite; }
+.r-head, .r-body { fill: #141a2e; stroke: var(--c); stroke-width: 2.5; } .r-visor { fill: #05070d; }
+.r-eye, .r-antenna { fill: var(--c); } .r-line { stroke: var(--c); stroke-width: 2.5; stroke-linecap: round; fill: none; }
+.lens circle { fill: rgba(240,140,255,.15); stroke: var(--c); stroke-width: 3; } .lens line { stroke: var(--c); stroke-width: 4; stroke-linecap: round; }
+.robot { opacity: .5; transition: opacity .6s; } .r-eye { animation: breathe 4s ease-in-out infinite; }
+.chip rect { fill: #0a0e1a; stroke: var(--dim); stroke-width: 1.5; } .chip text { fill: var(--dim); font-size: 14px; letter-spacing: .24em; }
+.cell.working .cell-aura { opacity: .34; animation: breathe 1.3s ease-in-out infinite; }
+.cell.working .robot { opacity: 1; } .cell.working .orbits { animation-duration: 3.2s; } .cell.working .orbit { opacity: .9; stroke-dasharray: 60 40; }
+.cell.working .r-eye, .cell.working .r-antenna { filter: url(#glow); animation: blink .5s infinite alternate; }
+.cell.working .chip rect { stroke: var(--c); fill: color-mix(in srgb, var(--c) 22%, #0a0e1a); } .cell.working .chip text { fill: #fff; }
+.cell.stopped .cell-shell { stroke: var(--bad); stroke-dasharray: 10 8; } .cell.stopped .robot { opacity: .2; }
+.cell.stopped .chip rect { stroke: var(--bad); } .cell.stopped .chip text { fill: var(--bad); }
+
+.lock-aura { fill: var(--lock); opacity: .06; transition: opacity .3s; } .lock-frame { stroke: var(--lock); stroke-width: 2; }
+.lock-door { fill: #071420; stroke: var(--lock); stroke-width: 3; }
+.lock-wheel { transform-box: fill-box; transform-origin: center; transition: transform 1.1s cubic-bezier(.4,0,.2,1); }
+.lock-wheel line { stroke: var(--lock); stroke-width: 5; stroke-linecap: round; } .lock-wheel circle { fill: var(--lock); }
+.lock.open .lock-aura { opacity: .4; } .lock.open .lock-wheel { transform: rotate(180deg); } .lock.open .lock-door { fill: #0e3550; }
+.lock.deny .lock-door { stroke: var(--bad); fill: #3a0d12; } .lock.deny .lock-wheel line { stroke: var(--bad); } .lock.deny .lock-aura { fill: var(--bad); opacity: .45; }
+
+.mind-aura { fill: var(--model); opacity: .09; transition: opacity .5s; } .mind-shell { fill: #1a0a16; stroke: var(--model); stroke-width: 2.5; }
+.synapses line { stroke: var(--model); stroke-width: 1.5; opacity: .3; } .neurons circle { fill: var(--model); opacity: .55; }
+#st-model.busy .mind-aura { opacity: .45; animation: breathe 1s infinite; }
+#st-model.busy .synapses line { animation: spark 1.1s linear infinite; } #st-model.busy .neurons circle { animation: blink .8s infinite alternate; filter: url(#glow); }
+.web-aura { fill: var(--web); opacity: .08; transition: opacity .4s; } .globe-shell { fill: #07101f; stroke: var(--web); stroke-width: 2.5; }
+.globe-lines * { fill: none; stroke: var(--web); stroke-width: 1.2; opacity: .5; }
+.meridian { transform-box: fill-box; transform-origin: center; } .m1 { animation: turn 9s linear infinite; } .m2 { animation: turn 9s linear infinite -4.5s; }
+#st-web.busy .web-aura { opacity: .5; } #st-web.busy .globe-lines * { opacity: 1; }
+
+.bay-title { fill: var(--held); font-size: 12px; letter-spacing: .26em; text-anchor: start; opacity: 0; transition: opacity .4s; }
+#bay.has .bay-title { opacity: .9; }
+.packet .orb { filter: url(#glow); } .packet .halo { opacity: .35; }
+.packet text { font-size: 15px; letter-spacing: .16em; font-weight: 700; fill: #fff; paint-order: stroke; stroke: #03060d; stroke-width: 5px; }
+.packet.parked { animation: breathe 1.4s ease-in-out infinite; }
+.packet.burn .orb { animation: burn .9s ease-out forwards; transform-box: fill-box; transform-origin: center; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes march { to { stroke-dashoffset: -640; } }
+@keyframes flow { to { stroke-dashoffset: -18; } }
+@keyframes blink { from { opacity: 1; } to { opacity: .35; } }
+@keyframes breathe { 50% { opacity: .55; } }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes scan { 0%, 100% { transform: translateY(-70px); opacity: .9; } 50% { transform: translateY(105px); opacity: .5; } }
+@keyframes flicker { 0% { transform: scale(1, .82) skewX(-5deg); } 50% { transform: scale(.9, 1.08) skewX(4deg); } 100% { transform: scale(1.06, .9) skewX(-2deg); } }
+@keyframes spark { 0%, 100% { opacity: .25; } 50% { opacity: 1; stroke-width: 2.5; } }
+@keyframes turn { 0% { transform: scaleX(1); } 50% { transform: scaleX(.05); } 100% { transform: scaleX(1); } }
+@keyframes burn { 0% { transform: scale(1); } 40% { transform: scale(3.2); opacity: 1; } 100% { transform: scale(5); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .tongue, .sweep, .gate-scan, .meridian, .perimeter rect { animation: none; } }
