@@ -313,6 +313,10 @@ gateway_pins() {
   if [ -f "$unit" ]; then
     sed -i -E '/^ExecStart=/s/ -questions [^ ]+//g' "$unit"
     [ -n "$look" ] && sed -i "/^ExecStart=/s/\$/ -questions $look/" "$unit"
+    # How many rejected messages in an hour stop an agent. Empty: 5.
+    look="$( . "$CONF/config.env"; echo "${TORHAUS_REJECT_LIMIT:-}")"
+    sed -i -E '/^ExecStart=/s/ -reject-limit [^ ]+//g' "$unit"
+    [ -n "$look" ] && sed -i "/^ExecStart=/s/\$/ -reject-limit $look/" "$unit"
   fi
   # How many searches and pages the research agent may ask for in one task.
   unit="$UNITS/torhaus-research.service"
@@ -335,6 +339,9 @@ cmd_demo() { # torhaus demo musicians
   conf_set TORHAUS_MODEL_TEMPERATURE 0.3
   conf_set TORHAUS_RESEARCH_LOOKUPS 8
   conf_set TORHAUS_AGENT_QUESTIONS 1
+  # Each plot has one rejection in it. At the usual five an hour, the rehearsals
+  # before a presentation would stop the agent in the middle of it.
+  conf_set TORHAUS_REJECT_LIMIT 50
   conf_set TORHAUS_MODEL_MAX_ANSWER 3000
   gateway_pins
   sysd daemon-reload
@@ -349,6 +356,7 @@ cmd_demo() { # torhaus demo musicians
   done
   sysd start torhaus-harness.service torhaus-research.service
   ok "the agents' model thinks briefly before each step (TORHAUS_MODEL_THINKING_BUDGET in $CONF/config.env)"
+  warn "for rehearsals an agent is stopped after 50 rejected messages an hour, not 5 (TORHAUS_REJECT_LIMIT)"
   ok "files for the agent: $(cd "$REPO/demo/musicians" && echo *.md)"
   say "  The two tasks to send it: $REPO/demo/musicians/plot1.txt and plot2.txt"
 }

@@ -103,7 +103,7 @@ async function requests(box) {
     const li = h("li", `msg req ${f.refused || f.status >= 400 ? "o-rejected" : "o-passed"}`);
     const head = h("div", "msg-head");
     head.append(h("b", "", f.site || f.url), h("span", "", f.refused || f.status >= 400 ? sheet.statusWords(f) : ""), h("time", "", new Date(f.time).toLocaleTimeString(locale())));
-    li.append(head, h("div", "msg-text", f.summary));
+    li.append(head, h("div", "msg-text", sheet.lookedFor(f.summary)));
     li.onclick = () => sheet.webRequest(f.id);
     ul.append(li);
   }

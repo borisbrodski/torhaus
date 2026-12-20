@@ -20,7 +20,7 @@ get() { as_user "$CURL '$ADM/$1'"; }
 wait_for() { as_user "$X i=0; while [ \$i -lt 40 ]; do o=\$($1 2>/dev/null); echo \"\$o\" | grep -q '$2' && break; sleep 1; i=\$((i+1)); done; echo \"\$o\""; }
 
 # Scenario 100 ends with both agents stopped.
-as_user "$X ./install/torhaus agent start harness; ./install/torhaus agent start research" >/dev/null 2>&1
+as_user "$X ./install/torhaus agent start hermes; ./install/torhaus agent start research" >/dev/null 2>&1
 out="$(wait_for "systemctl --user is-active torhaus-harness torhaus-research | sort -u | tr -d '\n'" '^active$')"
 assert_contains "both agents run again" "$out" "active"
 
@@ -93,9 +93,21 @@ assert_contains "the agent's page counts its calls" "$out" '"calls"'
 assert_contains "and the messages a human rejected" "$out" '"rejected"'
 assert_contains "and how long a context the model takes" "$out" '"context_length"'
 assert_contains "what the gateways wrote down is for its owner only" \
-  "$(as_user "find ~/.local/share/torhaus -path '*record*' -type f -perm /077 | wc -l")" "0"
+  "$(as_user "find ~/.local/share/torhaus -path '*/torhaus/record/*' -type f -perm /077 | wc -l")" "0"
 
 as_user "./install/torhaus constitution use en" >/dev/null
 as_user "$X ./install/torhaus admin actions login" >/dev/null 2>&1
 
 scenario_result
+
+head1 "the demo's settings reach the services"
+# 2026-12-20: five rehearsals within an hour, one rejection each, and the
+# firewall stopped the agent in the middle of the plot.
+P="systemctl --user cat torhaus-harness-proxy.service"
+assert_missing "before the demo the usual limit of rejections holds" "$(as_user "$X $P")" "reject-limit"
+out="$(as_user "$X ./install/torhaus demo musicians 2>&1")"
+assert_contains "the demo says that it raises the limit" "$out" "TORHAUS_REJECT_LIMIT"
+assert_contains "the firewall runs with it" "$(as_user "$X $P")" "-reject-limit 50"
+assert_contains "and with one question per task" "$(as_user "$X $P")" "-questions 1"
+out="$(wait_for "systemctl --user is-active torhaus-harness torhaus-research torhaus-harness-proxy | sort -u | tr -d '\n'" '^active$')"
+assert_contains "everything runs again afterwards" "$out" "active"

@@ -46,7 +46,7 @@ export const DE = {
   "the engineer's view of the same installation": "dieselbe Installation, für Techniker gezeichnet",
   "the same installation, drawn for people who are not engineers": "dieselbe Installation, für Nicht-Techniker gezeichnet",
   "Waiting for something to happen.": "Es ist ruhig. Sobald etwas geschieht, steht es hier.",
-  "{n} HELD FOR A HUMAN": "{n} WARTEN AUF FREIGABE", "HELD FOR A HUMAN": "WARTET AUF FREIGABE",
+  "1 HELD FOR A HUMAN": "1 WARTET AUF FREIGABE", "{n} HELD FOR A HUMAN": "{n} WARTEN AUF FREIGABE", "HELD FOR A HUMAN": "WARTET AUF FREIGABE",
   "TORHAUS PERIMETER": "TORHAUS-GELÄNDE", "close": "schließen",
 
   // the picture
@@ -57,6 +57,7 @@ export const DE = {
   "asks the trusted AI: does this keep the constitution?": "fragt die vertraute KI: Hält das die Verfassung ein?",
   "THE AGENT": "DER AGENT", "sealed cell · no network": "geschlossene Zelle · kein Netz",
   "RESEARCH AGENT": "RECHERCHE-AGENT", "sealed cell · holds no private data": "geschlossene Zelle · keine privaten Daten",
+  "AIRLOCK TO THE AI": "SCHLEUSE ZUR KI", "AIRLOCK TO THE WEB": "SCHLEUSE ZUM WEB", "search: {q}": "Suche: {q}", "start page": "Startseite",
   "AIRLOCK": "SCHLEUSE", "one model · every call logged": "ein Modell · jeder Aufruf notiert", "listed sites · read only": "gelistete Seiten · nur lesen",
   "AGENT AI": "AGENTEN-KI", "the agents think here": "hier denken die Agenten", "TRUSTED AI": "VERTRAUTE KI", "reads only what a human wrote": "liest, was ein Mensch schrieb",
   "checks messages, decides nothing": "prüft Nachrichten, entscheidet nichts",
@@ -118,7 +119,7 @@ export const DE = {
   "It may send again, and its cell is started. Do this only if you know why it was stopped.": "Er darf wieder senden, und seine Zelle wird gestartet. Nur tun, wenn klar ist, warum er gestoppt wurde.",
   "The part is stopped and the watchman keeps it stopped. What depends on it stops working.": "Das Teil wird gestoppt, und der Wächter hält es gestoppt. Was davon abhängt, arbeitet nicht mehr.",
   "The part is started, and the watchman keeps it running again.": "Das Teil wird gestartet, und der Wächter hält es wieder am Laufen.",
-  "NOT INSTALLED": "NICHT INSTALLIERT", "ANSWERS": "ANTWORTET", "DOES NOT ANSWER": "ANTWORTET NICHT", "STOPPED BY A HUMAN": "VOM MENSCHEN GESTOPPT", "DOWN": "AUSGEFALLEN", "RUNNING": "LÄUFT",
+  "NOT INSTALLED": "NICHT INSTALLIERT", "ANSWERS": "ANTWORTET", "DOES NOT ANSWER": "ANTWORTET NICHT", "DOWN": "AUSGEFALLEN", "RUNNING": "LÄUFT",
   "waiting for a human now": "warten jetzt auf einen Menschen", "approved so far": "bisher freigegeben", "rejected so far": "bisher abgelehnt",
   "in an engineer's words": "in Technikersprache", "working since": "arbeitet seit", "idle since": "bereit seit", "part": "Teil",
   "START THIS AGENT AGAIN": "AGENTEN WIEDER STARTEN", "STOP THIS AGENT": "AGENTEN STOPPEN", "STOP THIS PART": "TEIL STOPPEN", "RUN THIS PART AGAIN": "TEIL WIEDER STARTEN",

@@ -3,9 +3,8 @@
 #
 # Until 2026-12-17 nothing watched an installation. A homeserver that did not
 # come back after a reboot went unseen for two days, and an agent a human had
-# stopped could not be started again. This scenario runs after 100, so both
-# agents arrive here stopped: the research agent by a human's skull, the
-# harness by five rejections. Starting them again is part of the test.
+# stopped could not be started again. The scenario stops both agents itself and
+# starts them again; what 100 and 105 left behind does not matter.
 . "$(dirname "$0")/../lib.sh"
 
 M="/home/$TEST_USER/torhaus-demo"
@@ -45,6 +44,9 @@ assert_contains "and it runs again when told to" "$(wait_for torhaus-demo-bot-a.
 
 head1 "a stopped agent is started again"
 SAY_H="$X podman exec -e TORHAUS_SAY_WAIT=0 torhaus-harness /home/agent/bin/torhaus-say"
+# Its voice only, the way the firewall stops an agent after too many rejections:
+# the sandbox goes on running.
+as_user "curl -sS -m 10 -X POST --unix-socket $W/proxy-harness.sock http://p/agents/hermes/stop" >/dev/null
 out="$(as_user "$SAY_H 'still stopped' 2>&1")"
 assert_missing  "the harness arrives here stopped" "$out" "posted"
 out="$(as_user "$X ./install/torhaus agent start hermes 2>&1")"
@@ -66,6 +68,7 @@ as_user "$X ./install/torhaus agent start hermes" >/dev/null 2>&1
 assert_contains "started again, the sandbox is up" "$(wait_for torhaus-harness.service active 40)" "active"
 
 head1 "the admin view acts only for a human who logs in"
+as_user "$X ./install/torhaus agent stop research" >/dev/null 2>&1
 eval "$(as_user "grep -E '^PORT_ADMIN' ~/.config/torhaus/ports.env | sed 's/ *#.*//'")"
 CA="/home/$TEST_USER/.local/share/torhaus/ca"
 PW="$(as_user "cat ~/.config/torhaus/human-password.txt")"

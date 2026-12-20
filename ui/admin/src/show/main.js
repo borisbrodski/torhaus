@@ -124,7 +124,7 @@ function repark() {
   $("bay").classList.toggle("has", parked.size > 0);
   const h = $("held");
   h.hidden = parked.size === 0;
-  h.textContent = tr("{n} HELD FOR A HUMAN", { n: parked.size });
+  h.textContent = parked.size === 1 ? tr("1 HELD FOR A HUMAN") : tr("{n} HELD FOR A HUMAN", { n: parked.size });
 }
 function place(g, x, y) {
   g.querySelector(".head").setAttribute("transform", `translate(${x} ${y})`);
@@ -310,7 +310,7 @@ function caption(ev) {
   line.textContent = text;
   line.dataset.real = "1";
   line.dataset.ms = Date.now();
-  line.dataset.at = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  line.dataset.at = new Date().toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const t = tone(ev);
   line.className = `fresh ${["held", "bad", "ok"].includes(t) ? "tone-" + t : ""}`;
   void line.offsetWidth;

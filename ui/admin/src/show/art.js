@@ -131,7 +131,7 @@ function mind(name, k, trust, title, sub) {
   const mark = trust === "trusted"
     ? `<path d="M-7 -8 L0 -11 L7 -8 V0 C7 5 3 8 0 10 C-3 8 -7 5 -7 0 Z"/><path d="M-3 0 L-1 3 L4 -3" class="tick"/>`
     : `<path d="M0 -10 L10 8 H-10 Z"/><path d="M0 -3 V3 M0 6 V6.5" class="tick"/>`;
-  const w = trust === "trusted" ? 132 : 158;
+  const w = 50 + 12.6 * t(trust.toUpperCase()).length; // the German word is longer
   return at(
     name,
     `<circle class="mind-aura" r="${r + 18}" filter="url(#glow-big)"/>

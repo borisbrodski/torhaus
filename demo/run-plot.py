@@ -95,6 +95,9 @@ def main():
                 h.s["room"] = tasks
                 decided.append((ev, key, m["rule"]))
                 note("MENSCH", key)
+        if (load(os.path.join(HARNESS, "proxy.json"), {}) or {}).get("stopped", {}).get(harness["user_id"]):
+            note("FIREWALL", "the agent is stopped; start it with: ./install/torhaus agent start hermes")
+            break
         idle = load(os.path.join(HOME, "torhaus-harness/home/.torhaus/activity.json"), {"busy": True})
         if not idle["busy"] and final and time.time() - start > 20:
             time.sleep(2)

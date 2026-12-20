@@ -1131,7 +1131,8 @@ func (p *proxy) finishReject(h *heldMsg, sender, humanText string) {
 	if tooMany {
 		logJSON("agent_stopped", "agent", agent, "by", "torhaus", "reason", "rejections within an hour", "limit", p.rejectLimit)
 		defer func() {
-			text := fmt.Sprintf("💀 Stopped %s: %d of its messages were rejected within an hour. It cannot send until a human starts it again.", agent, p.rejectLimit)
+			text := fmt.Sprintf(p.in("💀 Stopped %s: %d of its messages were rejected within an hour. It cannot send until a human starts it again.",
+				"💀 %s gestoppt: %d seiner Nachrichten wurden innerhalb einer Stunde abgelehnt. Er sendet nichts, bis ein Mensch ihn wieder startet."), agent, p.rejectLimit)
 			p.sayInRoom(roomID, text)
 			p.report(approval, text)
 		}()

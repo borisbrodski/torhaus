@@ -329,6 +329,8 @@ func (s *service) save() { // the caller holds s.mu
 	_ = os.WriteFile(filepath.Join(s.dir, "watch.json"), b, 0o600)
 }
 
+var errNotOurs = errors.New("the homeserver does not let us into this room")
+
 // tellRoom posts into a Matrix room for the installation's humans. Agents are
 // not members and are never invited. When Matrix is down this fails quietly:
 // the record and the admin view still have the event.
@@ -357,6 +359,9 @@ func (s *service) tellRoom(e event) {
 			return err
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode == 403 || resp.StatusCode == 404 {
+			return errNotOurs
+		}
 		if resp.StatusCode != 200 {
 			return errors.New(resp.Status)
 		}
@@ -365,10 +370,17 @@ func (s *service) tellRoom(e event) {
 		}
 		return nil
 	}
+	mark := map[string]string{"alarm": "🔴", "warn": "🟠", "ok": "🟢", "info": "⚪"}[e.Level]
+	post := func(room string) error {
+		return call("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(room)+"/send/m.room.message/w"+strconv.FormatInt(time.Now().UnixNano(), 36),
+			map[string]any{"msgtype": "m.text", "body": mark + " " + e.Text}, nil)
+	}
 	s.mu.Lock()
 	room := s.room
 	s.mu.Unlock()
-	if room == "" {
+	// A homeserver that was installed again does not know the room of the old
+	// one. Then, and only then, a new one is made.
+	if room == "" || errors.Is(post(room), errNotOurs) {
 		var res struct {
 			RoomID string `json:"room_id"`
 		}
@@ -384,10 +396,8 @@ func (s *service) tellRoom(e event) {
 		s.room = room
 		s.save()
 		s.mu.Unlock()
+		_ = post(room)
 	}
-	mark := map[string]string{"alarm": "🔴", "warn": "🟠", "ok": "🟢", "info": "⚪"}[e.Level]
-	_ = call("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(room)+"/send/m.room.message/w"+strconv.FormatInt(time.Now().UnixNano(), 36),
-		map[string]any{"msgtype": "m.text", "body": mark + " " + e.Text}, nil)
 }
 
 // ---- acting ----------------------------------------------------------------

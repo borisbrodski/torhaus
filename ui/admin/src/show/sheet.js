@@ -126,6 +126,9 @@ export function statusWords(f) {
   return t(f.status < 500 ? "the site refused" : "the site had an error");
 }
 
+// The service names a search in English; the site's own words stay as they are.
+export const lookedFor = (s) => (s.startsWith("search: ") ? t("search: {q}", { q: s.slice(8) }) : t(s));
+
 const size = (n) => (n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " kB");
 
 function facts(pairs) {
@@ -139,7 +142,7 @@ export function webRequest(id) {
     const f = d.request;
     const ask = h("section"), got = h("section"), short = h("section", "ai");
     ask.append(h("h3", "", t("WHAT THE AGENT ASKED")));
-    ask.append(facts([["site", f.site], ["looked for", f.summary], ["address", f.url], ["time", day(f.time)], ["sent with the request", t("only the address, nothing else")]]));
+    ask.append(facts([["site", f.site], ["looked for", lookedFor(f.summary)], ["address", f.url], ["time", day(f.time)], ["sent with the request", t("only the address, nothing else")]]));
     got.append(h("h3", "", t("WHAT CAME BACK")));
     if (f.refused) got.append(h("p", "err", t("Nothing was fetched: {why}.", { why: t(f.refused) })));
     else {

@@ -76,7 +76,7 @@ test("a block that is clicked says what it is, how it is, and what can be done",
   assert.ok(a.text.length > 40);
 
   const r = describe("research", SNAP);
-  assert.equal(r.state.word, "STOPPED BY A HUMAN");
+  assert.equal(r.state.word, "STOPPED");
   assert.deepEqual(r.actions.map((x) => [x.kind, x.name, x.verb]), [["agents", "research", "start"]]);
 
   const w = describe("wall", SNAP);

@@ -1,4 +1,4 @@
-import { t } from "../i18n.js";
+import { t, locale } from "../i18n.js";
 
 // What an event means for the picture, kept apart from the drawing so it can
 // be tested: where a packet travels, what colour it has, and the one plain
@@ -200,7 +200,7 @@ export function describe(station, snap) {
   const outside = station === "human" || station === "web";
   if (out.trust) out.state = node.state === "up" ? { word: t("ANSWERS"), tone: "ok" } : node.state === "down" ? { word: t("DOES NOT ANSWER"), tone: "bad" } : { word: "", tone: "" };
   else if (outside) out.state = { word: "", tone: "" };
-  else if (node.state === "halted") out.state = { word: t("STOPPED BY A HUMAN"), tone: "bad" };
+  else if (node.state === "halted") out.state = { word: t("STOPPED"), tone: "bad" };
   else if (node.state !== "up") out.state = { word: t("DOWN"), tone: "bad" };
   else if (node.agent) out.state = node.activity === "busy" ? { word: t("WORKING"), tone: "ok" } : { word: t("STANDBY"), tone: "dim" };
   else out.state = { word: t("RUNNING"), tone: "ok" };
@@ -210,8 +210,8 @@ export function describe(station, snap) {
     out.facts.push([t("waiting for a human now"), String(c.held ?? 0)], [t("approved so far"), String(c.approved ?? 0)], [t("rejected so far"), String(c.rejected ?? 0)]);
   }
   if (node.detail) out.facts.push([t("in an engineer's words"), t(node.detail)]);
-  for (const [k, v] of Object.entries(node.facts ?? {})) if (v) out.facts.push([t(k), t(v)]);
-  if (node.since && node.activity) out.facts.push([t(node.activity === "busy" ? "working since" : "idle since"), new Date(node.since).toLocaleTimeString()]);
+  for (const [k, v] of Object.entries(node.facts ?? {})) if (v) out.facts.push([t(k), /^\d+ tokens$/.test(v) ? t("{n} tokens", { n: parseInt(v, 10).toLocaleString(locale()) }) : t(v)]);
+  if (node.since && node.activity) out.facts.push([t(node.activity === "busy" ? "working since" : "idle since"), new Date(node.since).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })]);
   if (node.unit) out.facts.push([t("part"), node.unit]);
 
   const label = t(title);

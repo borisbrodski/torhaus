@@ -58,7 +58,7 @@ svg text { font-family: var(--font); text-anchor: middle; }
 
 /* ---- the panel of the block that was clicked ---- */
 #panel { position: absolute; top: 7%; bottom: 15%; width: 25%; z-index: 4; display: flex; flex-direction: column; gap: .8vw;
-  padding: 1.2vw 1.3vw; background: rgba(5,10,20,.93); border: 1px solid rgba(76,195,255,.45); border-radius: 10px;
+  padding: 1.2vw 1.3vw; background: rgba(5,10,20,.985); border: 1px solid rgba(76,195,255,.45); border-radius: 10px;
   box-shadow: 0 0 40px rgba(40,120,255,.25), inset 0 0 30px rgba(40,120,255,.06); font-size: clamp(10px, .82vw, 16px); overflow-y: auto; animation: rise .25s ease-out; }
 #panel[hidden] { display: none; } #panel.left { left: 1.2%; } #panel.right { right: 1.2%; }
 #panel h2 { margin: 0; font-size: 1.55em; letter-spacing: .2em; color: #fff; font-weight: 600; padding-right: 2em; }
