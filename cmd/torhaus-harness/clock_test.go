@@ -225,3 +225,24 @@ func TestTheLanguageStandsAtTheEndOfTheBriefing(t *testing.T) {
 		t.Errorf("%q", b[len(b)-120:])
 	}
 }
+
+// Seen 2026-12-20: both agents took the numbered statements for their own to
+// apply. The research agent refused a question a human had released, and the
+// first agent left out what the human had told it to pass on.
+func TestTheBriefingSaysWhoAppliesTheNumberedStatements(t *testing.T) {
+	law := &fakeProxy{text: "1. Names stay here."}
+	r := harnessWith(t, law, "", time.Second)
+	r.st.Role = "research"
+	if b := r.briefing("Which hotels?"); !strings.Contains(b, "has already passed this check or was released by a human") {
+		t.Errorf("the research agent is not told that a question it sees was let through:\n%s", b)
+	}
+	a := harnessWith(t, law, "", time.Second)
+	a.st.PeerRoomID = "!peer"
+	b := a.briefing("Ask for hotels.")
+	if strings.Contains(b, "already passed this check") {
+		t.Error("the first agent is told something that is only true of the other")
+	}
+	if !strings.Contains(b, "put nothing private") || !strings.Contains(b, "unless the human's task tells you to pass it on") {
+		t.Errorf("what to do with private details is not clear:\n%s", b)
+	}
+}

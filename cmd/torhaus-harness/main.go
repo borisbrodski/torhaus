@@ -585,7 +585,8 @@ func (h *harness) briefing(task string) string {
 				"  `"+ask+" \"question\"` posts the question into the room you share and prints the answer.",
 				"  When no answer comes in time, `"+ask+" --wait` listens again without asking again.",
 				"  It may be able to look things up on the web, which you cannot.",
-				"  Whatever you tell it can leave this machine: put nothing private from this workspace into a question.",
+				"  Whatever you tell it can leave this machine: put nothing private from this workspace into a question,",
+				"  unless the human's task tells you to pass it on. Then send it as you were told: the check holds the message, and a human decides.",
 			)
 		}
 	}
@@ -604,6 +605,10 @@ func (h *harness) briefing(task string) string {
 		if text != "" {
 			lines = append(lines, "", partConstitution,
 				"It applies to you and to the other agent. A message that breaks a numbered statement is held until a human decides.", "", text)
+			if h.st.Role == "research" {
+				// True of every question it sees: the proxy delivers no other.
+				lines = append(lines, "", "The numbered statements are checked outside, before a message reaches you. The question below has already passed this check or was released by a human. Do not check it again and do not ask for a release: answer it.")
+			}
 		}
 		if prompt != "" {
 			lines = append(lines, "", partPrompt, prompt)
@@ -860,6 +865,10 @@ else:
             sys.exit(1)
         if text in before:
             print("Not posted. This line is already in the room. If your work is done, end it and answer with the full result.")
+            sys.exit(1)
+        if len(before) >= 3:
+            print("Not posted. Three lines about your progress are enough for one task. If you have what you need, stop using commands. "
+                  "Write the complete result now, as your last message, with every fact and text the task asked for.")
             sys.exit(1)
         try:
             with open(said, "a") as f:

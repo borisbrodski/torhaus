@@ -164,6 +164,11 @@ func TestTheSayCommandTakesShortLinesOnceAndNoReports(t *testing.T) {
 		{"Ich frage die Recherche.", "TORHAUS_ROOM=!o:t", "already in the room", 1},
 		{strings.Repeat("Reisezettel ", 60), "TORHAUS_ROOM=!o:t", "your last message", 1},
 		{"Ich frage die Recherche.", "TORHAUS_ROOM=", "posted", 2},
+		// Seen 2026-12-20: thirteen lines that announced an answer, and a model
+		// that lost the answer over them. Three lines a task, then the result.
+		{"Die Antwort ist da.", "TORHAUS_ROOM=!o:t", "posted", 3},
+		{"Ich schreibe den Bericht.", "TORHAUS_ROOM=!o:t", "posted", 4},
+		{"Gleich fertig.", "TORHAUS_ROOM=!o:t", "Write the complete result now", 4},
 	} {
 		if out := say(c.text, c.env); !strings.Contains(out, c.want) || sent.Load() != c.sent {
 			t.Fatalf("%d: sent %d: %s", i, sent.Load(), out)
