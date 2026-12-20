@@ -6,6 +6,8 @@
 <title>Torhaus — a house for agents you cannot trust</title>
 <meta name="description" content="Torhaus runs AI agent harnesses in Firecracker microVMs behind a gateway that is the only way out. Built on the assumption that the model itself is the attacker.">
 <link rel="canonical" href="https://torhaus.openbrod.org/">
+<link rel="alternate" hreflang="en" href="https://torhaus.openbrod.org/">
+<link rel="alternate" hreflang="de" href="https://torhaus.openbrod.org/de.html">
 <link rel="icon" href="assets/img/favicon-32.png" sizes="32x32">
 <link rel="icon" href="assets/img/icon-512.png" sizes="512x512">
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
@@ -31,10 +33,12 @@
     <nav class="nav-links">
       <a href="#premise">Premise</a>
       <a href="#how">How it works</a>
+      <a href="#see">See it</a>
       <a href="#prototype">Prototype</a>
       <a href="#rules">Rules</a>
       <a href="#roadmap">Roadmap</a>
     </nav>
+    <span class="langs"><a href="de.html" lang="de" hreflang="de">DE</a><a class="on" href="./" aria-current="true">EN</a></span>
     <a class="btn btn-ghost ghost" href="https://github.com/borisbrodski/torhaus" rel="noopener">
       <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
       GitHub
@@ -251,6 +255,37 @@
   </div>
 </section>
 
+<!-- ======================= see it ======================= -->
+<section id="see">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">See it</p>
+      <h2>Watch a message being stopped</h2>
+      <p class="lead">
+        The admin page draws the installation as it works. These pictures show a test installation with
+        invented data: an agency asks its agent to find a hotel for a violinist.
+      </p>
+    </div>
+    <figure class="shot reveal">
+      <img src="assets/img/show-held-en.webp" alt="The show view: the agent's message to the research agent is stopped at the firewall and waits for a human" width="1600" height="900" loading="lazy">
+      <figcaption><strong>Held at the firewall.</strong> The agent wanted to pass a name and travel dates to the
+        agent that has web access. The constitution says a human decides that.</figcaption>
+    </figure>
+    <div class="grid cols-2">
+      <figure class="shot reveal">
+        <img src="assets/img/show-constitution-en.webp" alt="The constitution in the settings, as a document with numbered statements" width="1600" height="900" loading="lazy">
+        <figcaption><strong>The constitution.</strong> Plain sentences, written by humans and changed on this page.
+          A trusted model compares each message to the web-facing agent with every numbered statement.</figcaption>
+      </figure>
+      <figure class="shot reveal">
+        <img src="assets/img/show-agent-en.webp" alt="The panel of an agent: current activity, tokens, speed and the share of rejected messages" width="1600" height="900" loading="lazy">
+        <figcaption><strong>What an agent is doing.</strong> Its current work in one line, context and speed, how many of
+          its messages were held or rejected, and the full prompt with the origin of every part.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
 <!-- ======================= prototype ======================= -->
 <section id="prototype">
   <div class="wrap">
@@ -260,8 +295,8 @@
       <p class="lead">
         Tested on an NVIDIA DGX Spark. A human writes a task in a Matrix room. Hermes answers from a
         sandbox with no network, through a gateway that pins the model and logs every call. A second
-        sandbox, with none of the first one's files, shares a room the human can read. That side has
-        no internet yet.
+        sandbox, with none of the first one's files, reads listed web sites and answers in a room the
+        human can read.
       </p>
     </div>
 
@@ -309,7 +344,7 @@
           <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> Its workspace is not the first sandbox's workspace</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> The human can read both of them in one shared room</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> A held line stays hidden from the other sandbox</li>
-          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> No internet on that side yet. Egress will be a proxy of ours</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4"/></svg> One way to the web: listed sites, read only, every address logged</li>
         </ul>
       </article>
     </div>
@@ -371,8 +406,8 @@ agent-b  Thanks, noted. Step 4: the migration ran.</pre>
     <div class="grid cols-4">
       <article class="card reveal">
         <h3>Constitution</h3>
-        <p>A short text plus rule sets per task, drafted by a model, approved by humans, checked by a
-          trusted model before it is used.</p>
+        <p>A short text written by humans. A trusted model compares messages to the web-facing agent with it.
+          It can have a message held, never let one through. Rule sets per task are still to come.</p>
       </article>
       <article class="card reveal">
         <h3>Belts, not badges</h3>
@@ -415,8 +450,12 @@ agent-b  Thanks, noted. Step 4: the migration ran.</pre>
       </li>
       <li class="done">
         <h3>A second sandbox <span class="tag done">done</span></h3>
-        <p>Its own workspace and account, a shared room the human can read, and no private data from the first sandbox.
-          No internet on that side yet.</p>
+        <p>Its own workspace and account, a shared room the human can read, and no private data from the first sandbox.</p>
+      </li>
+      <li class="done">
+        <h3>Research egress and a trusted check <span class="tag done">done</span></h3>
+        <p>The second sandbox reads listed web sites through a fetch gateway of ours. What the first agent sends it is
+          compared with the humans' constitution by a trusted model, and waits for a human when it breaks a statement.</p>
       </li>
       <li class="now">
         <h3>The microVM's way out <span class="tag next">in progress</span></h3>
@@ -426,10 +465,6 @@ agent-b  Thanks, noted. Step 4: the migration ran.</pre>
       <li>
         <h3>Gateway, second half</h3>
         <p>The briefing injected outside the sandbox, and tool calls held until they are checked. The pin and the log already run.</p>
-      </li>
-      <li>
-        <h3>Research egress, then a trusted check</h3>
-        <p>The second sandbox's internet through a proxy of ours, and a trusted model in front of the hold. The pattern rules already hold a message; the model does not judge one yet.</p>
       </li>
       <li>
         <h3>Files, git, and the monitor</h3>

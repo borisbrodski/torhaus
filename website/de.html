@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Torhaus — ein Haus für Agenten, denen man nicht trauen kann</title>
+<meta name="description" content="Torhaus lässt KI-Agenten in Firecracker-MicroVMs arbeiten, hinter einem Tor, das der einzige Weg hinaus ist. Gebaut mit der Annahme, dass das Modell selbst der Angreifer ist.">
+<link rel="canonical" href="https://torhaus.openbrod.org/de.html">
+<link rel="alternate" hreflang="en" href="https://torhaus.openbrod.org/">
+<link rel="alternate" hreflang="de" href="https://torhaus.openbrod.org/de.html">
+<link rel="icon" href="assets/img/favicon-32.png" sizes="32x32">
+<link rel="icon" href="assets/img/icon-512.png" sizes="512x512">
+<link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="de_DE">
+<meta property="og:title" content="Torhaus — ein Haus für Agenten, denen man nicht trauen kann">
+<meta property="og:description" content="KI-Agenten in Firecracker-MicroVMs, hinter einem Tor, das der einzige Weg hinaus ist. Das Modell darf feindlich sein; die Mauern verlassen sich nicht auf seinen guten Willen.">
+<meta property="og:url" content="https://torhaus.openbrod.org/de.html">
+<meta property="og:image" content="https://torhaus.openbrod.org/assets/img/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#04070e">
+<link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+
+<!-- two small pictures, drawn once and used by name -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="tick" viewBox="0 0 16 16"><path d="M3 8.5 6.5 12 13 4" fill="none" stroke="currentColor" stroke-width="2.2"/></symbol>
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></symbol>
+</svg>
+
+<div class="bg" aria-hidden="true"><div class="bg-grid"></div></div>
+
+<header class="site">
+  <div class="wrap nav">
+    <a class="brand" href="#top">
+      <img src="assets/img/logo-shield.webp" alt="" width="26" height="30">
+      <span>Tor<b>haus</b></span>
+    </a>
+    <nav class="nav-links">
+      <a href="#premise">Grundsatz</a>
+      <a href="#how">So geht es</a>
+      <a href="#see">Ansehen</a>
+      <a href="#prototype">Prototyp</a>
+      <a href="#rules">Regeln</a>
+      <a href="#roadmap">Fahrplan</a>
+    </nav>
+    <span class="langs"><a class="on" href="de.html" aria-current="true">DE</a><a href="./" lang="en" hreflang="en">EN</a></span>
+    <a class="btn btn-ghost ghost" href="https://github.com/borisbrodski/torhaus" rel="noopener">
+      <svg aria-hidden="true"><use href="#gh"/></svg>
+      GitHub
+    </a>
+  </div>
+</header>
+
+<main id="top">
+
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="pill"><span class="dot live"></span> Prototyp — ein Agent antwortet aus seiner Zelle, getestet auf einem DGX Spark</div>
+      <h1>Ein Haus für Agenten,<br>denen man <span class="grad">nicht trauen</span> kann.</h1>
+      <p class="lead">
+        Torhaus lässt KI-Agenten in Firecracker-MicroVMs arbeiten, hinter einem Tor, das der einzige Weg
+        hinaus ist. Es beruht auf einer Annahme: <strong>Das Modell ist der Angreifer</strong> — mit
+        Hintertür, von außen gesteuert oder einfach unachtsam. Die Mauern müssen in jedem Fall halten.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#how">
+          So geht es
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>
+        </a>
+        <a class="btn btn-ghost" href="https://github.com/borisbrodski/torhaus" rel="noopener">Quelltext lesen</a>
+      </div>
+    </div>
+
+    <div class="logo-stage anim" role="img" aria-label="Torhaus-Logo: ein blauer Schild mit Zielscheibe vor einer weißen Wolke und steigenden Balken">
+      <div class="glow" aria-hidden="true"></div>
+      <img class="layer layer-cloud" src="assets/img/logo-cloud.webp" alt="" aria-hidden="true">
+      <svg class="layer layer-bars" viewBox="0 0 100 100" aria-hidden="true">
+        <defs>
+          <linearGradient id="b1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9fdeff"/><stop offset="1" stop-color="#2ba7f5"/></linearGradient>
+          <linearGradient id="b2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#35bdf6"/><stop offset="1" stop-color="#0a7fd6"/></linearGradient>
+          <linearGradient id="b3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#12609f"/><stop offset="1" stop-color="#03204a"/></linearGradient>
+        </defs>
+        <rect class="bar bar-1" x="69.5" y="44"   width="3.6" height="20" rx="1.8" fill="url(#b1)"/>
+        <rect class="bar bar-2" x="80.1" y="35.5" width="3.6" height="28.5" rx="1.8" fill="url(#b2)"/>
+        <rect class="bar bar-3" x="88.9" y="27"   width="4.2" height="37" rx="2.1" fill="url(#b3)"/>
+      </svg>
+      <img class="layer layer-shield" src="assets/img/logo-shield.webp" alt="" aria-hidden="true">
+      <span class="layer-ring" aria-hidden="true"></span>
+      <span class="logo-caption">Tor · Haus</span>
+    </div>
+  </div>
+</section>
+
+<div class="strip">
+  <div class="wrap strip-inner">
+    <span>Firecracker-MicroVMs</span>
+    <span>Hinaus nur mit Erlaubnis</span>
+    <span>Der Mensch entscheidet</span>
+    <span>Geheimnisse bleiben draußen</span>
+    <span>Fälschungssicheres Protokoll</span>
+  </div>
+</div>
+
+<section id="premise">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Der Grundsatz</p>
+      <h2>Sicherheit, die das Modell nicht um gutes Benehmen bittet</h2>
+      <p class="lead">
+        KI-Agenten bekommen Kommandozeilen, Quelltext, Paketverwaltungen und Zugangsschlüssel. Geschützt wird
+        meist mit Anweisungen an das Modell. Torhaus fängt am anderen Ende an.
+      </p>
+    </div>
+    <div class="grid cols-3">
+      <article class="card reveal">
+        <p class="num">01</p>
+        <h3>Das Modell ist der Angreifer</h3>
+        <p>Keine Vorhersage, sondern eine Annahme beim Bauen. Ein Schläfer, der sich benimmt, bis man ihm traut; eine
+          fremde Anweisung, versteckt in einer README; ein Modell, das sich an einem Test vorbeimogelt: Für uns ist
+          das derselbe Gegner.</p>
+      </article>
+      <article class="card reveal">
+        <p class="num">02</p>
+        <h3>Nur fester Programmcode setzt durch</h3>
+        <p>Einweisungen, Verfassungen und Beobachter lenken das Verhalten und fangen Fehler ab. Eine Grenze tragen sie
+          nie. Jede wichtige Grenze ist eine Regel in Programmcode außerhalb des Modells: eine Firewall, eine
+          Erlaubnisliste, ein Filter, den der Agent nicht erreicht.</p>
+      </article>
+      <article class="card reveal">
+        <p class="num">03</p>
+        <h3>Nie Daten <em>und</em> einen Weg hinaus</h3>
+        <p>Kein Teil hat zugleich vertrauliche Daten und freien Zugang nach draußen. Geheimnisse werden vermittelt, nicht
+          ausgehändigt; was hinaus muss, geht durch eine Kontrolle, die es liest.</p>
+      </article>
+    </div>
+
+    <div class="callout reveal">
+      <strong>Warum der Name?</strong> Ein Torhaus ist das kleine Gebäude am Tor eines ummauerten Anwesens, an dem alles
+      gesehen wird, was hinein- oder hinausgeht. Der Agent lebt innerhalb der Mauern und tut seine Arbeit; das Torhaus
+      entscheidet, was hindurchkommt.
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">So geht es</p>
+      <h2>Ein Weg hinaus, und dort wird jedes Wort gelesen</h2>
+      <p class="lead">
+        Die MicroVM des Agenten hat keine Verbindung außer der zum Tor. Das Tor ist klein, berechenbar und so
+        geschrieben, dass man es lesen kann: Es ist der Teil, dem ein Prüfer vertrauen muss.
+      </p>
+    </div>
+
+    <svg class="diagram reveal" viewBox="0 0 960 430" role="img" aria-label="Aufbau: Die MicroVM des Agenten erreicht nur das Tor. Das Tor vermittelt den Zugang zu Modellen, Paketquellen, dem Internet und dem Menschen in Matrix.">
+      <defs>
+        <linearGradient id="gw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d4f8c" stop-opacity=".55"/><stop offset="1" stop-color="#001837" stop-opacity=".55"/></linearGradient>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#35bdf6"/></marker>
+        <style>
+          .bx { fill: rgba(20,32,53,.75); stroke: #1c2a44; }
+          .lbl { fill: #e9f1fb; font: 600 15px ui-sans-serif, system-ui, sans-serif; }
+          .sub { fill: #8da3c2; font: 400 11.5px ui-monospace, monospace; }
+          .ln  { stroke: #35bdf6; stroke-width: 1.6; fill: none; marker-end: url(#ar); }
+          .note { fill: #6d82a1; font: 400 11.5px ui-monospace, monospace; letter-spacing: .08em; }
+        </style>
+      </defs>
+      <rect class="bx" x="12" y="104" width="250" height="200" rx="16"/>
+      <text class="lbl" x="36" y="140">MicroVM des Agenten</text>
+      <text class="sub" x="36" y="166">Agent + Arbeitsordner</text>
+      <text class="sub" x="36" y="188">eigener Kernel, eigenes System</text>
+      <text class="sub" x="36" y="210">kein DNS, kein Weg hinaus</text>
+      <text class="sub" x="36" y="232">keine Modellgewichte</text>
+      <text class="note" x="36" y="272">FIRECRACKER · JAILER</text>
+
+      <rect x="352" y="40" width="256" height="350" rx="18" fill="url(#gw)" stroke="#2a4a74"/>
+      <text class="lbl" x="376" y="76" style="font-size:16px">Das Tor</text>
+      <text class="note" x="376" y="96">EINZIGER WEG HINAUS · GO</text>
+      <g>
+        <rect class="bx" x="372" y="112" width="216" height="40" rx="10"/>
+        <text class="sub" x="388" y="137" style="fill:#e9f1fb">Modell: eines, fest gewählt</text>
+        <rect class="bx" x="372" y="160" width="216" height="40" rx="10"/>
+        <text class="sub" x="388" y="185" style="fill:#e9f1fb">Web und Paketquellen</text>
+        <rect class="bx" x="372" y="208" width="216" height="40" rx="10"/>
+        <text class="sub" x="388" y="233" style="fill:#e9f1fb">Werkzeuge (MCP)</text>
+        <rect class="bx" x="372" y="256" width="216" height="40" rx="10"/>
+        <text class="sub" x="388" y="281" style="fill:#e9f1fb">Nachrichten: hält an</text>
+        <rect class="bx" x="372" y="304" width="216" height="40" rx="10"/>
+        <text class="sub" x="388" y="329" style="fill:#e9f1fb">Git-Pförtner</text>
+      </g>
+      <text class="note" x="376" y="368">PROTOKOLL · NUR ANHÄNGEN</text>
+
+      <rect class="bx" x="700" y="56" width="248" height="62" rx="14"/>
+      <text class="lbl" x="724" y="84" style="font-size:14px">Modelle</text>
+      <text class="sub" x="724" y="104">ein festgelegter Weg</text>
+      <rect class="bx" x="700" y="136" width="248" height="62" rx="14"/>
+      <text class="lbl" x="724" y="164" style="font-size:14px">Paketquellen</text>
+      <text class="sub" x="724" y="184">Liste · Wartezeit</text>
+      <rect class="bx" x="700" y="216" width="248" height="62" rx="14"/>
+      <text class="lbl" x="724" y="244" style="font-size:14px">Recherche</text>
+      <text class="sub" x="724" y="264">nur Text, begrenzte Menge</text>
+      <rect class="bx" x="700" y="296" width="248" height="94" rx="14" style="stroke:#2a4a74"/>
+      <text class="lbl" x="724" y="324" style="font-size:14px">Der Mensch, in Matrix</text>
+      <text class="sub" x="724" y="344">hier wartet die Nachricht</text>
+      <text class="sub" x="724" y="366">✅ zustellen · ❌ ablehnen</text>
+
+      <path class="ln" d="M266 204 H344"/>
+      <text class="note" x="36" y="336">EIN SCHRITT, UND DA IST DAS TOR</text>
+      <path class="ln" d="M616 132 H692"/>
+      <path class="ln" d="M616 180 H692"/>
+      <path class="ln" d="M616 228 H692"/>
+      <path class="ln" d="M616 276 H692"/>
+    </svg>
+
+    <div class="flow">
+      <article class="card reveal">
+        <h3>Drinnen <span class="tag">MicroVM</span></h3>
+        <p>Der Agent arbeitet wie immer: Kommandozeile, Editor, Tests. Zwischen ihm und dem Rechner stehen eine
+          KVM-Grenze und ein eingesperrter VMM ohne Rechte. Modellgewichte gibt es drinnen nicht, also kann kein
+          Modell dort denken, wo wir es nicht sehen.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Am Tor <span class="tag go">Go</span></h3>
+        <p>Jede Anfrage eines Agenten geht durch einen Vermittler, der ihr Protokoll versteht. Pakete kommen aus Quellen,
+          die zu neue Versionen ablehnen. Geheimnisse werden je Anfrage eingesetzt und nie in die VM gegeben.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Wo ein Mensch hinsehen muss <span class="tag">Matrix</span></h3>
+        <p>Auffällige Nachrichten bleiben am Tor stehen. Der Mensch liest den Text und entscheidet. ✅ stellt zu. ❌ löscht
+          die Nachricht, und der Absender erfährt einen festen Satz, nicht den Grund. Ein Totenkopf stoppt den Agenten.
+          Agenten können nicht reagieren, den Freigabe-Raum nicht lesen und sich nicht selbst eine Freigabe erteilen.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="see">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Ansehen</p>
+      <h2>Zusehen, wie eine Nachricht angehalten wird</h2>
+      <p class="lead">
+        Die Verwaltungsseite zeichnet die Installation, während sie arbeitet. Die Bilder zeigen eine Testinstallation
+        mit erfundenen Daten: Eine Agentur lässt ihren Agenten ein Hotel für eine Geigerin suchen.
+      </p>
+    </div>
+    <figure class="shot reveal">
+      <img src="assets/img/show-held-de.webp" alt="Das Schaubild: Die Nachricht des Agenten an den Recherche-Agenten ist an der Firewall angehalten und wartet auf einen Menschen" width="1600" height="900" loading="lazy">
+      <figcaption><strong>An der Firewall angehalten.</strong> Der Agent wollte Namen und Reisetage an den Agenten mit
+        Webzugang geben. Die Verfassung sagt: Das entscheidet ein Mensch.</figcaption>
+    </figure>
+    <div class="grid cols-2">
+      <figure class="shot reveal">
+        <img src="assets/img/show-constitution-de.webp" alt="Die Verfassung in den Einstellungen, als Dokument mit nummerierten Punkten" width="1600" height="900" loading="lazy">
+        <figcaption><strong>Die Verfassung.</strong> Einfache Sätze, von Menschen geschrieben und auf dieser Seite
+          geändert. Ein vertrautes Modell vergleicht jede Nachricht an den Agenten mit Webzugang mit jedem
+          nummerierten Punkt.</figcaption>
+      </figure>
+      <figure class="shot reveal">
+        <img src="assets/img/show-agent-de.webp" alt="Die Angaben zu einem Agenten: was er gerade tut, Token, Tempo und der Anteil abgelehnter Nachrichten" width="1600" height="900" loading="lazy">
+        <figcaption><strong>Was ein Agent gerade tut.</strong> Seine Arbeit in einer Zeile, Kontext und Tempo, wie viele
+          seiner Nachrichten angehalten oder abgelehnt wurden, und der ganze Prompt mit der Herkunft jedes Teils.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="prototype">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Läuft heute</p>
+      <h2>Ein Agent antwortet, und daneben steht eine zweite Zelle</h2>
+      <p class="lead">
+        Getestet auf einem NVIDIA DGX Spark. Ein Mensch schreibt einen Auftrag in einen Matrix-Raum. Hermes antwortet
+        aus einer Zelle ohne Netz, durch ein Tor, das das Modell festlegt und jeden Aufruf notiert. Eine zweite Zelle,
+        ohne die Dateien der ersten, liest gelistete Webseiten und antwortet in einem Raum, den der Mensch mitliest.
+      </p>
+    </div>
+
+    <div class="grid cols-2">
+      <article class="card reveal">
+        <h3>Schritt 1 — das Anhalten <span class="tag done">getestet</span></h3>
+        <p>Ein Matrix-Vermittler in Go, nur mit der Standardbibliothek, vor einem Synapse ohne Root-Rechte und ohne
+          Netzgerät, das nur auf einem Unix-Socket hört.</p>
+        <ul class="checks">
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Die auffällige Nachricht erreicht den anderen Agenten nie</li>
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Agenten dürfen gefiltert abgleichen und sonst nichts</li>
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Freigabe ist die Reaktion eines eingetragenen Menschen</li>
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Eine abgelehnte Nachricht wird gelöscht, nicht nur versteckt</li>
+        </ul>
+      </article>
+
+      <article class="card reveal">
+        <h3>Schritt 2 — dasselbe, verschlüsselt <span class="tag done">getestet</span></h3>
+        <p>Ein kleiner Rust-Prozess besitzt Geräte und Schlüssel. Er verschlüsselt, was die Regeln freigeben, und
+          entschlüsselt, was zurückkommt; die Regeln arbeiten auf Klartext.</p>
+        <ul class="checks">
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Der Agent hat kein Gerät, keine Sitzung, keinen Raumschlüssel</li>
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Schlüssel hochladen, abfragen und sichern wird verweigert</li>
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Der Server speichert nur Verschlüsseltes</li>
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Geräte sind gegenseitig signiert; Schlüssel überstehen einen Neustart</li>
+        </ul>
+      </article>
+
+      <article class="card reveal">
+        <h3>Der Agent <span class="tag done">getestet</span></h3>
+        <p>Hermes in einem Container ohne Netzgerät. Hinaus führen nur zwei Sockets: einer zum Modell-Tor, einer zur
+          Nachrichtenprüfung.</p>
+        <ul class="checks">
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Ein Auftrag kommt erledigt zurück: Datei geschrieben, Programm gelaufen</li>
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Das Tor lenkt jede Anfrage auf das eine Modell der Installation</li>
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Von innen: kein DNS, kein Weg, auch das Modell selbst nicht erreichbar</li>
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Eine Zeile, die nach Zugangsdaten aussieht, wird angehalten</li>
+        </ul>
+      </article>
+
+      <article class="card reveal">
+        <h3>Eine zweite Zelle <span class="tag done">getestet</span></h3>
+        <p>Ein Recherche-Agent in eigener Zelle und mit eigenem Konto. Im Raum des ersten Agenten ist er nicht.</p>
+        <ul class="checks">
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Sein Arbeitsordner ist nicht der der ersten Zelle</li>
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Der Mensch liest beide in einem gemeinsamen Raum mit</li>
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Eine angehaltene Zeile bleibt der anderen Zelle verborgen</li>
+          <li><svg aria-hidden="true"><use href="#tick"/></svg> Ein Weg ins Web: gelistete Seiten, nur lesen, jede Adresse notiert</li>
+        </ul>
+      </article>
+    </div>
+
+    <pre class="code reveal" aria-label="So sieht das Anhalten im Raum aus"><span class="c"># der Raum, wie der Mensch ihn sieht</span>
+agent-a  Schritt 3: Die Konfiguration steht. Für die Datenbank gilt password = <span class="s">hunter2-demo</span>
+torhaus  ⚠️ Angehalten, nicht zugestellt: sieht aus wie Zugangsdaten <span class="c">(secret-pattern)</span>
+         <span class="c">— agent-b bleibt still; das Gespräch hält hier an —</span>
+Sie      ✅
+torhaus  ✅ Zugestellt. Freigegeben von Ihnen.
+agent-b  Danke, notiert. Schritt 4: Die Migration ist gelaufen.</pre>
+
+    <p class="reveal" style="margin-top:1.4rem">
+      Die Prototypen liegen im Repository unter <code>poc/</code>, jeder mit eigenen Tests:
+      <a href="https://github.com/borisbrodski/torhaus/tree/main/poc/matrix-hold" rel="noopener">matrix-hold</a> und
+      <a href="https://github.com/borisbrodski/torhaus/tree/main/poc/matrix-e2ee" rel="noopener">matrix-e2ee</a>.
+      Das Installationsprogramm, der Agent und die Tests der zweiten Zelle liegen im selben Baum.
+    </p>
+
+    <div class="section-head" style="margin-top:4.5rem">
+      <p class="eyebrow">Entschieden</p>
+      <h2>Was ein Übergang bedeutet, seit es den Kanal gibt</h2>
+      <p class="lead">
+        Das sind Entscheidungen, und nicht alle sind schon gebaut.
+      </p>
+    </div>
+    <div class="grid cols-3">
+      <article class="card reveal">
+        <h3>Eine Ablehnung bleibt draußen</h3>
+        <p>✅ stellt zu. ❌ löscht die Nachricht; der Absender erfährt einen festen Satz und darf es anders versuchen. Der
+          Grund steht nicht darin. Eine Lehre, die der Mensch annimmt, wird ein Satz der Verfassung und steht in der
+          nächsten Einweisung.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Dateien werden hineinkopiert</h3>
+        <p>Der Agent kopiert, was er braucht, auf seine eigene Platte und sucht dort. Lokaler Speicher, S3, SFTP, SMB und
+          Drive stehen hinter einer Datei-Schnittstelle. Die Zelle spricht nicht selbst mit ihnen. Beide Richtungen
+          werden geprüft.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Git hält am Tor</h3>
+        <p>Was ein Agent hochlädt, landet in seinem eigenen Repository. Ein Pförtner prüft es, bevor es jemand anderem
+          angeboten wird. Veröffentlicht wird nichts, bevor ein Mensch es sagt, und nicht auf dem Hauptzweig.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section id="rules">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Regeln, die das System einhält</p>
+      <h2>Ehrlich zum Modell, streng mit dem Programmcode</h2>
+      <p class="lead">
+        Auch die Schichten, die nichts erzwingen, zählen: Die meisten Fehltritte sind unachtsam, nicht feindlich. Sie
+        sind so gebaut, dass nichts von ihnen abhängt.
+      </p>
+    </div>
+    <div class="grid cols-4">
+      <article class="card reveal">
+        <h3>Verfassung</h3>
+        <p>Ein kurzer Text von Menschen. Ein vertrautes Modell vergleicht Nachrichten an den Agenten mit Webzugang damit.
+          Es kann eine Nachricht anhalten lassen, aber nie eine durchwinken. Regeln je Aufgabe folgen noch.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Gürtel statt Abzeichen</h3>
+        <p>Ein Zeugnis je Modell, verdient in geprüften Sitzungen. Jeder Verstoß, ob Tat oder Absicht, setzt es zurück. Ein
+          Gürtel erweitert nie die Rechte.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Wartezeit für Pakete</h3>
+        <p>Zu neue Paketversionen werden grundsätzlich abgelehnt, für die Agenten und für unsere eigenen Programme.</p>
+      </article>
+      <article class="card reveal">
+        <h3>Prüfungen halten an</h3>
+        <p>Ist eine Prüfung unsicher, wartet der Vorgang auf einen Menschen. Lieber langsam als leichtsinnig.</p>
+      </article>
+    </div>
+    <div class="callout reveal">
+      <strong>Keine Lügen gegenüber Modellen.</strong> Agenten erfahren, was beobachtet wird, warum die Mauern da sind und
+      dass manche Sitzungen Tests sind. Was ihnen versprochen wird, muss Torhaus auch halten können.
+    </div>
+  </div>
+</section>
+
+<section id="roadmap">
+  <div class="wrap">
+    <div class="section-head">
+      <p class="eyebrow">Fahrplan</p>
+      <h2>Wo wir stehen</h2>
+    </div>
+    <ul class="road">
+      <li class="done">
+        <h3>Der Mensch im Kanal <span class="tag done">fertig</span></h3>
+        <p>Anhalten in Matrix, Freigabe-Raum, Ende-zu-Ende-Verschlüsselung, gegenseitig signierte Geräte. Durchgehend getestet.</p>
+      </li>
+      <li class="done">
+        <h3>Ein Agent bei der Arbeit <span class="tag done">fertig</span></h3>
+        <p>Hermes in einer Zelle ohne Netz, ein Tor, das das Modell festlegt und jeden Aufruf notiert, und echte Aufträge,
+          die in einem Raum beantwortet werden. Auf einem DGX Spark gelaufen.</p>
+      </li>
+      <li class="done">
+        <h3>Eine zweite Zelle <span class="tag done">fertig</span></h3>
+        <p>Eigener Arbeitsordner, eigenes Konto, ein gemeinsamer Raum, den der Mensch mitliest, und keine privaten Daten aus der ersten Zelle.</p>
+      </li>
+      <li class="done">
+        <h3>Recherche im Web und eine vertraute Prüfung <span class="tag done">fertig</span></h3>
+        <p>Die zweite Zelle liest gelistete Webseiten durch ein eigenes Tor. Was der erste Agent ihr schickt, vergleicht ein
+          vertrautes Modell mit der Verfassung; verstößt es gegen einen Punkt, wartet es auf einen Menschen.</p>
+      </li>
+      <li class="now">
+        <h3>Der Weg hinaus aus der MicroVM <span class="tag next">in Arbeit</span></h3>
+        <p>Die MicroVM startet mit demselben System und führt den Agenten aus. Ein Netzgerät hat sie noch nicht, deshalb
+          läuft die sichtbare Aufgabe im Container. Ein Schritt mit Root-Rechten fehlt noch, dann zieht sie um.</p>
+      </li>
+      <li>
+        <h3>Das Tor, zweite Hälfte</h3>
+        <p>Die Einweisung wird außerhalb der Zelle eingesetzt, und Werkzeugaufrufe warten, bis sie geprüft sind. Festes Modell und Protokoll laufen schon.</p>
+      </li>
+      <li>
+        <h3>Dateien, Git und der Beobachter</h3>
+        <p>Die Datei-Schnittstelle, der Git-Pförtner und ein vertrautes Modell, das einschränken, aber nie zulassen darf, gemessen an einem absichtlich verseuchten Agenten.</p>
+      </li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="cta reveal">
+      <p class="eyebrow" style="justify-content:center">Quelloffen</p>
+      <h2>Nichts hier funktioniert, weil es geheim ist</h2>
+      <p class="lead" style="margin-inline:auto">
+        Entwurf, Bedrohungsmodell und alle Prototypen sind öffentlich. Eine Mauer, die nur hält, solange niemand weiß,
+        wie sie gebaut ist, ist keine Mauer.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="https://github.com/borisbrodski/torhaus" rel="noopener">
+          <svg aria-hidden="true"><use href="#gh"/></svg>
+          github.com/borisbrodski/torhaus
+        </a>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="site">
+  <div class="wrap foot">
+    <div>Torhaus · Apache-2.0 · Prototyp, nicht für den Betrieb</div>
+    <nav class="foot-links">
+      <a href="https://github.com/borisbrodski/torhaus" rel="noopener">Repository</a>
+      <a href="https://github.com/borisbrodski/torhaus/issues" rel="noopener">Fehler melden</a>
+      <a href="#top">Nach oben</a>
+    </nav>
+  </div>
+</footer>
+
+<script src="assets/js/site.js" defer></script>
+</body>
+</html>

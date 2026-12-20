@@ -119,6 +119,22 @@ header.site.scrolled { border-bottom-color: var(--line-soft); background: rgba(5
 .nav .ghost { margin-left: auto; }
 @media (min-width: 900px) { .nav .ghost { margin-left: 0; } }
 
+/* two languages, two pages: a link each, no script */
+.langs { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; margin-left: auto; }
+@media (min-width: 900px) { .langs { margin-left: 0; } }
+.langs a { padding: .3rem .7rem; font-size: .8rem; letter-spacing: .06em; color: var(--muted); text-decoration: none; }
+.langs a.on { color: var(--ink); background: rgba(26, 155, 255, .22); }
+.nav .langs + .ghost { margin-left: 0; }
+/* a phone: the menu bar holds logo, languages and the GitHub button without cutting one off */
+@media (max-width: 480px) { .nav { gap: .7rem; } .langs a { padding: .3rem .5rem; } .nav .ghost { padding-left: .7rem; padding-right: .7rem; } }
+
+/* ---------- pictures of the admin page ---------------------------------- */
+
+.shot { margin: 0 0 1.4rem; }
+.shot img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 24px 60px -30px rgba(26, 155, 255, .5); }
+.shot figcaption { margin-top: .8rem; color: var(--muted); font-size: .95rem; }
+.shot figcaption strong { color: var(--ink); }
+
 /* ---------- buttons ---------------------------------------------------- */
 
 .btn {
