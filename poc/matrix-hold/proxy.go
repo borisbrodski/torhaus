@@ -7,7 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/http/httputil"
@@ -130,6 +129,14 @@ type proxy struct {
 
 	judge *replyJudge // reads a human's typed reply; nil means a reply is a rejection
 
+	constitutionFile string // the humans' text; empty or missing means pattern rules only
+	recordFile       string // every message and what became of it, for the humans' view
+
+	questions     map[string]*questions // per agent, what it asked the agent with the web for the present task
+	questionLimit int                   // how many of them one task allows; 0 sets no limit
+
+	sentBy map[string]sentMsg // what agents sent since the start: event id -> who and where
+
 	decided     chan struct{} // closed and replaced whenever a held message is decided
 	rejectLimit int           // this many rejections within an hour stop the agent; 0 switches it off
 }
@@ -155,12 +162,17 @@ func runProxy(args []string) error {
 	rejectLimit := fs.Int("reject-limit", 5, "an agent with this many rejected messages within an hour is stopped; 0 switches it off")
 	judgeSocket := fs.String("judge-socket", "", "Unix socket of the gateway to the trusted model; takes the place of -judge-url")
 	judgeModel := fs.String("judge-model", "", "model name for -judge-url")
+	constitution := fs.String("constitution", "", "the constitution; its numbered statements are checked by the trusted model on what goes to the agent with the web")
+	questionLimit := fs.Int("questions", 10, "how many questions to the agent with the web one task of a human allows; 0 sets no limit")
 	fs.Parse(args)
 	if *dir == "" {
 		return errors.New("-dir is required")
 	}
 	p := &proxy{stateFile: filepath.Join(*dir, "state", "proxy.json")}
 	p.rejectLimit = *rejectLimit
+	p.questionLimit = *questionLimit
+	p.constitutionFile = *constitution
+	p.recordFile = filepath.Join(*dir, "state", "messages.jsonl")
 	p.decided = make(chan struct{})
 	switch {
 	case *judgeSocket != "":
@@ -367,6 +379,8 @@ func (p *proxy) agentHandler(w http.ResponseWriter, r *http.Request) {
 		p.agentSend(w, r, agent, tok)
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, verdictPrefix):
 		p.agentVerdict(w, r, agent)
+	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/_torhaus/"):
+		p.agentAsks(w, r, agent)
 	default:
 		logJSON("agent_denied", "agent", agent, "method", r.Method, "path", r.URL.Path)
 		mxDeny(w, 403, "M_FORBIDDEN", "this call is not allowed for agents")
@@ -458,13 +472,43 @@ func (p *proxy) agentSend(w http.ResponseWriter, r *http.Request, agent, tok str
 		return
 	}
 	// Only the checked fields are passed on.
-	clean, _ := json.Marshal(map[string]any{"msgtype": "m.text", "body": body})
+	pass := map[string]any{"msgtype": "m.text", "body": body}
+	if q := p.answerTo(content[answerField], agent, room); q != "" {
+		pass[answerField] = q
+	}
+	clean, _ := json.Marshal(pass)
+	asks := p.toTheWeb(agent, room)
+	refused := func(why string) {
+		logJSON("agent_denied", "agent", agent, "reason", "question", "said", why)
+		mxDeny(w, 403, "M_LIMIT_EXCEEDED", why)
+	}
+	if asks {
+		p.mu.Lock()
+		why := p.refuseQuestion(agent, body)
+		p.mu.Unlock()
+		if why != "" {
+			refused(why)
+			return
+		}
+	}
 	hit := check(body)
+	if hit == nil {
+		// Asked before the lock is taken: the model needs seconds, and nobody
+		// else's sync has to wait for it. Nothing is posted until it answered.
+		hit = p.judgeMessage(agent, room, body)
+	}
 
 	// The lock is held from before the message is posted until its verdict is
 	// recorded. A sync answer for another agent is filtered under the same lock,
 	// so it can never deliver this message before the proxy knows its event ID.
 	p.mu.Lock()
+	if asks { // again under the lock: two questions may have been judged at once
+		if why := p.refuseQuestion(agent, body); why != "" {
+			p.mu.Unlock()
+			refused(why)
+			return
+		}
+	}
 	var (
 		status int
 		ctype  string
@@ -472,8 +516,7 @@ func (p *proxy) agentSend(w http.ResponseWriter, r *http.Request, agent, tok str
 	)
 	if p.crypto != nil {
 		var id string
-		id, err = p.crypto.send(p.accountOf[agent], room, "m.room.message",
-			map[string]any{"msgtype": "m.text", "body": body})
+		id, err = p.crypto.send(p.accountOf[agent], room, "m.room.message", pass)
 		if err == nil {
 			status, ctype = 200, "application/json"
 			data, _ = json.Marshal(map[string]string{"event_id": id})
@@ -486,6 +529,10 @@ func (p *proxy) agentSend(w http.ResponseWriter, r *http.Request, agent, tok str
 	}
 	if err == nil && status == 200 {
 		_ = json.Unmarshal(data, &out)
+		p.noteSent(out.EventID, agent, room)
+		if asks && out.EventID != "" {
+			p.noteQuestion(agent, out.EventID, body)
+		}
 		if hit != nil && out.EventID != "" {
 			p.st.Held[out.EventID] = &heldMsg{EventID: out.EventID, RoomID: room, Sender: agent,
 				Rule: hit.ID, Reason: hit.Reason, State: "held", At: time.Now()}
@@ -504,12 +551,49 @@ func (p *proxy) agentSend(w http.ResponseWriter, r *http.Request, agent, tok str
 	if status != 200 || out.EventID == "" {
 		return
 	}
+	rec := map[string]any{"id": out.EventID, "from": agent, "room": room, "text": body, "outcome": "passed"}
+	if hit != nil {
+		rec["outcome"], rec["rule"], rec["reason"] = "held", hit.ID, hit.Reason
+	}
+	p.record(rec)
 	if hit == nil {
 		logJSON("message_passed", "agent", agent, "event_id", out.EventID, "room", room)
 		return
 	}
 	logJSON("message_held", "agent", agent, "event_id", out.EventID, "rule", hit.ID, "room", room)
 	go p.announceHold(out.EventID, room, agent, body, hit)
+}
+
+// answerField says which question a message answers. Without it the asking
+// agent takes whatever comes next for its answer: seen 2026-12-20, when a
+// question about a cello was answered with a list of hotels.
+const answerField = "org.torhaus.answer_to"
+
+type sentMsg struct{ agent, room string }
+
+// answerTo lets the reference through only when it names a message another
+// agent really sent in the same room. Anything else would be a place to write
+// something nobody checks.
+func (p *proxy) answerTo(v any, agent, room string) string {
+	id, _ := v.(string)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	m, ok := p.sentBy[id]
+	if id == "" || !ok || m.agent == agent || m.room != room {
+		return ""
+	}
+	return id
+}
+
+// noteSent remembers a message for answerTo. Caller holds p.mu.
+func (p *proxy) noteSent(id, agent, room string) {
+	if id == "" {
+		return
+	}
+	if p.sentBy == nil || len(p.sentBy) > 5000 {
+		p.sentBy = map[string]sentMsg{}
+	}
+	p.sentBy[id] = sentMsg{agent, room}
 }
 
 // ensureApprovalsRoom creates the private room in which approvers get one
@@ -565,7 +649,7 @@ func (p *proxy) announceHold(eventID, room, agent, body string, hit *rule) {
 	// In the agents' room: a short note without a mention, so the room stays quiet.
 	notice, err := p.sendRoomMessage(room, map[string]any{
 		"msgtype":      "m.text",
-		"body":         "⚠️ Held, not delivered to other agents: " + hit.Reason + " (rule " + hit.ID + "). Waiting for a human decision.",
+		"body":         p.in("⚠️ Held, not delivered to other agents: ", "⚠️ Angehalten, nicht zugestellt: ") + p.reasonWords(hit) + " (" + hit.ID + "). " + p.in("Waiting for a human decision.", "Ein Mensch entscheidet."),
 		"m.relates_to": map[string]any{"m.in_reply_to": map[string]any{"event_id": eventID}},
 	})
 	if err != nil {
@@ -573,11 +657,7 @@ func (p *proxy) announceHold(eventID, room, agent, body string, hit *rule) {
 	}
 	// In the approvals room: the request, with the text and a link to the message.
 	link := p.permalink(room, eventID)
-	plain := "⚠️ Held message from " + agent + "\nReason: " + hit.Reason + " (rule " + hit.ID + ")\n\n> " +
-		strings.ReplaceAll(body, "\n", "\n> ") + "\n\nOpen in the room: " + link + "\nReact here with ✅ to deliver it or ❌ to delete it."
-	htmlBody := "⚠️ <b>Held message</b> from " + html.EscapeString(agent) + "<br>Reason: " + html.EscapeString(hit.Reason) +
-		" (rule <code>" + html.EscapeString(hit.ID) + "</code>)<blockquote>" + strings.ReplaceAll(html.EscapeString(body), "\n", "<br>") +
-		"</blockquote><a href=\"" + html.EscapeString(link) + "\">Open the message in its room</a><br>React here with ✅ to deliver it or ❌ to delete it."
+	plain, htmlBody := p.request(agent, body, link, hit)
 	approval, err := p.sendRoomMessage(p.setup.ApprovalsRoomID, map[string]any{
 		"msgtype":        "m.text",
 		"body":           plain,
@@ -626,15 +706,13 @@ func (p *proxy) backfillApprovals() {
 			continue
 		}
 		link := p.permalink(o.room, o.id)
+		plain, rich := p.request(o.sender, heldBody, link, &rule{ID: o.rule, Reason: o.reason})
 		approval, err := p.sendRoomMessage(p.setup.ApprovalsRoomID, map[string]any{
-			"msgtype": "m.text",
-			"body": "⚠️ Held message from " + o.sender + "\nReason: " + o.reason + " (rule " + o.rule + ")\n\n> " + heldBody +
-				"\n\nOpen in the room: " + link + "\nReact here with ✅ to deliver it or ❌ to delete it.",
-			"format": "org.matrix.custom.html",
-			"formatted_body": "⚠️ <b>Held message</b> from " + html.EscapeString(o.sender) + "<br>Reason: " + html.EscapeString(o.reason) +
-				" (rule <code>" + html.EscapeString(o.rule) + "</code>)<blockquote>" + html.EscapeString(heldBody) +
-				"</blockquote><a href=\"" + html.EscapeString(link) + "\">Open the message in its room</a><br>React here with ✅ to deliver it or ❌ to delete it.",
-			"m.mentions": map[string]any{"user_ids": p.setup.Approvers},
+			"msgtype":        "m.text",
+			"body":           plain,
+			"format":         "org.matrix.custom.html",
+			"formatted_body": rich,
+			"m.mentions":     map[string]any{"user_ids": p.setup.Approvers},
 		})
 		if err != nil {
 			continue
@@ -808,6 +886,7 @@ func (p *proxy) visibleToAgent(e any, agent string) bool {
 	if p.aboutAHold(ev) {
 		return false
 	}
+	p.newTask(agent, ev)
 	return true
 }
 
@@ -1015,11 +1094,12 @@ func (p *proxy) finishApprove(h *heldMsg, sender string) {
 	p.wakeWaiters()
 	p.mu.Unlock()
 	logJSON("message_approved", "event_id", target, "by", sender)
+	p.record(map[string]any{"id": target, "outcome": "approved", "by": sender})
 	if warn != "" {
 		_ = p.torhaus.do("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/redact/"+url.PathEscape(warn)+"/"+randHex(8), map[string]any{}, nil)
 	}
-	p.sayInRoom(roomID, "✅ Delivered to the other agents. Approved by "+sender+".")
-	p.report(h.ApprovalID, "✅ Delivered to the other agents.")
+	p.sayInRoom(roomID, p.in("✅ Delivered to the other agents. Approved by ", "✅ Zugestellt. Freigegeben von ")+sender+".")
+	p.report(h.ApprovalID, p.in("✅ Delivered to the other agents.", "✅ Zugestellt."))
 }
 
 // finishReject withholds the message and tells the sender the fixed sentence.
@@ -1047,6 +1127,7 @@ func (p *proxy) finishReject(h *heldMsg, sender, humanText string) {
 	p.wakeWaiters()
 	p.mu.Unlock()
 	logJSON("message_rejected", "event_id", target, "by", sender)
+	p.record(map[string]any{"id": target, "outcome": "rejected", "by": sender})
 	if tooMany {
 		logJSON("agent_stopped", "agent", agent, "by", "torhaus", "reason", "rejections within an hour", "limit", p.rejectLimit)
 		defer func() {
@@ -1060,8 +1141,8 @@ func (p *proxy) finishReject(h *heldMsg, sender, humanText string) {
 	if err != nil {
 		logJSON("redact_failed", "error", err.Error())
 	}
-	p.sayInRoom(roomID, "❌ Not delivered. The sender may try again, and was not told why. Rejected by "+sender+".")
-	p.report(approval, "❌ Not delivered. The sender may try again, and was not told why.")
+	p.sayInRoom(roomID, p.in("❌ Not delivered. The sender may try again, and was not told why. Rejected by ", "❌ Nicht zugestellt. Der Agent darf es anders versuchen und erfährt den Grund nicht. Abgelehnt von ")+sender+".")
+	p.report(approval, p.in("❌ Not delivered. The sender may try again, and was not told why.", "❌ Nicht zugestellt. Der Agent darf es anders versuchen und erfährt den Grund nicht."))
 }
 
 // finishStop withholds the message and refuses further sends from that agent.
@@ -1084,6 +1165,7 @@ func (p *proxy) finishStop(h *heldMsg, sender string) {
 	p.wakeWaiters()
 	p.mu.Unlock()
 	logJSON("agent_stopped", "event_id", target, "agent", agent, "by", sender)
+	p.record(map[string]any{"id": target, "outcome": "stopped", "by": sender})
 	err := p.torhaus.do("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/redact/"+url.PathEscape(target)+"/"+randHex(8),
 		map[string]any{"reason": "stopped by " + sender}, nil)
 	if err != nil {

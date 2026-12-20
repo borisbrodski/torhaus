@@ -15,6 +15,9 @@ import {
 } from "@xyflow/react";
 import { layout } from "./layout.js";
 import { RoleIcon, roleOf, ROLE_LABEL, KIND_LABEL, ROLE_HUE } from "./icons.jsx";
+import { t, lang, locale, switchTo } from "./i18n.js";
+
+document.documentElement.lang = lang;
 
 const API = "/admin/api/snapshot";
 const WATCH = "/admin/api/watch";
@@ -66,21 +69,21 @@ function TorhausNode({ data, selected }) {
       </div>
       <div className="node-body">
         <div className="node-kind">
-          <span className="dot" title={STATE_LABEL[data.state] ?? data.state} />
-          {ROLE_LABEL[role] ?? KIND_LABEL[data.kind] ?? data.kind}
+          <span className="dot" title={t(STATE_LABEL[data.state] ?? data.state)} />
+          {t(ROLE_LABEL[role] ?? KIND_LABEL[data.kind] ?? data.kind)}
         </div>
         <div className="node-label">
-          {data.label}
-          {data.activity && <span className={`activity activity-${data.activity}`}>{data.activity === "busy" ? "working" : "idle"}</span>}
+          {t(data.label)}
+          {data.activity && <span className={`activity activity-${data.activity}`}>{t(data.activity === "busy" ? "working" : "idle")}</span>}
         </div>
-        {data.detail && <div className="node-detail">{data.detail}</div>}
+        {data.detail && <div className="node-detail">{t(data.detail)}</div>}
       </div>
     </div>
   );
 }
 
 function ZoneHeader({ data }) {
-  return <div className="zone-head">{data.label}</div>;
+  return <div className="zone-head">{t(data.label)}</div>;
 }
 
 // A trust boundary: the dotted box every threat model draws, because the
@@ -91,7 +94,7 @@ function ZoneHeader({ data }) {
 function Boundary({ data }) {
   return (
     <div className="boundary">
-      <span className="boundary-label">{data.label}</span>
+      <span className="boundary-label">{t(data.label)}</span>
     </div>
   );
 }
@@ -263,7 +266,7 @@ function Board({ snap, selected, setSelected }) {
         // thicket. A line carries its meaning in its colour (the legend says
         // which); the words appear when they matter -- something is held, or
         // the human clicked one end of it.
-        label: l.held > 0 ? `${l.held} held` : touches(l) ? l.label : undefined,
+        label: l.held > 0 ? t("{n} held", { n: l.held }) : touches(l) ? t(l.label) : undefined,
         // Every line that can carry something moves, in the direction it
         // carries it (asked for 2026-12-17). A line that is not possible yet
         // stands still, which is how the two are told apart at a glance. The
@@ -311,21 +314,21 @@ function Board({ snap, selected, setSelected }) {
       <Controls position="top-left" showInteractive={false} />
       <Panel position="bottom-left" className="legend">
         <div className="legend-row">
-          <i className="l-mtls" /> client certificate
+          <i className="l-mtls" /> {t("client certificate")}
         </div>
         <div className="legend-row">
-          <i className="l-internal" /> inside, unix socket
+          <i className="l-internal" /> {t("inside, unix socket")}
         </div>
         <div className="legend-row">
-          <i className="l-plain" /> nothing asked of the caller
+          <i className="l-plain" /> {t("nothing asked of the caller")}
         </div>
         <div className="legend-row">
-          <i className="l-blocked" /> not possible yet, stands still
+          <i className="l-blocked" /> {t("not possible yet, stands still")}
         </div>
         <div className="legend-row">
-          <i className="l-rest" /> at an idle agent: stands still
+          <i className="l-rest" /> {t("at an idle agent: stands still")}
         </div>
-        <button onClick={resetLayout}>reset layout</button>
+        <button onClick={resetLayout}>{t("reset layout")}</button>
       </Panel>
     </ReactFlow>
   );
@@ -374,27 +377,34 @@ export default function App() {
           Tor<b>haus</b> <span className="sep">·</span> admin
         </div>
         <div className="where">
-          {snap ? `installation ${snap.installation}` : "…"}
+          {snap ? t("installation {name}", { name: snap.installation }) : "…"}
           {error && <span className="err"> — {error}</span>}
         </div>
         <div className="counters">
-          <Counter n={counts.held ?? 0} label="held now" tone={counts.held ? "warn" : "ok"} />
-          <Counter n={counts.approved ?? 0} label="approved" />
-          <Counter n={counts.rejected ?? 0} label="rejected" tone="bad" />
-          {(counts.stopped ?? 0) > 0 && <Counter n={counts.stopped} label="agents stopped" tone="bad" />}
-          <Counter n={counts.certificates ?? 0} label="certificates" />
-          <Counter n={counts.revoked ?? 0} label="revoked" tone={counts.revoked ? "bad" : undefined} />
+          <Counter n={counts.held ?? 0} label={t("held now")} tone={counts.held ? "warn" : "ok"} />
+          <Counter n={counts.approved ?? 0} label={t("approved")} />
+          <Counter n={counts.rejected ?? 0} label={t("rejected")} tone="bad" />
+          {(counts.stopped ?? 0) > 0 && <Counter n={counts.stopped} label={t("agents stopped")} tone="bad" />}
+          <Counter n={counts.certificates ?? 0} label={t("certificates")} />
+          <Counter n={counts.revoked ?? 0} label={t("revoked")} tone={counts.revoked ? "bad" : undefined} />
         </div>
-        <a className="look-switch" href="show.html" title="the same installation, drawn for people who are not engineers">
-          SHOW VIEW →
+        <span className="langs">
+          {["de", "en"].map((l) => (
+            <button key={l} type="button" className={l === lang ? "on" : ""} onClick={() => switchTo(l)}>
+              {l.toUpperCase()}
+            </button>
+          ))}
+        </span>
+        <a className="look-switch" href="show.html" title={t("the same installation, drawn for people who are not engineers")}>
+          {t("SHOW VIEW →")}
         </a>
         {watch && (
           <button
             className="stop-all"
-            title="Stop every agent: nothing they send is accepted, and their sandboxes are stopped"
-            onClick={() => setAsking({ kind: "agents", name: "all", verb: "stop", label: "every agent" })}
+            title={t("Stop every agent: nothing they send is accepted, and their sandboxes are stopped")}
+            onClick={() => setAsking({ kind: "agents", name: "all", verb: "stop", label: t("every agent") })}
           >
-            STOP ALL AGENTS
+            {t("STOP ALL AGENTS")}
           </button>
         )}
       </header>
@@ -415,55 +425,55 @@ export default function App() {
                   <RoleIcon node={shown} />
                 </span>
                 <div>
-                  <h2>{shown.label}</h2>
+                  <h2>{t(shown.label)}</h2>
                   <p className="muted">
-                    {ROLE_LABEL[roleOf(shown)] ?? KIND_LABEL[shown.kind] ?? shown.kind}
+                    {t(ROLE_LABEL[roleOf(shown)] ?? KIND_LABEL[shown.kind] ?? shown.kind)}
                     {" · "}
-                    {STATE_LABEL[shown.state] ?? shown.state}
+                    {t(STATE_LABEL[shown.state] ?? shown.state)}
                   </p>
                 </div>
               </div>
-              {shown.detail && <p>{shown.detail}</p>}
+              {shown.detail && <p>{t(shown.detail)}</p>}
               <Links snap={snap} id={shown.id} />
               {shown.facts &&
                 Object.entries(shown.facts).map(([k, v]) => (
                   <p key={k} className="fact">
-                    <span>{k}</span>
-                    <code>{v}</code>
+                    <span>{t(k)}</span>
+                    <code>{t(v)}</code>
                   </p>
                 ))}
               {watch && <NodeActions node={shown} ask={setAsking} />}
-              <button onClick={() => setSelected(null)}>back to events</button>
+              <button onClick={() => setSelected(null)}>{t("back to events")}</button>
             </section>
           ) : (
             <section>
-              <h2>Events</h2>
-              <p className="muted">every message the rules stopped, and what a human decided</p>
+              <h2>{t("Events")}</h2>
+              <p className="muted">{t("every message the rules stopped, and what a human decided")}</p>
               <ul className="events">
                 {(snap?.events ?? []).map((e) => (
                   <li key={e.id} className={`ev ev-${e.kind}`}>
                     <div className="ev-head">
-                      <span className="ev-kind">{e.kind}</span>
-                      <span className="ev-when">{e.at ? new Date(e.at).toLocaleString() : ""}</span>
+                      <span className="ev-kind">{t(e.kind)}</span>
+                      <span className="ev-when">{e.at ? new Date(e.at).toLocaleString(locale()) : ""}</span>
                     </div>
                     <div className="ev-who">{e.who}</div>
-                    {e.reason && <div className="ev-reason">{e.reason}</div>}
+                    {e.reason && <div className="ev-reason">{t(e.reason)}</div>}
                   </li>
                 ))}
                 {snap && (snap.events ?? []).length === 0 && (
-                  <li className="muted">nothing has been held yet</li>
+                  <li className="muted">{t("nothing has been held yet")}</li>
                 )}
               </ul>
               {watch && (
                 <>
-                  <h2 className="second">Watchman</h2>
-                  <p className="muted">what stopped, what was started, what a human did</p>
+                  <h2 className="second">{t("Watchman")}</h2>
+                  <p className="muted">{t("what stopped, what was started, what a human did")}</p>
                   <ul className="events">
                     {[...(watch.events ?? [])].reverse().slice(0, 30).map((e, i) => (
                       <li key={i} className={`ev ev-w-${e.level}`}>
                         <div className="ev-head">
                           <span className="ev-kind">{e.level}</span>
-                          <span className="ev-when">{new Date(e.at).toLocaleString()}</span>
+                          <span className="ev-when">{new Date(e.at).toLocaleString(locale())}</span>
                         </div>
                         <div className="ev-reason">{e.text}</div>
                       </li>
@@ -484,7 +494,7 @@ export default function App() {
 // fill up, and the two things that must answer.
 function Health({ watch }) {
   if (!watch) {
-    return <div className="health health-none">no watchman answers: nothing is looking after the parts</div>;
+    return <div className="health health-none">{t("no watchman answers: nothing is looking after the parts")}</div>;
   }
   const r = watch.resources ?? {};
   const bad = Object.fromEntries((watch.findings ?? []).map((f) => [f.what, f.level]));
@@ -492,22 +502,22 @@ function Health({ watch }) {
   const kept = (watch.units ?? []).filter((u) => u.want === "stopped");
   return (
     <div className="health">
-      <span className={`h ${bad.disk ?? "ok"}`}>disk {Math.round(r.disk_free_pct ?? 0)}% free</span>
-      <span className={`h ${bad.memory ?? "ok"}`}>memory {Math.round(r.mem_avail_pct ?? 0)}% available</span>
+      <span className={`h ${bad.disk ?? "ok"}`}>{t("disk {n}% free", { n: Math.round(r.disk_free_pct ?? 0) })}</span>
+      <span className={`h ${bad.memory ?? "ok"}`}>{t("memory {n}% available", { n: Math.round(r.mem_avail_pct ?? 0) })}</span>
       <span className={`h ${bad.cpu ?? "ok"}`}>
-        load {(r.load1 ?? 0).toFixed(1)} on {r.cpus ?? "?"} cores
+        {t("load {a} on {b} cores", { a: (r.load1 ?? 0).toFixed(1), b: r.cpus ?? "?" })}
       </span>
       {Object.entries(watch.checks ?? {}).map(([k, v]) => (
         <span key={k} className={`h ${v === "ok" ? "ok" : "alarm"}`} title={v}>
-          {k} {v === "ok" ? "answers" : "does not answer"}
+          {t(v === "ok" ? "{what} answers" : "{what} does not answer", { what: k })}
         </span>
       ))}
       <span className={`h ${down.length ? "alarm" : "ok"}`} title={down.map((u) => u.name).join(", ")}>
-        {down.length ? `${down.length} part${down.length > 1 ? "s" : ""} down` : `all ${(watch.units ?? []).length - kept.length} parts run`}
+        {down.length ? t("{n} parts down", { n: down.length }) : t("all {n} parts run", { n: (watch.units ?? []).length - kept.length })}
       </span>
       {kept.length > 0 && (
         <span className="h warn" title={kept.map((u) => u.name).join(", ")}>
-          {kept.length} kept stopped
+          {t("{n} kept stopped", { n: kept.length })}
         </span>
       )}
     </div>
@@ -521,23 +531,23 @@ function NodeActions({ node, ask }) {
   if (node.agent) {
     const stopped = node.state === "halted" || node.state === "down";
     return stopped ? (
-      <button className="act act-start" onClick={() => ask({ kind: "agents", name: node.agent, verb: "start", label: node.label })}>
-        Start this agent again
+      <button className="act act-start" onClick={() => ask({ kind: "agents", name: node.agent, verb: "start", label: t(node.label) })}>
+        {t("Start this agent again")}
       </button>
     ) : (
-      <button className="act act-stop" onClick={() => ask({ kind: "agents", name: node.agent, verb: "stop", label: node.label })}>
-        STOP this agent
+      <button className="act act-stop" onClick={() => ask({ kind: "agents", name: node.agent, verb: "stop", label: t(node.label) })}>
+        {t("STOP this agent")}
       </button>
     );
   }
   if (!node.unit || node.id === "edge" || node.id === "watchman") return null;
   return node.state === "up" ? (
-    <button className="act" onClick={() => ask({ kind: "units", name: node.unit, verb: "stop", label: node.label })}>
-      Stop this part and keep it stopped
+    <button className="act" onClick={() => ask({ kind: "units", name: node.unit, verb: "stop", label: t(node.label) })}>
+        {t("Stop this part and keep it stopped")}
     </button>
   ) : (
-    <button className="act act-start" onClick={() => ask({ kind: "units", name: node.unit, verb: "start", label: node.label })}>
-      Run this part again
+    <button className="act act-start" onClick={() => ask({ kind: "units", name: node.unit, verb: "start", label: t(node.label) })}>
+        {t("Run this part again")}
     </button>
   );
 }
@@ -590,19 +600,19 @@ function Confirm({ action, open, close, done }) {
     <div className="veil" onClick={close}>
       <form className={`confirm ${stop ? "is-stop" : ""}`} onClick={(e) => e.stopPropagation()} onSubmit={submit}>
         <h2>
-          {stop ? "Stop" : "Start"} {action.label}?
+          {t(stop ? "Stop {what}?" : "Start {what}?", { what: action.label })}
         </h2>
-        <p>{CONSEQUENCE[`${action.kind}/${action.verb}`]}</p>
+        <p>{t(CONSEQUENCE[`${action.kind}/${action.verb}`])}</p>
         {open ? (
-          <p className="showroom">Showroom installation: no login is asked. Anyone who reaches this page can do this.</p>
+          <p className="showroom">{t("Showroom installation: no login is asked. Anyone who reaches this page can do this.")}</p>
         ) : (
           <>
             <label>
-              Your Matrix name
+              {t("Your Matrix name")}
               <input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="username" autoFocus={!user} />
             </label>
             <label>
-              Your password
+              {t("Your password")}
               <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus={!!user} />
             </label>
           </>
@@ -610,10 +620,10 @@ function Confirm({ action, open, close, done }) {
         {error && <p className="err">{error}</p>}
         <div className="confirm-row">
           <button type="button" onClick={close}>
-            cancel
+            {t("cancel")}
           </button>
           <button type="submit" className={stop ? "act-stop" : "act-start"} disabled={busy || (!open && (!user || !password))} autoFocus={open}>
-            {busy ? "…" : stop ? "Stop" : "Start"}
+            {busy ? "…" : t(stop ? "Stop" : "Start")}
           </button>
         </div>
       </form>
@@ -629,16 +639,16 @@ function Links({ snap, id }) {
   const name = (nid) => (snap?.nodes ?? []).find((n) => n.id === nid)?.label ?? nid;
   return (
     <div className="links">
-      <h3>reaches</h3>
+      <h3>{t("reaches")}</h3>
       {rows.map((l) => (
         <div key={l.id} className={`link link-${l.kind}`}>
           <span className="link-dir">
             {l.from === id ? "→ " : "← "}
-            {name(l.from === id ? l.to : l.from)}
+            {t(name(l.from === id ? l.to : l.from))}
           </span>
           <span className="link-how">
-            {l.label}
-            {l.held > 0 ? ` · ${l.held} held` : ""}
+            {t(l.label)}
+            {l.held > 0 ? " · " + t("{n} held", { n: l.held }) : ""}
           </span>
         </div>
       ))}

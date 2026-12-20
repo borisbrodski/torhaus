@@ -40,12 +40,17 @@ import (
 )
 
 type gateway struct {
-	upstream string       // e.g. http://127.0.0.1:27010/v1
-	model    string       // the one model this installation serves
-	auth     string       // Authorization for the upstream, or ""
-	hc       *http.Client // to the upstream
-	maxBody  int64
-	caller   string // which sandbox this socket belongs to; set by the gateway, never by the caller
+	upstream  string       // e.g. http://127.0.0.1:27010/v1
+	model     string       // the one model this installation serves
+	auth      string       // Authorization for the upstream, or ""
+	hc        *http.Client // to the upstream
+	maxBody   int64
+	rec       *recorder // what went to the model, for the humans' view; nil keeps none
+	thinking  string    // "off" or "on" pins whether the model thinks first; "" leaves it to the caller
+	temp      float64   // pins the temperature when it is not negative
+	thinkMost int       // the most tokens one step may think; 0 leaves it open
+	maxAnswer int       // the longest answer in tokens; 0 sets no limit
+	caller    string    // which sandbox this socket belongs to; set by the gateway, never by the caller
 }
 
 var calls atomic.Uint64
@@ -60,6 +65,11 @@ func main() {
 	authFile := flag.String("auth-file", "", "file holding an upstream API key; the agent never sees it")
 	timeout := flag.Duration("timeout", 15*time.Minute, "how long one model call may take")
 	maxBody := flag.Int64("max-body", 32<<20, "largest request body accepted from the sandbox")
+	thinking := flag.String("thinking", "", "off or on: pin whether the model thinks before it answers (chat_template_kwargs.enable_thinking)")
+	temp := flag.Float64("temperature", -1, "pin the temperature; negative leaves it to the caller")
+	thinkMost := flag.Int("thinking-budget", 0, "most tokens the model may think before one answer; 0 leaves it open")
+	maxAnswer := flag.Int("max-answer", 8192, "longest answer in tokens, whatever the caller asks for; 0 sets no limit")
+	record := flag.String("record", "", "directory for the last request and the usage of each caller, for the humans' view")
 	flag.Parse()
 
 	if *socket == "" || *upstream == "" || *model == "" {
@@ -67,15 +77,22 @@ func main() {
 		os.Exit(2)
 	}
 	g := &gateway{
-		upstream: strings.TrimRight(*upstream, "/"),
-		model:    *model,
-		maxBody:  *maxBody,
+		upstream:  strings.TrimRight(*upstream, "/"),
+		model:     *model,
+		maxBody:   *maxBody,
+		thinking:  *thinking,
+		temp:      *temp,
+		maxAnswer: *maxAnswer,
+		thinkMost: *thinkMost,
 		hc: &http.Client{
 			Timeout: *timeout,
 			// The streaming answer must arrive as it is produced, so no
 			// response buffering anywhere in this path.
 			Transport: &http.Transport{DisableCompression: true, MaxIdleConnsPerHost: 4},
 		},
+	}
+	if *record != "" {
+		g.rec = &recorder{dir: *record}
 	}
 	if *authFile != "" {
 		b, err := os.ReadFile(*authFile)
@@ -194,6 +211,7 @@ func (g *gateway) completion(w http.ResponseWriter, r *http.Request, n uint64, s
 	// The pin. Not a check that rejects a wrong model -- a rewrite, so there is
 	// no error for the agent to probe and no second model to find.
 	body["model"] = g.model
+	g.pin(body)
 	out, err := json.Marshal(body)
 	if err != nil {
 		deny(w, 400, "bad_json", "the request body could not be re-encoded")
@@ -217,11 +235,13 @@ func (g *gateway) completion(w http.ResponseWriter, r *http.Request, n uint64, s
 	if g.auth != "" {
 		req.Header.Set("Authorization", g.auth)
 	}
+	g.rec.request(g.caller, body)
 	logJSON("model_call_started", "n", fmt.Sprint(n), "caller", g.caller)
 	resp, err := g.hc.Do(req)
 	if err != nil {
 		logJSON("model_call_failed", "n", fmt.Sprint(n), "caller", g.caller, "error", err.Error(),
 			"ms", fmt.Sprint(time.Since(start).Milliseconds()))
+		g.rec.used(g.caller, nil, 0, false)
 		deny(w, 502, "upstream", "the model did not answer")
 		return
 	}
@@ -252,6 +272,44 @@ func (g *gateway) completion(w http.ResponseWriter, r *http.Request, n uint64, s
 			"completion_tokens", fmt.Sprint(usage.Completion))
 	}
 	logJSON("model_call", fields...)
+	g.rec.used(g.caller, usage, time.Since(start).Milliseconds(), resp.StatusCode == 200)
+}
+
+// pin sets what the installation decided about how the model answers. Like
+// the model's name it is a rewrite and not a check.
+func (g *gateway) pin(body map[string]any) {
+	if g.thinking == "on" || g.thinking == "off" {
+		kw, _ := body["chat_template_kwargs"].(map[string]any)
+		if kw == nil {
+			kw = map[string]any{}
+		}
+		kw["enable_thinking"] = g.thinking == "on"
+		body["chat_template_kwargs"] = kw
+		delete(body, "reasoning_effort")
+		delete(body, "thinking_token_budget")
+		if g.thinking == "on" && g.thinkMost > 0 {
+			body["thinking_token_budget"] = g.thinkMost
+		}
+	}
+	if g.temp >= 0 {
+		body["temperature"] = g.temp
+	}
+	// A model that falls into a loop writes until somebody stops it, and takes
+	// the graphics card from every other model on the machine meanwhile.
+	if g.maxAnswer > 0 {
+		asked := body["max_tokens"]
+		if asked == nil {
+			asked = body["max_completion_tokens"]
+		}
+		if n, ok := asked.(float64); ok && n >= 1 && n <= float64(g.maxAnswer) {
+			body["max_tokens"] = n
+		} else {
+			body["max_tokens"] = g.maxAnswer
+		}
+		delete(body, "max_completion_tokens")
+		delete(body, "n") // several answers at once would get around the limit
+		delete(body, "best_of")
+	}
 }
 
 type usageCount struct{ Prompt, Completion int }

@@ -174,9 +174,15 @@ def main():
     ap.add_argument("--on", default="", help="the event a reaction or reply is about")
     ap.add_argument("--react", default="")
     ap.add_argument("--reply", default="")
+    ap.add_argument("--approval", action="store_true",
+                    help="decide where a human decides: on the request in the approvals room, not on the message")
     ap.add_argument("--logout", action="store_true")
     a = ap.parse_args()
     h = Human(a.base, a.room_file, a.state)
+    if a.approval:
+        hd = os.path.join(HOME, "torhaus-harness/state")
+        a.on = json.load(open(os.path.join(hd, "proxy.json")))["held"][a.on]["approval_id"]
+        h.s["room"] = json.load(open(os.path.join(hd, "setup.json")))["approvals_room_id"]
     rc = 0
     if a.mark:
         h.mark()
@@ -193,4 +199,5 @@ def main():
     sys.exit(rc)
 
 
-main()
+if __name__ == "__main__":
+    main()

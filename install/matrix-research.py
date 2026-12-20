@@ -111,6 +111,25 @@ def patch_allowlist(setup_path, hermes, research, shared):
     write_json(setup_path, setup)
 
 
+TOPIC = ("The two agents talk here. You can read every line and react to a held one; "
+         "only the agents write. Not encrypted, so the history stays readable.")
+
+
+def power(agents):
+    """Agents write, humans read and react. Nobody but Torhaus changes the room."""
+    return {
+        "users": {a: 10 for a in agents},
+        "users_default": 0,
+        "events_default": 10,
+        "events": {"m.reaction": 0, "m.room.message": 10},
+        "state_default": 100,
+        "redact": 100,
+        "invite": 100,
+        "kick": 100,
+        "ban": 100,
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     home = os.path.expanduser("~")
@@ -118,7 +137,7 @@ def main():
     ap.add_argument("--harness", default=os.path.join(home, "torhaus-harness"))
     ap.add_argument("--dir", default=os.path.join(home, "torhaus-research"))
     ap.add_argument("--model", default="general")
-    ap.add_argument("--name", default="Torhaus agents")
+    ap.add_argument("--name", default="Agents among themselves (read only)")
     ap.add_argument("--localpart", default="agent-research")
     ap.add_argument("--keep", action="store_true",
                     help="the room and the account already exist; only refresh the allowlist")
@@ -138,6 +157,14 @@ def main():
         hermes["peers"] = [research["user_id"]]
         write_json(hermes_path, hermes)
         patch_allowlist(setup_path, hermes, research, shared)
+        # A room from before the humans' side was read only gets the same rules.
+        base_setup = load(os.path.join(args.base, "state", "setup.json"))
+        th = MX(os.path.join(args.base, "synapse", "run", "main.sock"), base_setup["torhaus"]["token"])
+        state = "/_matrix/client/v3/rooms/" + esc(shared) + "/state/"
+        th.call("PUT", state + "m.room.name", {"name": args.name})
+        th.call("PUT", state + "m.room.topic", {"topic": TOPIC})
+        th.call("PUT", state + "m.room.power_levels", power([hermes["user_id"], research["user_id"]]))
+        th.call("PUT", "/_matrix/client/v3/rooms/" + esc(hermes["room_id"]) + "/state/m.room.name", {"name": "Agent: your tasks"})
         print("research room:", shared)
         print("research agent:", research["user_id"])
         return
@@ -163,16 +190,10 @@ def main():
     # is not in this list on purpose.
     room = th.call("POST", "/_matrix/client/v3/createRoom", {
         "name": args.name,
-        "topic": "The two sandboxes talk here. You can read every line. Not encrypted, so the history stays readable.",
+        "topic": TOPIC,
         "preset": "private_chat",
         "invite": approvers + [hermes["user_id"], agent["user_id"]],
-        "power_level_content_override": {
-            "users": {u: 50 for u in approvers},
-            "redact": 50,
-            "invite": 100,
-            "kick": 100,
-            "ban": 100,
-        },
+        "power_level_content_override": power([hermes["user_id"], agent["user_id"]]),
     })["room_id"]
     for user in approvers + [hermes["user_id"], agent["user_id"]]:
         th.call("POST", "/_synapse/admin/v1/join/" + esc(room), {"user_id": user})

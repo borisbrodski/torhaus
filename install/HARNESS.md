@@ -111,7 +111,8 @@ first sandbox's. There is still no network in it. The internet it will
 eventually have is the first egress any Torhaus compartment gets, and it is
 not this step: when it comes, it comes through a proxy of ours or not at all.
 
-The two of them share one room, **Torhaus agents**, and the human is in it.
+The two of them share one room, **Agents among themselves (read only)**, and the human is in it: they read every
+line and may react to a held one, and only the agents write.
 The research account is not in the harness room, so work a human handed the
 first agent stays there. Each agent's allowlist is on its account in the hold
 proxy, which both sandboxes use, so a line one of them has held is hidden from

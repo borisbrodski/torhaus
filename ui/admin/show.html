@@ -10,15 +10,18 @@
       <canvas id="sky"></canvas>
       <div id="scene"></div>
       <header id="top">
-        <div class="brand"><b>TOR</b>HAUS <span id="mode" class="mode">CONNECTING</span></div>
+        <div class="brand"><b>TOR</b>HAUS <span id="mode" class="mode" data-t="CONNECTING">CONNECTING</span></div>
         <div class="top-right">
           <span id="held" class="held-count" hidden></span>
           <span id="clock"></span>
-          <a class="switch" href="./" title="the engineer's view of the same installation">ENGINEER VIEW →</a>
+          <span class="langs"><button type="button" data-lang="de">DE</button><button type="button" data-lang="en">EN</button></span>
+          <button type="button" class="switch" id="settings" data-t="SETTINGS">SETTINGS</button>
+          <a class="switch" href="./" data-t="ENGINEER VIEW →">ENGINEER VIEW →</a>
         </div>
       </header>
       <aside id="panel" hidden></aside>
-      <footer id="caption"><div id="line">Waiting for something to happen.</div><ol id="log"></ol></footer>
+      <div id="sheet" hidden></div>
+      <footer id="caption"><div id="line" data-t="Waiting for something to happen.">Waiting for something to happen.</div><ol id="log"></ol></footer>
     </div>
     <script type="module" src="/src/show/main.js"></script>
   </body>

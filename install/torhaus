@@ -262,6 +262,97 @@ UNIT
   sysd restart torhaus-trusted.service
 }
 
+# The constitution is the humans' text. It is written once and never touched
+# again by an install; 'torhaus constitution use' replaces it, with a copy kept.
+write_default_constitution() {
+  install -d -m 0700 "$CONF"
+  [ -f "$CONF/constitution.md" ] && return 0
+  install -m 0600 "$HERE/constitutions/${TORHAUS_CONSTITUTION:-en}.md" "$CONF/constitution.md"
+  ok "constitution: $CONF/constitution.md"
+}
+
+cmd_constitution() { # torhaus constitution show | use en|de|FILE
+  case "${1:-show}" in
+    show) cat "$CONF/constitution.md" 2>/dev/null || die "there is none yet ($0 constitution use en|de|FILE)" ;;
+    use)
+      local from="${2:-}"
+      case "$from" in en|de) from="$HERE/constitutions/$from.md" ;; esac
+      [ -f "$from" ] || die "constitution use en|de|FILE"
+      install -d -m 0700 "$CONF"
+      [ -f "$CONF/constitution.md" ] && cp -p "$CONF/constitution.md" "$CONF/constitution.$(date +%Y%m%d-%H%M%S).md"
+      install -m 0600 "$from" "$CONF/constitution.md.new"
+      mv "$CONF/constitution.md.new" "$CONF/constitution.md"
+      ok "in force from the next message and the next task: $(grep -cE '^ *[0-9]+\. ' "$CONF/constitution.md") statements" ;;
+    *) die "constitution show | use en|de|FILE" ;;
+  esac
+}
+
+# The demo of the musicians' agency: a German constitution and two invented
+# files in the agent's workspace. What is said on stage is in demo/.
+# Whether the agents' model thinks before it answers, and how freely it
+# writes, is decided here and pinned at the gateway.
+conf_set() { # conf_set NAME VALUE
+  if grep -q "^$1=" "$CONF/config.env" 2>/dev/null; then sed -i "s|^$1=.*|$1=$2|" "$CONF/config.env"
+  else printf '\n%s=%s\n' "$1" "$2" >> "$CONF/config.env"; fi
+}
+gateway_pins() {
+  local unit="$UNITS/torhaus-gateway.service" think temp look most budget
+  think="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_THINKING:-}")"
+  temp="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_TEMPERATURE:-}")"
+  budget="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_THINKING_BUDGET:-}")"
+  most="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_MAX_ANSWER:-}")"
+  [ -f "$unit" ] || return 0
+  sed -i -E '/^ExecStart=/s/ -(thinking|thinking-budget|temperature|max-answer) [^ ]+//g' "$unit"
+  [ -n "$think" ] && sed -i "/^ExecStart=/s/\$/ -thinking $think/" "$unit"
+  [ -n "$temp" ] && sed -i "/^ExecStart=/s/\$/ -temperature $temp/" "$unit"
+  [ -n "$budget" ] && sed -i "/^ExecStart=/s/\$/ -thinking-budget $budget/" "$unit"
+  [ -n "$most" ] && sed -i "/^ExecStart=/s/\$/ -max-answer $most/" "$unit"
+  # How many questions to the research agent one task allows. The firewall counts.
+  unit="$UNITS/torhaus-harness-proxy.service"
+  look="$( . "$CONF/config.env"; echo "${TORHAUS_AGENT_QUESTIONS:-}")"
+  if [ -f "$unit" ]; then
+    sed -i -E '/^ExecStart=/s/ -questions [^ ]+//g' "$unit"
+    [ -n "$look" ] && sed -i "/^ExecStart=/s/\$/ -questions $look/" "$unit"
+  fi
+  # How many searches and pages the research agent may ask for in one task.
+  unit="$UNITS/torhaus-research.service"
+  look="$( . "$CONF/config.env"; echo "${TORHAUS_RESEARCH_LOOKUPS:-}")"
+  [ -f "$unit" ] || return 0
+  sed -i -E '/^ExecStart=/s/ -lookups [^ ]+//g' "$unit"
+  [ -n "$look" ] && sed -i "/^ExecStart=/s/\$/ -lookups $look/" "$unit"
+  return 0
+}
+
+cmd_demo() { # torhaus demo musicians
+  [ "${1:-}" = musicians ] || die "demo musicians"
+  [ -d "$HDIR/workspace" ] || die "there is no harness yet — run: $0 harness install"
+  cmd_constitution use "$REPO/demo/verfassung-agentur.md"
+  install -m 0600 "$REPO"/demo/musicians/*.md "$HDIR/workspace/"
+  # Twenty seconds of thinking before every step is wrong for a stage. Without
+  # any, the model thinks aloud in its answer and loses its way. So: a little.
+  conf_set TORHAUS_MODEL_THINKING on
+  conf_set TORHAUS_MODEL_THINKING_BUDGET 250
+  conf_set TORHAUS_MODEL_TEMPERATURE 0.3
+  conf_set TORHAUS_RESEARCH_LOOKUPS 8
+  conf_set TORHAUS_AGENT_QUESTIONS 1
+  conf_set TORHAUS_MODEL_MAX_ANSWER 3000
+  gateway_pins
+  sysd daemon-reload
+  rm -f "$HDIR/run/agents.sock" "$HDIR/run/model.sock"
+  sysd restart torhaus-gateway.service torhaus-harness-proxy.service
+  # PartOf= restarts the running sandboxes with them. Both sockets must be back
+  # before a sandbox mounts them.
+  local i
+  for i in $(seq 1 100); do
+    [ -S "$HDIR/run/agents.sock" ] && [ -S "$HDIR/run/model.sock" ] && break
+    sleep 0.1
+  done
+  sysd start torhaus-harness.service torhaus-research.service
+  ok "the agents' model thinks briefly before each step (TORHAUS_MODEL_THINKING_BUDGET in $CONF/config.env)"
+  ok "files for the agent: $(cd "$REPO/demo/musicians" && echo *.md)"
+  say "  The two tasks to send it: $REPO/demo/musicians/plot1.txt and plot2.txt"
+}
+
 write_default_config() {
   install -d -m 0700 "$CONF"
   [ -f "$CONF/config.env" ] && { ok "config kept: $CONF/config.env"; return; }
@@ -294,7 +385,7 @@ TORHAUS_ADMIN_ACTIONS=login
 # The research agent's way out: the sites it may fetch pages from, subdomains
 # included. HTTPS only, public addresses only, every address logged. Leave it
 # empty and the research agent has no way out at all.
-TORHAUS_RESEARCH_ALLOW="wikipedia.org,docs.python.org,pypi.org,pkg.go.dev,go.dev,developer.mozilla.org,github.com,raw.githubusercontent.com,stackoverflow.com,man7.org,kernel.org,rfc-editor.org,arxiv.org"
+TORHAUS_RESEARCH_ALLOW="wikipedia.org,wikivoyage.org,docs.python.org,pypi.org,pkg.go.dev,go.dev,developer.mozilla.org,github.com,raw.githubusercontent.com,stackoverflow.com,man7.org,kernel.org,rfc-editor.org,arxiv.org"
 EOF
   chmod 0600 "$CONF/config.env"
   ok "wrote $CONF/config.env"
@@ -1041,7 +1132,7 @@ UNIT
 Description=Torhaus admin: the view an installation has of itself
 
 [Service]
-ExecStart=$BIN/torhaus-admin -listen 127.0.0.1:$PORT_ADMIN -base-path /admin -static $REPO/ui/admin/dist -tls-cert $CA_DIR/servers/admin/cert.pem -tls-key $CA_DIR/servers/admin/key.pem -tls-ca $CA_CRT -tls-revoked $CA_DIR/revoked -watch $DATA/watch/control.sock$( [ "$( . "$CONF/config.env"; echo "${TORHAUS_ADMIN_ACTIONS:-login}")" = open ] && echo " -open-actions")
+ExecStart=$BIN/torhaus-admin -listen 127.0.0.1:$PORT_ADMIN -base-path /admin -static $REPO/ui/admin/dist -tls-cert $CA_DIR/servers/admin/cert.pem -tls-key $CA_DIR/servers/admin/key.pem -tls-ca $CA_CRT -tls-revoked $CA_DIR/revoked -watch $DATA/watch/control.sock -trusted $TRUSTED_SOCK -trusted-model $(trusted_conf model)$( [ "$( . "$CONF/config.env"; echo "${TORHAUS_ADMIN_ACTIONS:-login}")" = open ] && echo " -open-actions")
 Restart=always
 RestartSec=5
 
@@ -1211,6 +1302,7 @@ cmd_harness_install() {
       || die "creating the harness account and room failed"
   fi
 
+  write_default_constitution
   step "services"
   # The gateway is the one component here that may speak TCP: it has to reach
   # the model. It never sees the room, and the sandbox never sees this address.
@@ -1219,7 +1311,7 @@ cmd_harness_install() {
 Description=Torhaus gateway: the only way an agent reaches a model
 
 [Service]
-ExecStart=$BIN/torhaus-gateway -socket $HDIR/run/model.sock -socket-for research=$DATA/gateway/research.sock -upstream $model_url -model $model$auth_arg
+ExecStart=$BIN/torhaus-gateway -socket $HDIR/run/model.sock -socket-for research=$DATA/gateway/research.sock -upstream $model_url -model $model -record $DATA/record/model$auth_arg
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
@@ -1229,7 +1321,8 @@ WantedBy=default.target
 UNIT
   unit_agent_side torhaus-harness-proxy "Torhaus harness: the hold proxy of the harness room" \
     "torhaus-demo-synapse.service" \
-    "$HDIR/bin/torhaus-demo proxy -dir $HDIR -upstream $MDIR/synapse/run/main.sock -control $DATA/watch/proxy-harness.sock$(judge_args)"
+    "$HDIR/bin/torhaus-demo proxy -dir $HDIR -upstream $MDIR/synapse/run/main.sock -control $DATA/watch/proxy-harness.sock -constitution $CONF/constitution.md$(judge_args)"
+  gateway_pins
   # The sandbox. --network=none is the fence: no interface, so no address to
   # reach, no name to resolve and nothing to scan. What goes in: two sockets,
   # its own home, its own workspace, its token, and the harness binary.
@@ -1251,6 +1344,7 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 UNIT
+  gateway_pins
   sysd daemon-reload
   sysd enable -q --now torhaus-gateway.service
   trusted_unit
@@ -1276,7 +1370,7 @@ cmd_harness_status() {
   model="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["model"])' "$HDIR/state/harness.json")"
   say ""
   step "the harness"
-  say "  room:       Torhaus harness ($room)"
+  say "  room:       Agent: your tasks ($room)"
   say "  it answers as: $agent"
   say "  model:      $model, through the gateway on $HDIR/run/model.sock"
   say "  workspace:  $HDIR/workspace (the only writable thing it has)"
@@ -1416,7 +1510,7 @@ EOF
   # The way out, for this sandbox only. The harness sandbox, which is the one
   # that may hold private data, never has this directory mounted.
   local allow fetch_mount="" fetch_arg=""
-  allow="$( . "$CONF/config.env"; echo "${TORHAUS_RESEARCH_ALLOW-wikipedia.org,docs.python.org,pypi.org,pkg.go.dev,go.dev,developer.mozilla.org,github.com,raw.githubusercontent.com,stackoverflow.com,man7.org,kernel.org,rfc-editor.org,arxiv.org}")"
+  allow="$( . "$CONF/config.env"; echo "${TORHAUS_RESEARCH_ALLOW-wikipedia.org,wikivoyage.org,docs.python.org,pypi.org,pkg.go.dev,go.dev,developer.mozilla.org,github.com,raw.githubusercontent.com,stackoverflow.com,man7.org,kernel.org,rfc-editor.org,arxiv.org}")"
   if [ -n "$allow" ] && [ -x "$BIN/torhaus-fetch" ]; then
     install -d -m 0700 "$RDIR/run"
     unit_write torhaus-fetch <<UNIT
@@ -1424,7 +1518,7 @@ EOF
 Description=Torhaus fetch: the research agent's way out, listed sites only
 
 [Service]
-ExecStart=$BIN/torhaus-fetch -socket $RDIR/run/fetch.sock -allow $allow
+ExecStart=$BIN/torhaus-fetch -socket $RDIR/run/fetch.sock -record $DATA/record/fetch -allow $allow
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
@@ -1460,6 +1554,7 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 UNIT
+  gateway_pins
   sysd daemon-reload
   # The proxy reads the allowlist at start, and the first sandbox rewrites
   # torhaus-ask from the state file. Both have to come back before the second
@@ -1484,7 +1579,7 @@ cmd_research_status() {
   agent="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["user_id"])' "$RDIR/state/harness.json")"
   say ""
   step "the research sandbox"
-  say "  room:       Torhaus agents ($room)"
+  say "  room:       Agents among themselves (read only) ($room)"
   say "  it answers as: $agent"
   say "  workspace:  $RDIR/workspace (not the other sandbox's)"
   say "  network:    none. Egress is a later step, and it will be a proxy of ours."
@@ -1822,6 +1917,14 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
                                  a second sandbox, no network and no private data,
                                  in a room both agents share and a human can read
   torhaus research status | research uninstall
+  torhaus constitution show      the humans' rules for this house, as they are in force
+  torhaus constitution use en|de|FILE
+                                 put another text in force (a copy of the old one is
+                                 kept); numbered statements are checked on every
+                                 message to the agent with the web, "Language: ..."
+                                 sets the language the agents write in
+  torhaus demo musicians         a German constitution and two invented engagements,
+                                 to show holding and approving (test installations)
   torhaus watch status           what the watchman sees: every part, disk, memory,
                                  and what it did about it
   torhaus agent stop NAME|all    stop an agent: nothing it sends is accepted, and
@@ -1891,6 +1994,8 @@ case "${1:-}" in
   part)        shift; cmd_part "$@" ;;
   admin)       shift; cmd_admin "$@" ;;
   element)     shift; cmd_element "$@" ;;
+  constitution) shift; cmd_constitution "$@" ;;
+  demo)        shift; cmd_demo "$@" ;;
   -h|--help|help|"") usage ;;
   *) usage; exit 1 ;;
 esac

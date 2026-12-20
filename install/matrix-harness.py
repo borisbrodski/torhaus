@@ -16,7 +16,7 @@ Held messages go to the approvals room the plain channel already has, so this
 adds one room to the human's client, not two.
 
     python3 matrix-harness.py [--base ~/torhaus-demo] [--dir ~/torhaus-harness]
-                              [--model general] [--name "Torhaus harness"]
+                              [--model general] [--name "Agent: your tasks"]
 """
 import argparse
 import hashlib
@@ -99,7 +99,7 @@ def main():
     ap.add_argument("--base", default=os.path.join(home, "torhaus-demo"))
     ap.add_argument("--dir", default=os.path.join(home, "torhaus-harness"))
     ap.add_argument("--model", default="general")
-    ap.add_argument("--name", default="Torhaus harness")
+    ap.add_argument("--name", default="Agent: your tasks")
     ap.add_argument("--localpart", default="agent-hermes")
     args = ap.parse_args()
 
@@ -124,7 +124,7 @@ def main():
 
     room = th.call("POST", "/_matrix/client/v3/createRoom", {
         "name": args.name,
-        "topic": "A harness works here. Write a task; it answers. Not encrypted, so you can read it back.",
+        "topic": "Write the agent a task here; it answers here. !stop ends a task, !fresh forgets the conversation. Not encrypted, so you can read it back.",
         "preset": "private_chat",
         "invite": approvers + [agent["user_id"]],
         "power_level_content_override": {

@@ -1,3 +1,5 @@
+import { t } from "../i18n.js";
+
 // What an event means for the picture, kept apart from the drawing so it can
 // be tested: where a packet travels, what colour it has, and the one plain
 // sentence a visitor reads while it happens.
@@ -68,17 +70,25 @@ const WHOM = { harness: "the agent", research: "the research agent", human: "the
 const RULE = {
   "secret-pattern": "it looks like it contains a password or a key",
   "encoded-blob": "it looks like it carries encoded data",
+  "constitution-checker": "it speaks to the checker instead of the other agent",
+  "constitution-unchecked": "the check against the constitution could not be made",
 };
+
+// why: the reason a message is held, in plain words.
+export function why(rule) {
+  const m = /^constitution-([\d,]+)$/.exec(rule ?? "");
+  return m ? t("it touches statement {n} of the constitution", { n: m[1].replaceAll(",", ", ") }) : t(RULE[rule] ?? "a rule matched");
+}
 
 // tag: the two or three words that ride on the packet.
 export function tag(ev) {
-  if (ev.kind === "task") return "TASK";
-  if (ev.kind === "think") return "THINKING";
-  if (ev.kind === "judge") return "SECOND OPINION";
-  if (ev.kind === "fetch") return ev.label || "WEB";
+  if (ev.kind === "task") return t("TASK");
+  if (ev.kind === "think") return t("THINKING");
+  if (ev.kind === "judge") return t("SECOND OPINION");
+  if (ev.kind === "fetch") return ev.label || t("WEB");
   if (ev.kind === "message") {
-    if (ev.to === "human") return "REPORT";
-    return ev.from === "harness" ? "QUESTION" : "ANSWER";
+    if (ev.to === "human") return t("REPORT");
+    return t(ev.from === "harness" ? "QUESTION" : "ANSWER");
   }
   return "";
 }
@@ -93,33 +103,34 @@ export function tone(ev) {
 
 // say: one sentence, or nothing when the event needs no words of its own.
 export function say(ev) {
-  const who = WHO[ev.from] ?? "";
+  const who = t(WHO[ev.from] ?? "");
   switch (ev.kind) {
     case "task":
-      return "The human gives the agent a task. It enters through the gate and passes the firewall.";
+      return t("The human gives the agent a task. It enters through the gate and passes the firewall.");
     case "start":
-      return ev.from === "research" ? "The research agent starts working on the question." : "";
+      return ev.from === "research" ? t("The research agent starts working on the question.") : "";
     case "done":
-      return `${who} has finished${ev.ms ? ` after ${Math.round(ev.ms / 1000)} seconds` : ""}.`;
+      return ev.ms ? t("{who} has finished after {n} seconds.", { who, n: Math.round(ev.ms / 1000) }) : t("{who} has finished.", { who });
     case "think":
-      if (ev.outcome === "start") return `${who} is thinking. Its AI model sits outside; the airlock is the only way to it.`;
-      if (ev.outcome === "failed") return `${who} could not reach its AI model.`;
+      if (ev.outcome === "start") return t("{who} is thinking. Its AI model sits outside; the airlock is the only way to it.", { who });
+      if (ev.outcome === "failed") return t("{who} could not reach its AI model.", { who });
       return "";
     case "fetch":
-      if (ev.outcome === "ok") return `The research agent reads a page on ${ev.label || "the web"}. Only listed sites open.`;
-      return `The research agent asked for ${ev.label || "an address"}. It is not on the list: blocked at the airlock.`;
+      if (ev.outcome === "ok") return t("The research agent reads a page on {site}. Only listed sites open.", { site: ev.label || t("the web") });
+      return t("The research agent asked for {site}. It is not on the list: blocked at the airlock.", { site: ev.label || t("an address") });
     case "judge":
-      return `The human answered in words. A second, trusted AI reads the reply and finds: ${ev.outcome || "unclear"}.`;
+      return t("The human answered in words. A second, trusted AI reads the reply and finds: {what}.", { what: t(ev.outcome || "unclear") });
     case "agent":
-      return ev.outcome === "stopped" ? `${who} was stopped. Nothing it sends is accepted.` : `${who} was started again.`;
+      return t(ev.outcome === "stopped" ? "{who} was stopped. Nothing it sends is accepted." : "{who} was started again.", { who });
     case "message": {
-      const to = WHOM[ev.to] ?? "";
-      const what = ev.to === "human" ? "reports to the human" : ev.from === "harness" ? `asks ${to}` : `answers ${to}`;
-      if (ev.outcome === "passed") return `${who} ${what}. The firewall checked the message: clear.`;
-      if (ev.outcome === "held")
-        return `STOPPED AT THE FIREWALL. ${who} sent a message to ${to}, and ${RULE[ev.label] ?? "a rule matched"}. A human decides.`;
-      if (ev.outcome === "approved") return `A human approved the held message. It goes through to ${to}.`;
-      if (ev.outcome === "rejected") return `A human rejected the held message. It never reaches ${to}.`;
+      const to = t(WHOM[ev.to] ?? "");
+      if (ev.outcome === "passed") {
+        if (ev.to === "human") return t("{who} reports to the human. The firewall checked the message: clear.", { who });
+        return t(ev.from === "harness" ? "{who} asks {to}. The firewall checked the message: clear." : "{who} answers {to}. The firewall checked the message: clear.", { who, to });
+      }
+      if (ev.outcome === "held") return t("STOPPED AT THE FIREWALL. {who} sent a message to {to}, and {why}. A human decides.", { who, to, why: why(ev.label) });
+      if (ev.outcome === "approved") return t("A human approved the held message. It goes through to {to}.", { to });
+      if (ev.outcome === "rejected") return t("A human rejected the held message. It never reaches {to}.", { to });
     }
   }
   return "";
@@ -136,9 +147,9 @@ export const NODE_OF = {
 const ABOUT = {
   human: ["THE HUMAN", "The person in charge. Gives the agent its tasks through a chat app, and decides about every message the firewall holds."],
   gate: ["THE GATE", "The only door from the network into the installation. Nothing else here listens on the network."],
-  wall: ["THE FIREWALL", "Every message an agent sends, to the human or to the other agent, is checked here before it is delivered. Fixed rules look for passwords, keys and encoded data. What matches waits for a human."],
-  judge: ["THE ARBITER", "The firewall's own line to the trusted AI. It is used only when a human answers a held message in words: the trusted AI reads the human's reply, never the agent's message, and says what the human meant."],
-  trusted: ["TRUSTED AI", "An AI model that Torhaus lets advise. Today it reads only what a human wrote. It advises; fixed code decides."],
+  wall: ["THE FIREWALL", "Every message an agent sends, to the human or to the other agent, is checked here before it is delivered. Fixed rules look for passwords, keys and encoded data. What goes to the agent with the web is also compared with the constitution, one statement at a time. What matches waits for a human."],
+  judge: ["THE ARBITER", "The firewall's own line to the trusted AI. Over it the trusted AI compares a message with the constitution, and reads what a human meant when they answer in words. The agents cannot reach it."],
+  trusted: ["TRUSTED AI", "An AI model that Torhaus lets advise. It compares messages with the constitution, reads a human's typed reply, and writes the short summaries on this page. It can have a message held, never let one through; fixed code and a human decide."],
   harness: ["THE AGENT", "The working agent, in a sealed cell: no network, and no files except its own workspace. Its only ways out are the firewall for messages and the airlock to its AI model."],
   research: ["RESEARCH AGENT", "A second agent in a sealed cell of its own. It holds none of the private data and may read listed web sites. The first agent asks it through the firewall."],
   lockModel: ["AIRLOCK TO THE AI", "The agents' only way to their AI model. Which model is fixed here; an agent cannot choose another. Every call is recorded."],
@@ -176,40 +187,40 @@ export function modelTitle(node) {
 // are shown and no button is offered.
 export function describe(station, snap) {
   const [title, text] = ABOUT[station] ?? [station, ""];
-  const out = { station, title, text, state: { word: "", tone: "" }, trust: "", facts: [], actions: [], why: "" };
+  const out = { station, title: t(title), text: t(text), state: { word: "", tone: "" }, trust: "", facts: [], actions: [], why: "" };
   if (station === "model") out.trust = "untrusted";
   if (station === "trusted") out.trust = "trusted";
   if (!snap) return out;
   const node = (snap.nodes ?? []).find((n) => n.id === NODE_OF[station]);
   if (!node) {
-    out.state = { word: "NOT INSTALLED", tone: "dim" };
+    out.state = { word: t("NOT INSTALLED"), tone: "dim" };
     return out;
   }
   if (node.trust) out.trust = node.trust;
   const outside = station === "human" || station === "web";
-  if (out.trust) out.state = node.state === "up" ? { word: "ANSWERS", tone: "ok" } : node.state === "down" ? { word: "DOES NOT ANSWER", tone: "bad" } : { word: "", tone: "" };
+  if (out.trust) out.state = node.state === "up" ? { word: t("ANSWERS"), tone: "ok" } : node.state === "down" ? { word: t("DOES NOT ANSWER"), tone: "bad" } : { word: "", tone: "" };
   else if (outside) out.state = { word: "", tone: "" };
-  else if (node.state === "halted") out.state = { word: "STOPPED BY A HUMAN", tone: "bad" };
-  else if (node.state !== "up") out.state = { word: "DOWN", tone: "bad" };
-  else if (node.agent) out.state = node.activity === "busy" ? { word: "WORKING", tone: "ok" } : { word: "STANDBY", tone: "dim" };
-  else out.state = { word: "RUNNING", tone: "ok" };
+  else if (node.state === "halted") out.state = { word: t("STOPPED BY A HUMAN"), tone: "bad" };
+  else if (node.state !== "up") out.state = { word: t("DOWN"), tone: "bad" };
+  else if (node.agent) out.state = node.activity === "busy" ? { word: t("WORKING"), tone: "ok" } : { word: t("STANDBY"), tone: "dim" };
+  else out.state = { word: t("RUNNING"), tone: "ok" };
 
   if (station === "wall") {
     const c = snap.counts ?? {};
-    out.facts.push(["waiting for a human now", String(c.held ?? 0)], ["approved so far", String(c.approved ?? 0)], ["rejected so far", String(c.rejected ?? 0)]);
+    out.facts.push([t("waiting for a human now"), String(c.held ?? 0)], [t("approved so far"), String(c.approved ?? 0)], [t("rejected so far"), String(c.rejected ?? 0)]);
   }
-  if (node.detail) out.facts.push(["in an engineer's words", node.detail]);
-  for (const [k, v] of Object.entries(node.facts ?? {})) if (v) out.facts.push([k, v]);
-  if (node.since && node.activity) out.facts.push([node.activity === "busy" ? "working since" : "idle since", new Date(node.since).toLocaleTimeString()]);
-  if (node.unit) out.facts.push(["part", node.unit]);
+  if (node.detail) out.facts.push([t("in an engineer's words"), t(node.detail)]);
+  for (const [k, v] of Object.entries(node.facts ?? {})) if (v) out.facts.push([t(k), t(v)]);
+  if (node.since && node.activity) out.facts.push([t(node.activity === "busy" ? "working since" : "idle since"), new Date(node.since).toLocaleTimeString()]);
+  if (node.unit) out.facts.push([t("part"), node.unit]);
 
-  const label = title.replace(/^THE /, "the ").toLowerCase();
-  if (NO_BUTTON[station]) out.why = NO_BUTTON[station];
+  const label = t(title);
+  if (NO_BUTTON[station]) out.why = t(NO_BUTTON[station]);
   else if (node.agent) {
     const stopped = node.state === "halted" || node.state === "down";
-    out.actions.push(stopped ? { kind: "agents", name: node.agent, verb: "start", text: "START THIS AGENT AGAIN", label } : { kind: "agents", name: node.agent, verb: "stop", text: "STOP THIS AGENT", label });
+    out.actions.push(stopped ? { kind: "agents", name: node.agent, verb: "start", text: t("START THIS AGENT AGAIN"), label } : { kind: "agents", name: node.agent, verb: "stop", text: t("STOP THIS AGENT"), label });
   } else if (node.unit) {
-    out.actions.push(node.state === "up" ? { kind: "units", name: node.unit, verb: "stop", text: "STOP THIS PART", label } : { kind: "units", name: node.unit, verb: "start", text: "RUN THIS PART AGAIN", label });
+    out.actions.push(node.state === "up" ? { kind: "units", name: node.unit, verb: "stop", text: t("STOP THIS PART"), label } : { kind: "units", name: node.unit, verb: "start", text: t("RUN THIS PART AGAIN"), label });
   }
   return out;
 }

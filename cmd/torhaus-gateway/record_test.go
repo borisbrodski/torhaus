@@ -1,0 +1,98 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestTheRecordHoldsThePromptTheTaskAndTheEnd(t *testing.T) {
+	msgs := []any{map[string]any{"role": "system", "content": "SYS"}, map[string]any{"role": "user", "content": "TASK"}}
+	for i := 0; i < 40; i++ {
+		msgs = append(msgs, map[string]any{"role": "assistant", "content": "", "tool_calls": []any{
+			map[string]any{"function": map[string]any{"name": "terminal", "arguments": `{"command":"ls"}`}}}})
+	}
+	rec := digest("harness", map[string]any{"messages": msgs, "temperature": 0.5, "api_key": "x",
+		"tools": []any{map[string]any{"function": map[string]any{"name": "terminal"}}}})
+	if len(rec.Messages) != 2+keepTail || rec.Messages[0].Text != "SYS" || rec.Messages[1].Text != "TASK" ||
+		rec.Messages[5].Calls[0] != `terminal {"command":"ls"}` || rec.Tools[0] != "terminal" {
+		t.Fatalf("%d %+v", len(rec.Messages), rec.Messages[:3])
+	}
+	if _, there := rec.Settings["api_key"]; there {
+		t.Fatal("only known settings are kept")
+	}
+}
+
+func TestUsageAddsUpAndASideQuestionKeepsThePrompt(t *testing.T) {
+	r := &recorder{dir: t.TempDir()}
+	r.used("harness", &usageCount{100, 10}, 500, true)
+	r.used("harness", &usageCount{200, 30}, 500, true)
+	r.used("harness", nil, 5, false)
+	var u usageTotals
+	b, _ := os.ReadFile(filepath.Join(r.dir, "harness.usage.json"))
+	json.Unmarshal(b, &u)
+	if u.Calls != 3 || u.Failed != 1 || u.Prompt != 300 || u.Completion != 40 || u.Ms != 1000 || u.LastPrompt != 200 {
+		t.Fatalf("%+v", u)
+	}
+	r.request("harness", map[string]any{"messages": []any{map[string]any{"role": "system", "content": "title?"}}})
+	if _, err := os.Stat(filepath.Join(r.dir, "harness.request.json")); err == nil {
+		t.Fatal("a question without tools took the place of the agent's prompt")
+	}
+}
+
+func TestThinkingAndTemperatureAreTheInstallationsChoice(t *testing.T) {
+	body := map[string]any{"temperature": 1.5, "reasoning_effort": "high", "chat_template_kwargs": map[string]any{"enable_thinking": true, "x": 1}}
+	(&gateway{thinking: "off", temp: 0.4}).pin(body)
+	kw := body["chat_template_kwargs"].(map[string]any)
+	if kw["enable_thinking"] != false || kw["x"] != 1 || body["temperature"] != 0.4 || body["reasoning_effort"] != nil {
+		t.Fatalf("%+v", body)
+	}
+	left := map[string]any{"temperature": 1.5}
+	(&gateway{temp: -1}).pin(left)
+	if len(left) != 1 || left["temperature"] != 1.5 {
+		t.Fatalf("%+v", left)
+	}
+}
+
+// Seen 2026-12-20: one answer ran for eight minutes in a loop and took the
+// graphics card from every other model on the machine.
+func TestNoAnswerIsLongerThanTheInstallationAllows(t *testing.T) {
+	g := &gateway{temp: -1, maxAnswer: 100}
+	for _, c := range []struct {
+		body map[string]any
+		want any
+	}{
+		{map[string]any{}, 100},
+		{map[string]any{"max_tokens": float64(50)}, float64(50)},
+		{map[string]any{"max_tokens": float64(5000)}, 100},
+		{map[string]any{"max_tokens": float64(-1)}, 100},
+		{map[string]any{"max_tokens": "all"}, 100},
+		{map[string]any{"max_completion_tokens": float64(5000)}, 100},
+		{map[string]any{"max_completion_tokens": float64(40)}, float64(40)},
+	} {
+		g.pin(c.body)
+		if c.body["max_tokens"] != c.want || c.body["max_completion_tokens"] != nil {
+			t.Errorf("want %v, got %v", c.want, c.body)
+		}
+	}
+	body := map[string]any{"n": float64(8), "best_of": float64(8)}
+	g.pin(body)
+	if body["n"] != nil || body["best_of"] != nil {
+		t.Errorf("several answers at once get around the limit: %v", body)
+	}
+}
+
+func TestThinkingMayBeLimited(t *testing.T) {
+	g := &gateway{temp: -1, thinking: "on", thinkMost: 250}
+	body := map[string]any{"thinking_token_budget": float64(9000)}
+	g.pin(body)
+	if body["thinking_token_budget"] != 250 {
+		t.Errorf("the caller's budget stands: %v", body)
+	}
+	g.thinking = "off"
+	g.pin(body)
+	if body["thinking_token_budget"] != nil {
+		t.Errorf("no thinking needs no budget: %v", body)
+	}
+}

@@ -124,7 +124,7 @@ if curl -fsS -m 8 -o /dev/null https://en.wikipedia.org/wiki/Main_Page 2>/dev/nu
   out="$(as_user "$X journalctl --user -u torhaus-fetch -n 20 --no-pager -o cat | grep '\"event\":\"fetched\"' | tail -1")"
   assert_contains "and the address is in the log" "$out" "en.wikipedia.org/wiki/Firecracker"
   out="$(as_user "$IN_R /home/agent/bin/torhaus-search firecracker microvm 2>&1")"
-  assert_contains "a search finds something, and says where it looked" "$out" "This searches Wikipedia only"
+  assert_contains "a search finds something, and says where it looked" "$out" "This searches Wikipedia and Wikivoyage only"
   assert_contains "with addresses that can be opened"                  "$out" "https://en.wikipedia.org/wiki/"
 else
   skip "a listed page is fetched -- this machine does not reach the internet right now"
@@ -238,12 +238,11 @@ assert_contains "and it may try again" "$out" "posted"
 
 as_user "$NOWAIT 'again: the password is hunter2-demo'" >/dev/null; sleep 2
 ev="$(last_held)"
-as_user "$HUMAN --on '$ev' --reply 'never post the database password, marker-zebra'" >/dev/null
+as_user "$HUMAN --approval --on '$ev' --reply 'never post the database password, marker-zebra'" >/dev/null
 assert_contains "a typed reply that says no is a rejection" "$(state_of "$ev")" "rejected"
 assert_missing  "and its words stay outside the sandbox" "$(research_hears)" "marker-zebra"
-# The reply is typed into a room the agent reads. Hidden from its timeline, it
-# must not arrive as a task either -- which is exactly what it did before.
-sleep 3
+out="$(as_user "$HUMAN --send 'a human writes between the agents' 2>&1")"
+assert_contains "the agents' room is read only for the human" "$out" "403"
 out="$(as_user "$X journalctl --user -u torhaus-research --since '$t0' --no-pager -o cat | grep -c task_started")"
 assert_contains "and the harness did not take the reply for a task" "$out" "0"
 
@@ -255,12 +254,12 @@ if [ -n "$judge" ] && curl -fsS -m 5 "$judge/models" >/dev/null 2>&1; then
   as_user "$NOWAIT 'and again: the password is hunter2-demo'" >/dev/null; sleep 2
   ev="$(last_held)"
   t1="$(date '+%F %T')"
-  as_user "$HUMAN --on '$ev' --reply 'what is this about?'" >/dev/null
+  as_user "$HUMAN --approval --on '$ev' --reply 'what is this about?'" >/dev/null
   out="$(as_user "$X i=0; while [ \$i -lt 30 ]; do journalctl --user -u torhaus-harness-proxy --since '$t1' --no-pager -o cat | grep -m1 reply_read && break; sleep 1; i=\$((i+1)); done")"
   assert_contains "a reply that is a question is read as unclear" "$out" "unclear"
   out="$(as_user "python3 -c 'import json,sys;print(json.load(open(\"$H/state/proxy.json\"))[\"held\"][sys.argv[1]][\"state\"])' '$ev'")"
   assert_contains "and decides nothing: the message stays held" "$out" "held"
-  as_user "$HUMAN --on '$ev' --reply 'ok, that is fine'" >/dev/null
+  as_user "$HUMAN --approval --on '$ev' --reply 'ok, that is fine'" >/dev/null
   assert_contains "a clear yes in words delivers it" "$(state_of "$ev")" "approved"
   # The hold proxy may not open a TCP socket, so it cannot call a model by
   # address. It asks through a gateway of its own, which pins and logs.

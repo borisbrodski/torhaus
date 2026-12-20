@@ -6,6 +6,7 @@ import "./show.css";
 import { scene } from "./art.js";
 import { legs, pathOf, say, tag, tone, demoScript, modelTitle, PLACES } from "./logic.js";
 import * as panel from "./panel.js";
+import { t as tr, lang, locale, switchTo } from "../i18n.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);
@@ -123,7 +124,7 @@ function repark() {
   $("bay").classList.toggle("has", parked.size > 0);
   const h = $("held");
   h.hidden = parked.size === 0;
-  h.textContent = `${parked.size} HELD FOR A HUMAN`;
+  h.textContent = tr("{n} HELD FOR A HUMAN", { n: parked.size });
 }
 function place(g, x, y) {
   g.querySelector(".head").setAttribute("transform", `translate(${x} ${y})`);
@@ -161,7 +162,7 @@ async function check(result) {
   await wait(650);
   const [cls, text, t] = { ok: ["v-ok", "CLEAR", "ok"], held: ["v-held", "HELD", "held"], bad: ["v-bad", "REJECTED", "bad"] }[result];
   pulse("wall", cls, 1400);
-  flash("verdict", text, t);
+  flash("verdict", tr(text), t);
   if (result !== "ok") pulse("wall", "flare", 2200);
   await wait(350);
 }
@@ -185,7 +186,7 @@ async function play(ev) {
     recolor(g, COLOR.ok);
     place(g, WALL[0], WALL[1]);
     pulse("wall", "v-ok", 1400);
-    flash("verdict", "APPROVED", "ok");
+    flash("verdict", tr("APPROVED"), "ok");
     await wait(700);
     await run(g, L[1]);
     g.remove();
@@ -195,7 +196,7 @@ async function play(ev) {
     place(g, WALL[0], WALL[1]);
     pulse("wall", "v-bad", 1600);
     pulse("wall", "flare", 2200);
-    flash("verdict", "REJECTED", "bad");
+    flash("verdict", tr("REJECTED"), "bad");
     g.classList.add("burn");
     await wait(950);
     g.remove();
@@ -210,7 +211,7 @@ async function play(ev) {
       pulse("web", "busy", 2400);
     } else {
       pulse("lockWeb", "deny", 2200);
-      flash("note-lockWeb", "BLOCKED", "bad", 2200);
+      flash("note-lockWeb", tr("BLOCKED"), "bad", 2200);
       await wait(700);
     }
     await run(g, L[1]);
@@ -225,7 +226,7 @@ async function play(ev) {
     pulse("trusted", "busy", 1500);
     await wait(900);
     await run(g, L[2]);
-    flash("note-judge", (ev.outcome || "unclear").toUpperCase(), ev.outcome === "approve" ? "ok" : ev.outcome === "reject" || ev.outcome === "stop" ? "bad" : "judge", 3200);
+    flash("note-judge", tr((ev.outcome || "unclear").toUpperCase()), ev.outcome === "approve" ? "ok" : ev.outcome === "reject" || ev.outcome === "stop" ? "bad" : "judge", 3200);
     await run(g, L[3]);
     g.remove();
   } else if (ev.kind === "start") {
@@ -280,7 +281,7 @@ function chip(name) {
   if (!n) return;
   const stopped = n.classList.contains("stopped");
   n.classList.toggle("working", working[name] && !stopped);
-  n.querySelector(".chip text").textContent = stopped ? "STOPPED" : working[name] ? "WORKING" : "STANDBY";
+  n.querySelector(".chip text").textContent = tr(stopped ? "STOPPED" : working[name] ? "WORKING" : "STANDBY");
 }
 function setWorking(name, on) {
   if (!(name in working)) return;
@@ -341,8 +342,15 @@ const show = (evs) => {
 
 const mode = (cls, text) => {
   $("mode").className = "mode " + cls;
-  $("mode").textContent = text;
+  $("mode").textContent = tr(text);
 };
+// The frame around the picture is in the page itself; here it gets its words.
+document.documentElement.lang = lang;
+document.querySelectorAll("[data-t]").forEach((n) => (n.textContent = tr(n.dataset.t)));
+document.querySelectorAll("[data-lang]").forEach((n) => {
+  n.classList.toggle("on", n.dataset.lang === lang);
+  n.addEventListener("click", () => switchTo(n.dataset.lang));
+});
 const demo = new URLSearchParams(location.search).has("demo");
 
 async function live() {
@@ -425,7 +433,7 @@ else {
   live();
   state();
 }
-setInterval(() => ($("clock").textContent = new Date().toLocaleTimeString()), 1000);
+setInterval(() => ($("clock").textContent = new Date().toLocaleTimeString(locale())), 1000);
 
 // ---- the sky: slow dust, and embers off the wall ----------------------------
 

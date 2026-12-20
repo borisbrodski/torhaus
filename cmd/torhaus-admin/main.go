@@ -139,6 +139,8 @@ func main() {
 	caFile := flag.String("tls-ca", "", "the installation's CA")
 	revoked := flag.String("tls-revoked", "", "file of revoked serial numbers")
 	openActions := flag.Bool("open-actions", false, "showroom: stop and start work without a login. Anyone who reaches the page can use them")
+	trustedSock := flag.String("trusted", "", "socket of the gateway to the trusted model; with it the views carry short summaries")
+	trustedModel := flag.String("trusted-model", "", "model name for -trusted")
 	watchSock := flag.String("watch", "", "the watchman's control socket; with it the view shows health and can stop and start parts")
 	flag.Parse()
 
@@ -162,6 +164,14 @@ func main() {
 		logEvent("admin_actions_open", "note", "stop and start need no login on this installation")
 	}
 	mux.HandleFunc(prefix+"/api/act", act.handle)
+	conf := filepath.Join(home, ".config", "torhaus")
+	modelURL := readEnv(filepath.Join(conf, "config.env"))["TORHAUS_MODEL_BASE_URL"]
+	if modelURL == "" {
+		modelURL = "http://127.0.0.1:27010/v1"
+	}
+	in := &inside{open: *openActions, verify: act.verify, approvers: act.approvers, harness: hrnsDir, research: rschDir,
+		record: filepath.Join(dataDir, "record"), conf: conf, modelURL: modelURL, ask: askTrusted(*trustedSock, *trustedModel)}
+	in.routes(mux, prefix)
 	mux.HandleFunc(prefix+"/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, collect())
 	})
@@ -282,10 +292,10 @@ func collect() snapshot {
 	if harness != nil {
 		add(node{ID: "harness-proxy", Unit: "torhaus-harness-proxy.service", Kind: "hold", Zone: "hold", Label: "Harness proxy",
 			State:  unitState(units, "torhaus-harness-proxy.service"),
-			Detail: "every message of both agents passes here: pattern rules, then a human",
+			Detail: "every message of both agents passes here: pattern rules, the constitution, then a human",
 			Facts: map[string]string{
-				"checks today": "pattern rules hold a message; a human decides; a typed reply is read by the trusted model",
-				"not built":    "supervision of every message by the trusted model, and the rephraser between the two agents",
+				"checks today": "pattern rules on every message; the constitution on every message to the agent with the web; a human decides what is held",
+				"not built":    "the rephraser between the two agents",
 			}})
 		add(node{ID: "gateway", Unit: "torhaus-gateway.service", Kind: "door", Zone: "way-out", Label: "Gateway",
 			State:  unitState(units, "torhaus-gateway.service"),
@@ -364,15 +374,15 @@ func collect() snapshot {
 		}
 		add(node{ID: "trusted-gateway", Unit: "torhaus-trusted.service", Kind: "door", Zone: "way-out", Label: "Trusted gateway",
 			State:  unitState(units, "torhaus-trusted.service"),
-			Detail: "used by the hold only, to read a human's typed reply; no agent traffic passes here",
+			Detail: "used by the hold and by this view; the agents cannot reach it",
 			Facts: map[string]string{"model": tm, "reachable from a sandbox": "no",
-				"what it does not do": "it does not supervise the agents' reasoning or their model traffic; that is not built"}})
+				"what it does not do": "it does not read the agents' reasoning as they work, and it decides nothing by itself"}})
 		tf := map[string]string{"model": tm, "trust": "trusted: it advises, code decides", "service": tu,
-			"used by": "the firewall only, to read a human's typed reply"}
+			"used by": "the firewall: the constitution check and a human's typed reply; this page: short summaries"}
 		ts := models.of(tu)
 		ts.into(tf)
 		add(node{ID: "trusted-model", Kind: "outside", Zone: "outside", Label: "Trusted model", State: ts.State, Trust: "trusted",
-			Detail: "reads a human's typed reply; a different vendor than the agent's model", Facts: tf})
+			Detail: "checks messages against the constitution and reads a human's typed reply; a different vendor than the agent's model", Facts: tf})
 	}
 	if units["torhaus-watch.service"] != "" {
 		add(node{ID: "watchman", Unit: "torhaus-watch.service", Kind: "watch", Zone: "door", Label: "Watchman",

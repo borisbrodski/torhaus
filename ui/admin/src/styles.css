@@ -296,3 +296,7 @@ h2.second { margin-top: 1.6rem; }
 .look-switch { margin-left: 1.2rem; color: #4cc3ff; text-decoration: none; font-size: .72rem; font-weight: 600; letter-spacing: .12em;
   border: 1px solid rgba(76,195,255,.4); padding: .45rem .7rem; border-radius: 6px; white-space: nowrap; }
 .look-switch:hover { background: rgba(76,195,255,.12); }
+
+.langs { display: inline-flex; border: 1px solid #2a3b5a; border-radius: 6px; overflow: hidden; }
+.langs button { font: inherit; background: none; border: 0; color: #8da3c2; padding: 4px 9px; cursor: pointer; margin: 0; }
+.langs button.on { background: rgba(53,189,246,.2); color: #fff; }

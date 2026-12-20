@@ -3,12 +3,13 @@
 // vector art made here; there is no image file and nothing is loaded from
 // anywhere else.
 import { PLACES, ROUTES, pathOf } from "./logic.js";
+import { t } from "../i18n.js";
 
 const at = (name, inner, cls = "") =>
   `<g id="st-${name}" class="station ${cls}" transform="translate(${PLACES[name][0]} ${PLACES[name][1]})">${inner}</g>`;
 
 const label = (y, title, sub) =>
-  `<text class="st-title" y="${y}">${title}</text><text class="st-sub" y="${y + 24}">${sub}</text>`;
+  `<text class="st-title" y="${y}">${t(title)}</text><text class="st-sub" y="${y + 24}">${t(sub)}</text>`;
 
 const defs = `
 <defs>
@@ -97,7 +98,7 @@ function cell(name, title, sub, extra) {
        <path d="M-30 22 Q0 12 30 22 L38 50 H-38 Z" class="r-body"/>
        ${extra}
      </g>
-     <g class="chip" transform="translate(0 -128)"><rect x="-62" y="-15" width="124" height="30" rx="15"/><text y="6">STANDBY</text></g>
+     <g class="chip" transform="translate(0 -128)"><rect x="-62" y="-15" width="124" height="30" rx="15"/><text y="6">${t("STANDBY")}</text></g>
      ${label(152, title, sub)}`,
     "cell"
   );
@@ -142,7 +143,7 @@ function mind(name, k, trust, title, sub) {
      </g>
      <g class="trust-pill" transform="translate(0 ${r + 6})"><rect x="${-w / 2}" y="-14" width="${w}" height="28" rx="14"/>
        <g class="trust-mark" transform="translate(${-w / 2 + 20} 0)">${mark}</g>
-       <text x="11" y="5.5">${trust.toUpperCase()}</text></g>
+       <text x="11" y="5.5">${t(trust.toUpperCase())}</text></g>
      ${label(r + 50, title, sub)}`,
     `mind ${trust}`
   );
@@ -192,8 +193,8 @@ function judge() {
      <polygon class="judge-gem" points="0,-48 38,-8 0,48 -38,-8"/>
      <polyline class="judge-facet" points="-38,-8 0,5 38,-8"/><line class="judge-facet" x1="0" y1="-48" x2="0" y2="48"/>
      <text id="note-judge" class="verdict small" x="62" y="-22" style="text-anchor:start"></text>
-     <text class="st-title" x="-62" y="-6" style="text-anchor:end">THE ARBITER</text>
-     <text class="st-sub" x="-62" y="18" style="text-anchor:end">asks the trusted AI what a human's reply means</text>`
+     <text class="st-title" x="-62" y="-6" style="text-anchor:end">${t("THE ARBITER")}</text>
+     <text class="st-sub" x="-62" y="18" style="text-anchor:end">${t("asks the trusted AI: does this keep the constitution?")}</text>`
   );
 }
 
@@ -214,17 +215,17 @@ export function scene() {
     ${defs}
     <g class="perimeter">
       <rect x="300" y="84" width="1290" height="868" rx="46"/>
-      <text x="1560" y="934" style="text-anchor:end">TORHAUS PERIMETER</text>
+      <text x="1560" y="934" style="text-anchor:end">${t("TORHAUS PERIMETER")}</text>
     </g>
     <g class="conduits">${conduits}</g>
-    <g id="bay" transform="translate(866 612)"><text class="bay-title" y="-6">HELD FOR A HUMAN</text><g id="bay-slots"></g></g>
+    <g id="bay" transform="translate(866 612)"><text class="bay-title" y="-6">${t("HELD FOR A HUMAN")}</text><g id="bay-slots"></g></g>
     ${watch()}${judge()}${human()}${gate()}
     ${cell("harness", "THE AGENT", "sealed cell · no network", "")}
     ${cell("research", "RESEARCH AGENT", "sealed cell · holds no private data", `<g class="lens" transform="translate(34 30)"><circle r="13"/><line x1="9" y1="9" x2="22" y2="22"/></g>`)}
     ${airlock("lockModel", "one model · every call logged")}
     ${airlock("lockWeb", "listed sites · read only")}
     ${mind("model", 1, "untrusted", "AGENT AI", "the agents think here")}
-    ${mind("trusted", 0.78, "trusted", "TRUSTED AI", "reads only what a human wrote")}
+    ${mind("trusted", 0.78, "trusted", "TRUSTED AI", "checks messages, decides nothing")}
     ${globe()}
     ${firewall()}
     <g id="packets"></g>

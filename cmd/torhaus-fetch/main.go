@@ -22,7 +22,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -33,18 +35,23 @@ type fetcher struct {
 	maxBytes int64
 	anyIP    bool // tests only: a test server lives on loopback
 	anyPort  bool // tests only
+	rec      *recorder
+	kept     pages         // what was fetched a short while ago
+	pause    time.Duration // the longest wait when a site asks to slow down
 }
 
 func main() {
 	socket := flag.String("socket", "", "Unix socket to listen on; only the research sandbox gets it")
 	allow := flag.String("allow", "", "comma-separated sites that may be fetched, subdomains included")
 	maxBytes := flag.Int64("max-bytes", 2<<20, "largest page handed back")
+	record := flag.String("record", "", "directory for what was fetched, for the humans' view")
+	keepFor := flag.Duration("keep", 6*time.Hour, "how long a fetched page is handed out again without asking the site")
 	flag.Parse()
 	if *socket == "" || *allow == "" {
 		fmt.Fprintln(os.Stderr, "usage: torhaus-fetch -socket PATH -allow site[,site...]")
 		os.Exit(2)
 	}
-	f := &fetcher{maxBytes: *maxBytes}
+	f := &fetcher{maxBytes: *maxBytes, pause: 15 * time.Second, kept: pages{ttl: *keepFor}, rec: &recorder{dir: *record, keep: 400}}
 	for _, s := range strings.Split(*allow, ",") {
 		if s = strings.ToLower(strings.TrimSpace(s)); s != "" {
 			f.allow = append(f.allow, s)
@@ -131,6 +138,7 @@ func (f *fetcher) check(u *url.URL) error {
 func (f *fetcher) handle(w http.ResponseWriter, r *http.Request) {
 	deny := func(code int, target, why string) {
 		logJSON("fetch_refused", "url", target, "reason", why)
+		f.rec.save(fetchRecord{URL: target, Refused: why})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(code)
 		json.NewEncoder(w).Encode(map[string]string{"error": why})
@@ -160,12 +168,11 @@ func (f *fetcher) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		return f.check(req.URL)
 	}
-	// A request of our own. Nothing the caller sent goes with it.
-	req, _ := http.NewRequest("GET", u.String(), nil)
-	req.Header.Set("User-Agent", "torhaus-fetch")
-	req.Header.Set("Accept", "text/html,text/plain,application/json,application/xml;q=0.9,*/*;q=0.5")
 	start := time.Now()
-	resp, err := hc.Do(req)
+	pg, again := f.kept.get(u.String())
+	if !again {
+		pg, err = f.ask(&hc, u.String())
+	}
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) && ue.Err != nil && f.isCheckErr(ue.Err) {
@@ -175,25 +182,99 @@ func (f *fetcher) handle(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusBadGateway, target, "the site did not answer")
 		return
 	}
-	defer resp.Body.Close()
+	if pg.truncated {
+		w.Header().Set("X-Torhaus-Truncated", "true")
+	}
+	if pg.ctype != "" {
+		w.Header().Set("Content-Type", pg.ctype)
+	}
+	w.Header().Set("X-Torhaus-Final-URL", pg.final)
+	w.WriteHeader(pg.status)
+	w.Write(pg.body)
+	ms := time.Since(start).Milliseconds()
+	logJSON("fetched", "url", target, "final", pg.final, "status", fmt.Sprint(pg.status),
+		"bytes", fmt.Sprint(len(pg.body)), "truncated", fmt.Sprint(pg.truncated), "ms", fmt.Sprint(ms), "kept", fmt.Sprint(again))
+	title, text := plain(pg.ctype, string(pg.body))
+	f.rec.save(fetchRecord{URL: target, Final: pg.final, Status: pg.status, Type: pg.ctype,
+		Bytes: len(pg.body), Ms: ms, Truncated: pg.truncated, Title: title, Text: text})
+}
+
+// ask makes the request. A site that answers "too many requests" is asked
+// again after the pause it names: seen 2026-12-20, when one request in seven
+// came back with nothing but that.
+func (f *fetcher) ask(hc *http.Client, target string) (page, error) {
 	limit := f.maxBytes
 	if limit <= 0 {
 		limit = 2 << 20
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	truncated := int64(len(body)) > limit
-	if truncated {
-		body = body[:limit]
-		w.Header().Set("X-Torhaus-Truncated", "true")
+	for try := 0; ; try++ {
+		// A request of our own. Nothing the caller sent goes with it.
+		req, _ := http.NewRequest("GET", target, nil)
+		req.Header.Set("User-Agent", "torhaus-fetch")
+		req.Header.Set("Accept", "text/html,text/plain,application/json,application/xml;q=0.9,*/*;q=0.5")
+		resp, err := hc.Do(req)
+		if err != nil {
+			return page{}, err
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		resp.Body.Close()
+		if (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) && try < 3 {
+			wait := time.Duration(1<<try) * 2 * time.Second
+			if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
+				wait = time.Duration(n) * time.Second
+			}
+			wait = min(wait, f.pause)
+			logJSON("site_asks_to_wait", "url", target, "seconds", fmt.Sprint(wait.Seconds()))
+			time.Sleep(wait)
+			continue
+		}
+		pg := page{status: resp.StatusCode, ctype: resp.Header.Get("Content-Type"), final: resp.Request.URL.String(), body: body}
+		if pg.truncated = int64(len(body)) > limit; pg.truncated {
+			pg.body = body[:limit]
+		}
+		if pg.status == http.StatusOK {
+			f.kept.put(target, pg)
+		}
+		return pg, nil
 	}
-	if ct := resp.Header.Get("Content-Type"); ct != "" {
-		w.Header().Set("Content-Type", ct)
+}
+
+type page struct {
+	status       int
+	ctype, final string
+	body         []byte
+	truncated    bool
+	at           time.Time
+}
+
+// pages keeps what was fetched, in memory. It spares the sites, and a question
+// asked twice in an afternoon does not depend on them twice.
+type pages struct {
+	ttl  time.Duration
+	mu   sync.Mutex
+	m    map[string]page
+	size int
+}
+
+func (p *pages) get(u string) (page, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	pg, ok := p.m[u]
+	return pg, ok && time.Since(pg.at) < p.ttl
+}
+
+func (p *pages) put(u string, pg page) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ttl <= 0 {
+		return
 	}
-	w.Header().Set("X-Torhaus-Final-URL", resp.Request.URL.String())
-	w.WriteHeader(resp.StatusCode)
-	w.Write(body)
-	logJSON("fetched", "url", target, "final", resp.Request.URL.String(), "status", fmt.Sprint(resp.StatusCode),
-		"bytes", fmt.Sprint(len(body)), "truncated", fmt.Sprint(truncated), "ms", fmt.Sprint(time.Since(start).Milliseconds()))
+	if p.m == nil || p.size > 64<<20 {
+		p.m, p.size = map[string]page{}, 0
+	}
+	pg.at = time.Now()
+	p.m[u] = pg
+	p.size += len(pg.body)
 }
 
 func (f *fetcher) isCheckErr(err error) bool {
