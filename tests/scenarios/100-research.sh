@@ -178,6 +178,17 @@ out="$(as_user "$ADM/api/flow?after=0")"
 assert_contains "a model call from the research sandbox is known as the research agent's" "$out" '"from": "research"'
 assert_contains "(as thinking, with a beginning)" "$out" '"outcome": "start"'
 
+# Asked for 2026-12-20: one block per inference service, drawn as trusted or
+# untrusted, and a click on any block shows what it is and what can be done.
+out="$(as_user "$ADM/api/snapshot")"
+assert_contains "the agents' inference service is a block, marked untrusted" "$out" '"trust": "untrusted"'
+assert_contains "the trusted one is a block of its own, marked trusted"      "$out" '"trust": "trusted"'
+assert_contains "a service is asked what it serves, not only our configuration" "$out" '"the service says it serves"'
+js="$(as_user "$ADM/show.html" | grep -o 'assets/show-[^"]*\.js' | head -1)"
+out="$(as_user "$ADM/$js")"
+assert_contains "the show page draws the two sides differently"  "$out" "trust-ring"
+assert_contains "and a clicked block offers what a human can do" "$out" "STOP THIS AGENT"
+
 head1 "a human's decision reaches the sender, and nothing but the decision"
 # Decided 2026-12-09: a cross tells the sender one fixed sentence, a typed
 # reply never has its words passed on, a skull stops the agent. None

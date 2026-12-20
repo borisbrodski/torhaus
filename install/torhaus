@@ -1057,7 +1057,7 @@ Description=Torhaus edge: the one door from outside into the installation
 After=torhaus-demo-proxy.service
 
 [Service]
-ExecStart=$BIN/torhaus-edge -listen-tls 0.0.0.0:$PORT_EDGE_TLS -tls-cert $CA_DIR/servers/edge-outside/cert.pem -tls-key $CA_DIR/servers/edge-outside/key.pem -ca $CA_CRT -client-cert $CA_DIR/clients/edge-from-outside/cert.pem -client-key $CA_DIR/clients/edge-from-outside/key.pem -route /_matrix=https://127.0.0.1:$PORT_MATRIX -route /.well-known/matrix=https://127.0.0.1:$PORT_MATRIX -route /admin=https://127.0.0.1:$PORT_ADMIN
+ExecStart=$BIN/torhaus-edge -listen-tls 0.0.0.0:$PORT_EDGE_TLS -tls-cert $CA_DIR/servers/edge-outside/cert.pem -tls-key $CA_DIR/servers/edge-outside/key.pem -ca $CA_CRT -client-cert $CA_DIR/clients/edge-from-outside/cert.pem -client-key $CA_DIR/clients/edge-from-outside/key.pem -route /_matrix=https://127.0.0.1:$PORT_MATRIX -route /.well-known/matrix=https://127.0.0.1:$PORT_MATRIX -route /admin=https://127.0.0.1:$PORT_ADMIN$( [ -f "$DATA/element/web/index.html" ] && echo " -element $DATA/element/web")
 Restart=always
 RestartSec=5
 
@@ -1749,6 +1749,49 @@ cmd_admin() { # torhaus admin actions open|login
   fi
 }
 
+cmd_element() { # torhaus element install|uninstall|status
+  local unit="$UNITS/torhaus-edge.service" dir="$DATA/element"
+  case "${1:-status}" in
+    status)
+      if [ -f "$dir/web/index.html" ]; then
+        ok "Element Web $(cat "$dir/version" 2>/dev/null) is served by the door at /element/"
+      else
+        say "Element Web is not installed ('torhaus element install')"
+      fi
+      return 0 ;;
+    install)
+      [ -f "$unit" ] || die "there is no door yet: run 'torhaus matrix install' first"
+      require_mem 300 "unpacking Element Web"
+      install -d -m 0700 "$dir" "$CACHE/downloads"
+      local tgz="$CACHE/downloads/element-$TORHAUS_ELEMENT_VERSION.tar.gz"
+      download_verify "$TORHAUS_ELEMENT_URL" "$TORHAUS_ELEMENT_SHA256" "$tgz"
+      step "unpacking Element Web $TORHAUS_ELEMENT_VERSION"
+      rm -rf "$dir/web.new" "$dir/web.old"
+      install -d -m 0700 "$dir/web.new"
+      tar -xzf "$tgz" -C "$dir/web.new" --strip-components=1 --no-same-owner
+      [ -f "$dir/web.new/index.html" ] || die "the archive is not an Element Web release"
+      # The door answers for config.json itself; the packaged ones are not ours.
+      rm -f "$dir/web.new"/config*.json
+      [ -d "$dir/web" ] && mv "$dir/web" "$dir/web.old"
+      mv "$dir/web.new" "$dir/web"
+      rm -rf "$dir/web.old"
+      printf '%s\n' "$TORHAUS_ELEMENT_VERSION" > "$dir/version"
+      sed -i '/^ExecStart=/s| -element [^ ]*||' "$unit"
+      sed -i "/^ExecStart=/s|\$| -element $dir/web|" "$unit"
+      sysd daemon-reload
+      sysd restart torhaus-edge.service
+      . "$CONF/ports.env"
+      ok "Element Web is at https://<this machine>:$PORT_EDGE_TLS/element/"
+      hint "with the name filled in: .../element/#/login?defaultUsername=<name>"
+      warn "it is third-party code running in the browser; meant for test installations" ;;
+    uninstall)
+      [ -f "$unit" ] && { sed -i '/^ExecStart=/s| -element [^ ]*||' "$unit"; sysd daemon-reload; sysd restart torhaus-edge.service; }
+      rm -rf "$dir"
+      ok "Element Web is gone; the door no longer serves /element/" ;;
+    *) usage; exit 1 ;;
+  esac
+}
+
 usage() {
   cat <<EOF
 torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
@@ -1786,6 +1829,7 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
   torhaus agent start NAME       start it again
   torhaus part stop|start UNIT   keep any part stopped, or run it again
   torhaus admin actions [open|login]  whether the admin view's buttons ask for a login (open: showroom only)
+  torhaus element install|uninstall|status  a Matrix web client at the door's /element/ (test installations)
   torhaus build                  build the Torhaus services with a pinned Go
   torhaus toolchain [--force]    fetch that Go toolchain
   torhaus update                 report what is behind the pinned versions
@@ -1846,6 +1890,7 @@ case "${1:-}" in
   agent)       shift; cmd_agent "$@" ;;
   part)        shift; cmd_part "$@" ;;
   admin)       shift; cmd_admin "$@" ;;
+  element)     shift; cmd_element "$@" ;;
   -h|--help|help|"") usage ;;
   *) usage; exit 1 ;;
 esac

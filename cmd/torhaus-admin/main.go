@@ -50,7 +50,10 @@ type node struct {
 	// Activity is "busy" or "idle" for an agent that says which, and empty for
 	// everything else. Since is when that began.
 	Activity string `json:"activity,omitempty"`
-	Since    string `json:"since,omitempty"`
+	// Trust says which side an inference service is on: "trusted" or
+	// "untrusted". Empty for everything that is not one.
+	Trust string `json:"trust,omitempty"`
+	Since string `json:"since,omitempty"`
 }
 
 type link struct {
@@ -336,9 +339,18 @@ func collect() snapshot {
 	if harness != nil && str(harness["model"]) != "" {
 		modelName = str(harness["model"])
 	}
-	add(node{ID: "model", Kind: "outside", Zone: "outside", Label: "Agent model", State: "unknown",
-		Detail: "untrusted by design; reached by the gateway only",
-		Facts:  map[string]string{"model": modelName, "trust": "untrusted: it is treated as the attacker"}})
+	// Each inference service is a part of its own: where it is, whether it
+	// answers, what it says it serves, and which side it is on.
+	modelURL := conf["TORHAUS_MODEL_BASE_URL"]
+	if modelURL == "" {
+		modelURL = "http://127.0.0.1:27010/v1"
+	}
+	mf := map[string]string{"model": modelName, "trust": "untrusted: it is treated as the attacker", "service": modelURL,
+		"used by": "the agents, through the gateway"}
+	ms := models.of(modelURL)
+	ms.into(mf)
+	add(node{ID: "model", Kind: "outside", Zone: "outside", Label: "Agent model", State: ms.State, Trust: "untrusted",
+		Detail: "untrusted by design; reached by the gateway only", Facts: mf})
 	// The trusted model and the gateway to it exist once a hold proxy has one.
 	trusted := units["torhaus-trusted.service"] != ""
 	if trusted {
@@ -346,14 +358,21 @@ func collect() snapshot {
 		if tm == "" {
 			tm = "gemma-4-26b-moe"
 		}
+		tu := conf["TORHAUS_TRUSTED_BASE_URL"]
+		if tu == "" {
+			tu = "http://127.0.0.1:27008/v1"
+		}
 		add(node{ID: "trusted-gateway", Unit: "torhaus-trusted.service", Kind: "door", Zone: "way-out", Label: "Trusted gateway",
 			State:  unitState(units, "torhaus-trusted.service"),
 			Detail: "used by the hold only, to read a human's typed reply; no agent traffic passes here",
 			Facts: map[string]string{"model": tm, "reachable from a sandbox": "no",
 				"what it does not do": "it does not supervise the agents' reasoning or their model traffic; that is not built"}})
-		add(node{ID: "trusted-model", Kind: "outside", Zone: "outside", Label: "Trusted model", State: "unknown",
-			Detail: "reads a human's typed reply; a different vendor than the agent's model",
-			Facts:  map[string]string{"model": tm, "trust": "trusted: it advises, code decides"}})
+		tf := map[string]string{"model": tm, "trust": "trusted: it advises, code decides", "service": tu,
+			"used by": "the firewall only, to read a human's typed reply"}
+		ts := models.of(tu)
+		ts.into(tf)
+		add(node{ID: "trusted-model", Kind: "outside", Zone: "outside", Label: "Trusted model", State: ts.State, Trust: "trusted",
+			Detail: "reads a human's typed reply; a different vendor than the agent's model", Facts: tf})
 	}
 	if units["torhaus-watch.service"] != "" {
 		add(node{ID: "watchman", Unit: "torhaus-watch.service", Kind: "watch", Zone: "door", Label: "Watchman",

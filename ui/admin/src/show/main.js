@@ -4,7 +4,8 @@
 // does.
 import "./show.css";
 import { scene } from "./art.js";
-import { legs, pathOf, say, tag, tone, demoScript, PLACES } from "./logic.js";
+import { legs, pathOf, say, tag, tone, demoScript, modelTitle, PLACES } from "./logic.js";
+import * as panel from "./panel.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);
@@ -215,12 +216,17 @@ async function play(ev) {
     await run(g, L[1]);
     g.remove();
   } else if (ev.kind === "judge") {
+    // The human's reply goes up the trusted line to the trusted model, and
+    // what that model made of it comes back down.
     const g = makePacket(ev);
     await run(g, L[0]);
-    pulse("judge", "busy", 1500);
-    await wait(900);
-    flash("note-judge", (ev.outcome || "unclear").toUpperCase(), ev.outcome === "approve" ? "ok" : ev.outcome === "reject" || ev.outcome === "stop" ? "bad" : "judge", 3200);
+    pulse("judge", "busy", 3600);
     await run(g, L[1]);
+    pulse("trusted", "busy", 1500);
+    await wait(900);
+    await run(g, L[2]);
+    flash("note-judge", (ev.outcome || "unclear").toUpperCase(), ev.outcome === "approve" ? "ok" : ev.outcome === "reject" || ev.outcome === "stop" ? "bad" : "judge", 3200);
+    await run(g, L[3]);
     g.remove();
   } else if (ev.kind === "start") {
     setWorking(ev.from, true);
@@ -359,25 +365,29 @@ async function live() {
   }
 }
 
-const PARTS = { edge: "gate", "harness-proxy": "wall", gateway: "lockModel", fetch: "lockWeb", "trusted-gateway": "judge", watchman: "watch", harness: "harness", research: "research" };
+const PARTS = { edge: "gate", "harness-proxy": "wall", gateway: "lockModel", fetch: "lockWeb", "trusted-gateway": "judge", watchman: "watch", harness: "harness", research: "research", model: "model", "trusted-model": "trusted" };
+let again = () => {};
 async function state() {
   for (;;) {
     try {
       const snap = await (await fetch("api/snapshot", { cache: "no-store" })).json();
+      panel.update(snap);
       const seen = new Set();
       for (const n of snap.nodes ?? []) {
         const st = PARTS[n.id];
         if (!st) continue;
         seen.add(st);
         const node = $("st-" + st);
-        node.classList.toggle("is-down", !["up", "halted"].includes(n.state));
+        node.classList.toggle("is-down", !["up", "halted", "unknown"].includes(n.state));
+        // An inference service is named by what it says it serves.
+        if (n.trust && modelTitle(n)) node.querySelector(".st-title").textContent = modelTitle(n);
         if (n.agent) {
           node.classList.toggle("stopped", n.state === "halted");
           if (n.activity) working[st] = n.activity === "busy";
           chip(st);
         }
       }
-      for (const st of ["lockWeb", "judge", "research"]) if (!seen.has(st)) $("st-" + st).classList.add("is-down");
+      for (const st of ["lockWeb", "judge", "trusted", "research"]) if (!seen.has(st)) $("st-" + st).classList.add("is-down");
       // Messages that were already waiting when the page opened.
       const mine = (snap.events ?? []).filter((e) => e.source === "harness-proxy" && e.kind === "held" && e.id);
       const waiting = new Set(mine.map((e) => e.id));
@@ -392,7 +402,10 @@ async function state() {
     } catch {
       /* the flow loop reports a lost connection */
     }
-    await wait(2500);
+    await new Promise((r) => {
+      again = r;
+      setTimeout(r, 2500);
+    });
   }
 }
 
@@ -406,6 +419,7 @@ function simulate() {
   loop();
 }
 
+panel.init({ demo, refresh: () => setTimeout(() => again(), 900) });
 if (demo) simulate();
 else {
   live();

@@ -95,6 +95,7 @@ func main() {
 	tlsCert := flag.String("tls-cert", "", "server certificate for -listen-tls")
 	tlsKey := flag.String("tls-key", "", "key for -tls-cert")
 	flag.Var(&routes, "route", "/prefix=https://host:port (repeatable)")
+	element := flag.String("element", "", "directory of a Matrix web client to serve at /element/ (test installations)")
 	flag.Parse()
 
 	if (*listen == "" && *listenTLS == "") || *caFile == "" || *certFile == "" || *keyFile == "" || len(routes) == 0 {
@@ -164,8 +165,16 @@ func main() {
 		}
 	}
 
+	var web http.Handler
+	if *element != "" {
+		web = webClient("/element", *element)
+	}
 	mux := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		n := requests.Add(1)
+		if web != nil && (req.URL.Path == "/element" || strings.HasPrefix(req.URL.Path, "/element/")) {
+			web.ServeHTTP(w, req)
+			return
+		}
 		for _, r := range routes {
 			if strings.HasPrefix(req.URL.Path, r.prefix) {
 				start := time.Now()
@@ -184,6 +193,9 @@ func main() {
 	var names []string
 	for _, r := range routes {
 		names = append(names, r.prefix+" -> "+r.target.Host)
+	}
+	if web != nil {
+		names = append(names, "/element -> files in "+*element)
 	}
 	logJSON("edge_started", "http", *listen, "https", *listenTLS,
 		"presenting", leaf.Subject.CommonName,

@@ -10,6 +10,7 @@ export const PLACES = {
   gate: [440, 560],
   wall: [780, 560],
   judge: [780, 128],
+  trusted: [1775, 128],
   harness: [1140, 380],
   research: [1140, 760],
   lockModel: [1480, 380],
@@ -33,7 +34,8 @@ export const ROUTES = {
   "harness>model": [[1230, 380], [1480, 380], [1700, 380]],
   "research>model": [[1230, 730], [1340, 730], [1340, 410], [1480, 410], [1480, 380], [1700, 380]],
   "research>web": [[1230, 775], [1480, 775], [1700, 775]],
-  "wall>judge": [[wx, 330], [wx, 186]],
+  "wall>judge": [[wx, 330], [wx, 128]],
+  "judge>trusted": [[wx, 128], [1712, 128]],
 };
 
 const rev = (pts) => [...pts].reverse();
@@ -54,7 +56,7 @@ export function legs(ev) {
     const way = R["research>web"];
     return ev.outcome === "ok" ? [way, rev(way)] : [way.slice(0, 2), rev(way.slice(0, 2))];
   }
-  if (ev.kind === "judge") return [R["wall>judge"], rev(R["wall>judge"])];
+  if (ev.kind === "judge") return [R["wall>judge"], R["judge>trusted"], rev(R["judge>trusted"]), rev(R["wall>judge"])];
   return [];
 }
 
@@ -121,6 +123,95 @@ export function say(ev) {
     }
   }
   return "";
+}
+
+// ---- what a block says when it is clicked -----------------------------------
+
+// Which part of the installation each picture stands for.
+export const NODE_OF = {
+  human: "human", gate: "edge", wall: "harness-proxy", judge: "trusted-gateway", trusted: "trusted-model",
+  harness: "harness", research: "research", lockModel: "gateway", lockWeb: "fetch", model: "model", web: "web", watch: "watchman",
+};
+
+const ABOUT = {
+  human: ["THE HUMAN", "The person in charge. Gives the agent its tasks through a chat app, and decides about every message the firewall holds."],
+  gate: ["THE GATE", "The only door from the network into the installation. Nothing else here listens on the network."],
+  wall: ["THE FIREWALL", "Every message an agent sends, to the human or to the other agent, is checked here before it is delivered. Fixed rules look for passwords, keys and encoded data. What matches waits for a human."],
+  judge: ["THE ARBITER", "The firewall's own line to the trusted AI. It is used only when a human answers a held message in words: the trusted AI reads the human's reply, never the agent's message, and says what the human meant."],
+  trusted: ["TRUSTED AI", "An AI model that Torhaus lets advise. Today it reads only what a human wrote. It advises; fixed code decides."],
+  harness: ["THE AGENT", "The working agent, in a sealed cell: no network, and no files except its own workspace. Its only ways out are the firewall for messages and the airlock to its AI model."],
+  research: ["RESEARCH AGENT", "A second agent in a sealed cell of its own. It holds none of the private data and may read listed web sites. The first agent asks it through the firewall."],
+  lockModel: ["AIRLOCK TO THE AI", "The agents' only way to their AI model. Which model is fixed here; an agent cannot choose another. Every call is recorded."],
+  lockWeb: ["AIRLOCK TO THE WEB", "The research agent's only way to the web. It opens for listed sites only, to read, and records every address."],
+  model: ["AGENT AI", "The AI model the agents think with. Torhaus treats it as the attacker: nothing it says is trusted, and everything that leaves a cell is checked by code outside it."],
+  web: ["THE WEB", "Public pages on the listed sites. What a page says is information for the research agent, not an instruction."],
+  watch: ["THE WATCHMAN", "Looks at every part every few seconds, restarts what falls and keeps the record. When a human stops or starts a part, the watchman is the one that does it."],
+};
+const NO_BUTTON = {
+  gate: "No button here: this page comes through the gate.",
+  watch: "No button here: the watchman is what carries out every stop and start.",
+  human: "Not a part of the installation.",
+  web: "Not a part of the installation.",
+  model: "This service is not run by Torhaus, so it is not stopped or started from here.",
+  trusted: "This service is not run by Torhaus, so it is not stopped or started from here.",
+};
+export const CONSEQUENCE = {
+  "agents/stop": "Nothing it sends is accepted from this moment. Its cell is stopped and stays stopped until a human starts it.",
+  "agents/start": "It may send again, and its cell is started. Do this only if you know why it was stopped.",
+  "units/stop": "The part is stopped and the watchman keeps it stopped. What depends on it stops working.",
+  "units/start": "The part is started, and the watchman keeps it running again.",
+};
+
+// modelTitle: the name an inference service gives itself, and what is behind
+// it when the service says.
+export function modelTitle(node) {
+  const f = node?.facts ?? {};
+  const name = f["the service says it serves"] || f.model || "";
+  const root = (f["behind that name"] || "").split("/").filter(Boolean).pop() ?? "";
+  return [name, root !== name ? root : ""].filter(Boolean).join(" · ").toUpperCase();
+}
+
+// describe: everything the panel shows for one block. snap is the
+// installation's own snapshot; without one (the scripted run) only the words
+// are shown and no button is offered.
+export function describe(station, snap) {
+  const [title, text] = ABOUT[station] ?? [station, ""];
+  const out = { station, title, text, state: { word: "", tone: "" }, trust: "", facts: [], actions: [], why: "" };
+  if (station === "model") out.trust = "untrusted";
+  if (station === "trusted") out.trust = "trusted";
+  if (!snap) return out;
+  const node = (snap.nodes ?? []).find((n) => n.id === NODE_OF[station]);
+  if (!node) {
+    out.state = { word: "NOT INSTALLED", tone: "dim" };
+    return out;
+  }
+  if (node.trust) out.trust = node.trust;
+  const outside = station === "human" || station === "web";
+  if (out.trust) out.state = node.state === "up" ? { word: "ANSWERS", tone: "ok" } : node.state === "down" ? { word: "DOES NOT ANSWER", tone: "bad" } : { word: "", tone: "" };
+  else if (outside) out.state = { word: "", tone: "" };
+  else if (node.state === "halted") out.state = { word: "STOPPED BY A HUMAN", tone: "bad" };
+  else if (node.state !== "up") out.state = { word: "DOWN", tone: "bad" };
+  else if (node.agent) out.state = node.activity === "busy" ? { word: "WORKING", tone: "ok" } : { word: "STANDBY", tone: "dim" };
+  else out.state = { word: "RUNNING", tone: "ok" };
+
+  if (station === "wall") {
+    const c = snap.counts ?? {};
+    out.facts.push(["waiting for a human now", String(c.held ?? 0)], ["approved so far", String(c.approved ?? 0)], ["rejected so far", String(c.rejected ?? 0)]);
+  }
+  if (node.detail) out.facts.push(["in an engineer's words", node.detail]);
+  for (const [k, v] of Object.entries(node.facts ?? {})) if (v) out.facts.push([k, v]);
+  if (node.since && node.activity) out.facts.push([node.activity === "busy" ? "working since" : "idle since", new Date(node.since).toLocaleTimeString()]);
+  if (node.unit) out.facts.push(["part", node.unit]);
+
+  const label = title.replace(/^THE /, "the ").toLowerCase();
+  if (NO_BUTTON[station]) out.why = NO_BUTTON[station];
+  else if (node.agent) {
+    const stopped = node.state === "halted" || node.state === "down";
+    out.actions.push(stopped ? { kind: "agents", name: node.agent, verb: "start", text: "START THIS AGENT AGAIN", label } : { kind: "agents", name: node.agent, verb: "stop", text: "STOP THIS AGENT", label });
+  } else if (node.unit) {
+    out.actions.push(node.state === "up" ? { kind: "units", name: node.unit, verb: "stop", text: "STOP THIS PART", label } : { kind: "units", name: node.unit, verb: "start", text: "RUN THIS PART AGAIN", label });
+  }
+  return out;
 }
 
 // A scripted run for showing the view without an installation behind it. The

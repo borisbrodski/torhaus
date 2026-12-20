@@ -117,16 +117,34 @@ function airlock(name, sub) {
   );
 }
 
-function brain() {
+// An inference service: a mind outside the perimeter. Which side it is on is
+// part of the picture, not a detail: the untrusted one wears a broken warning
+// ring, the trusted one a closed ring and a shield.
+function mind(name, k, trust, title, sub) {
   const pts = [[-34, -18], [-8, -40], [22, -32], [40, -6], [28, 26], [-4, 38], [-34, 18], [0, -4], [-16, 8], [16, 8]];
   const links = [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 0], [7, 0], [7, 1], [7, 2], [7, 3], [8, 6], [8, 5], [8, 7], [9, 7], [9, 4], [9, 3], [8, 9]];
+  const r = 74 * k;
+  const ring = trust === "trusted"
+    ? `<circle r="${r + 9}" class="trust-ring"/>`
+    : `<circle r="${r + 9}" class="trust-ring" stroke-dasharray="14 9"/>`;
+  const mark = trust === "trusted"
+    ? `<path d="M-7 -8 L0 -11 L7 -8 V0 C7 5 3 8 0 10 C-3 8 -7 5 -7 0 Z"/><path d="M-3 0 L-1 3 L4 -3" class="tick"/>`
+    : `<path d="M0 -10 L10 8 H-10 Z"/><path d="M0 -3 V3 M0 6 V6.5" class="tick"/>`;
+  const w = trust === "trusted" ? 132 : 158;
   return at(
-    "model",
-    `<circle class="mind-aura" r="92" filter="url(#glow-big)"/>
-     <circle r="74" class="mind-shell"/>
-     <g class="synapses">${links.map(([a, b], i) => `<line x1="${pts[a][0]}" y1="${pts[a][1]}" x2="${pts[b][0]}" y2="${pts[b][1]}" style="animation-delay:-${(i * 0.23).toFixed(2)}s"/>`).join("")}</g>
-     <g class="neurons">${pts.map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${i === 7 ? 7 : 4.5}" style="animation-delay:-${(i * 0.31).toFixed(2)}s"/>`).join("")}</g>
-     ${label(118, "AI MODEL", "outside · untrusted by design")}`
+    name,
+    `<circle class="mind-aura" r="${r + 18}" filter="url(#glow-big)"/>
+     ${ring}
+     <circle r="${r}" class="mind-shell"/>
+     <g transform="scale(${k})">
+       <g class="synapses">${links.map(([a, b], i) => `<line x1="${pts[a][0]}" y1="${pts[a][1]}" x2="${pts[b][0]}" y2="${pts[b][1]}" style="animation-delay:-${(i * 0.23).toFixed(2)}s"/>`).join("")}</g>
+       <g class="neurons">${pts.map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${i === 7 ? 7 : 4.5}" style="animation-delay:-${(i * 0.31).toFixed(2)}s"/>`).join("")}</g>
+     </g>
+     <g class="trust-pill" transform="translate(0 ${r + 6})"><rect x="${-w / 2}" y="-14" width="${w}" height="28" rx="14"/>
+       <g class="trust-mark" transform="translate(${-w / 2 + 20} 0)">${mark}</g>
+       <text x="11" y="5.5">${trust.toUpperCase()}</text></g>
+     ${label(r + 50, title, sub)}`,
+    `mind ${trust}`
   );
 }
 
@@ -173,9 +191,9 @@ function judge() {
     `<circle class="judge-aura" r="58" filter="url(#glow-big)"/>
      <polygon class="judge-gem" points="0,-48 38,-8 0,48 -38,-8"/>
      <polyline class="judge-facet" points="-38,-8 0,5 38,-8"/><line class="judge-facet" x1="0" y1="-48" x2="0" y2="48"/>
-     <text id="note-judge" class="verdict small" x="62" y="6" style="text-anchor:start"></text>
+     <text id="note-judge" class="verdict small" x="62" y="-22" style="text-anchor:start"></text>
      <text class="st-title" x="-62" y="-6" style="text-anchor:end">THE ARBITER</text>
-     <text class="st-sub" x="-62" y="18" style="text-anchor:end">a second, trusted AI · reads the human's reply</text>`
+     <text class="st-sub" x="-62" y="18" style="text-anchor:end">asks the trusted AI what a human's reply means</text>`
   );
 }
 
@@ -196,7 +214,7 @@ export function scene() {
     ${defs}
     <g class="perimeter">
       <rect x="300" y="84" width="1290" height="868" rx="46"/>
-      <text x="1560" y="118" style="text-anchor:end">TORHAUS PERIMETER</text>
+      <text x="1560" y="934" style="text-anchor:end">TORHAUS PERIMETER</text>
     </g>
     <g class="conduits">${conduits}</g>
     <g id="bay" transform="translate(866 612)"><text class="bay-title" y="-6">HELD FOR A HUMAN</text><g id="bay-slots"></g></g>
@@ -205,7 +223,9 @@ export function scene() {
     ${cell("research", "RESEARCH AGENT", "sealed cell · holds no private data", `<g class="lens" transform="translate(34 30)"><circle r="13"/><line x1="9" y1="9" x2="22" y2="22"/></g>`)}
     ${airlock("lockModel", "one model · every call logged")}
     ${airlock("lockWeb", "listed sites · read only")}
-    ${brain()}${globe()}
+    ${mind("model", 1, "untrusted", "AGENT AI", "the agents think here")}
+    ${mind("trusted", 0.78, "trusted", "TRUSTED AI", "reads only what a human wrote")}
+    ${globe()}
     ${firewall()}
     <g id="packets"></g>
   </svg>`;
