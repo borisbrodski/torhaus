@@ -283,6 +283,20 @@
           its messages were held or rejected, and the full prompt with the origin of every part.</figcaption>
       </figure>
     </div>
+    <div class="grid cols-2">
+      <figure class="shot reveal">
+        <img src="assets/img/show-decide-en.webp" alt="The dialog of what waits: the held message, the statements it touches, and buttons to approve, reject or stop the agent" width="1600" height="900" loading="lazy">
+        <figcaption><strong>Decided on the same page.</strong> Every held message, why it was held, and the same choices
+          as in the approvals room: approve, reject, stop the agent, or answer in your own words. Matrix keeps a status
+          message with links to whatever still waits.</figcaption>
+      </figure>
+      <figure class="shot reveal">
+        <img src="assets/img/show-report-en.webp" alt="An agent's report, formatted with headings, bold labels and lists" width="1600" height="900" loading="lazy">
+        <figcaption><strong>Formatted, and still checked.</strong> Agents write Markdown. The firewall makes the
+          formatting itself from the text it checked, and drops any HTML an agent sends, so nobody reads a word that was
+          not checked.</figcaption>
+      </figure>
+    </div>
   </div>
 </section>
 
@@ -456,6 +470,11 @@ agent-b  Thanks, noted. Step 4: the migration ran.</pre>
         <h3>Research egress and a trusted check <span class="tag done">done</span></h3>
         <p>The second sandbox reads listed web sites through a fetch gateway of ours. What the first agent sends it is
           compared with the humans' constitution by a trusted model, and waits for a human when it breaks a statement.</p>
+      </li>
+      <li class="done">
+        <h3>Shown live <span class="tag done">done</span></h3>
+        <p>Two rehearsed tasks run in front of an audience on a test installation with invented data: a hotel search and a
+          transfer, each stopped at the firewall and decided by a human from the show view.</p>
       </li>
       <li class="now">
         <h3>The microVM's way out <span class="tag next">in progress</span></h3>
