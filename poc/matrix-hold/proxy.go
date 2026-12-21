@@ -103,6 +103,8 @@ type proxyState struct {
 	// Stopped agents do not send again until a human starts them.
 	Stopped map[string]bool `json:"stopped,omitempty"`
 	Since   string          `json:"since"`
+	// StatusID is the status message in the approvals room (status.go).
+	StatusID string `json:"status_id,omitempty"`
 }
 
 type proxy struct {
@@ -138,6 +140,7 @@ type proxy struct {
 	sentBy map[string]sentMsg // what agents sent since the start: event id -> who and where
 
 	decided     chan struct{} // closed and replaced whenever a held message is decided
+	statusMu    sync.Mutex    // one status update at a time
 	rejectLimit int           // this many rejections within an hour stop the agent; 0 switches it off
 }
 
@@ -282,9 +285,9 @@ func runProxy(args []string) error {
 		// Reactions arrive in the decrypted log, so the proxy needs no sync of
 		// its own; it would see ciphertext anyway.
 		go p.tailCrypto()
-		go func() { p.backfillApprovals(); p.recheck() }()
+		go func() { p.backfillApprovals(); p.recheck(); p.postStatus() }()
 	} else {
-		go func() { p.backfillApprovals(); p.recheck(); p.approvalLoop() }()
+		go func() { p.backfillApprovals(); p.recheck(); p.postStatus(); p.approvalLoop() }()
 	}
 	logJSON("proxy_started", "room", p.setup.RoomID, "approvers", p.setup.Approvers, "encrypted", p.crypto != nil)
 	return <-errc
@@ -674,6 +677,7 @@ func (p *proxy) announceHold(eventID, room, agent, body string, hit *rule) {
 		p.save()
 	}
 	p.mu.Unlock()
+	p.postStatus()
 }
 
 // report tells the approvers the outcome, as a reply to the request.
@@ -1100,6 +1104,7 @@ func (p *proxy) finishApprove(h *heldMsg, sender string) {
 	}
 	p.sayInRoom(roomID, p.in("✅ Delivered to the other agents. Approved by ", "✅ Zugestellt. Freigegeben von ")+sender+".")
 	p.report(h.ApprovalID, p.in("✅ Delivered to the other agents.", "✅ Zugestellt."))
+	p.postStatus()
 }
 
 // finishReject withholds the message and tells the sender the fixed sentence.
@@ -1126,6 +1131,7 @@ func (p *proxy) finishReject(h *heldMsg, sender, humanText string) {
 	p.save()
 	p.wakeWaiters()
 	p.mu.Unlock()
+	defer p.postStatus() // last: after the reports below, the stop included
 	logJSON("message_rejected", "event_id", target, "by", sender)
 	p.record(map[string]any{"id": target, "outcome": "rejected", "by": sender})
 	if tooMany {
@@ -1174,6 +1180,7 @@ func (p *proxy) finishStop(h *heldMsg, sender string) {
 	}
 	p.sayInRoom(roomID, "💀 Stopped "+agent+". It cannot send until a human starts it again.")
 	p.report(approval, "💀 Stopped "+agent+". It cannot send until a human starts it again.")
+	p.postStatus()
 }
 
 // queueFor hands one plain sentence to one agent on its next sync.

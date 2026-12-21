@@ -141,6 +141,7 @@ func main() {
 	openActions := flag.Bool("open-actions", false, "showroom: stop and start work without a login. Anyone who reaches the page can use them")
 	trustedSock := flag.String("trusted", "", "socket of the gateway to the trusted model; with it the views carry short summaries")
 	trustedModel := flag.String("trusted-model", "", "model name for -trusted")
+	holdSock := flag.String("hold-control", "", "the firewall's control socket (default: proxy-harness.sock next to -watch)")
 	watchSock := flag.String("watch", "", "the watchman's control socket; with it the view shows health and can stop and start parts")
 	flag.Parse()
 
@@ -170,7 +171,11 @@ func main() {
 		modelURL = "http://127.0.0.1:27010/v1"
 	}
 	in := &inside{open: *openActions, verify: act.verify, approvers: act.approvers, harness: hrnsDir, research: rschDir,
-		record: filepath.Join(dataDir, "record"), conf: conf, modelURL: modelURL, ask: askTrusted(*trustedSock, *trustedModel)}
+		record: filepath.Join(dataDir, "record"), conf: conf, modelURL: modelURL, ask: askTrusted(*trustedSock, *trustedModel), hold: *holdSock}
+	if in.hold == "" && *watchSock != "" {
+		// The firewall's control socket lies next to the watchman's.
+		in.hold = filepath.Join(filepath.Dir(*watchSock), "proxy-harness.sock")
+	}
 	in.routes(mux, prefix)
 	mux.HandleFunc(prefix+"/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, collect())

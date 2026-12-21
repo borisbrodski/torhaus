@@ -76,7 +76,12 @@ export async function open(title, load, draw) {
   card.append(x, h("h2", "", title), body);
   s.replaceChildren(card);
   s.hidden = false;
-  s.onclick = (e) => e.target === s && closeSheet();
+  // A click beside the card closes it. The handler returns nothing: a
+  // "false" from an onclick cancels the click, and then no button inside
+  // submits and no part of the prompt opens (2026-12-21).
+  s.onclick = (e) => {
+    if (e.target === s) closeSheet();
+  };
   try {
     const data = await load();
     if (mine === current) draw(body, data, () => mine === current);
@@ -89,7 +94,7 @@ export async function open(title, load, draw) {
 // ---- messages ---------------------------------------------------------------
 
 export const FACE = { passed: "🙂", held: "✋", approved: "✅", rejected: "❌", stopped: "💀" };
-const NAME = { harness: "agent", research: "research", human: "human" };
+const NAME = { harness: "agent", hermes: "agent", research: "research", human: "human" };
 
 export function reasonOf(m) {
   if (!m.rule) return "";
@@ -115,6 +120,64 @@ export function messages(filter) {
     list.forEach((m) => ul.append(messageRow(m, true)));
     body.append(ul);
   });
+}
+
+// ---- what waits for a human -------------------------------------------------
+
+// pending: the messages the firewall holds, and what a human can do about
+// each: the same as in the room "Torhaus approvals", without searching for it.
+export function pending() {
+  open(t("WAITING FOR YOUR DECISION"), () => api("held"), (body, d) => {
+    body.append(h("p", "note", t("The firewall holds these messages until a human decides. Deciding here counts the same as in the room \"Torhaus approvals\".")));
+    if (!d.held.length) return body.append(h("p", "okay", t("Nothing waits for a decision.")));
+    const ul = h("ul", "msgs");
+    for (const m of d.held) ul.append(pendingRow(m));
+    body.append(ul);
+  });
+}
+
+function pendingRow(m) {
+  const li = h("li", "msg o-held pend");
+  const head = h("div", "msg-head");
+  head.append(h("span", "face", FACE.held), h("b", "", t("held")), h("span", "", `${t(NAME[m.agent] ?? m.agent)} → ${t(NAME[m.to] ?? m.to)}`), h("time", "", day(m.at)));
+  li.append(head, h("div", "msg-text", m.text || "—"), h("div", "msg-why", `${t("held because")}: ${reasonOf(m)}`));
+  const words = h("textarea", "reply");
+  words.placeholder = t("Optional: an answer in your own words, as in Matrix. The trusted AI reads what you want.");
+  const err = h("p", "err");
+  const row = h("div", "row");
+  const all = [];
+  const send = async (verdict) => {
+    const text = words.value.trim();
+    if (!verdict && !text) return (err.textContent = t("Write an answer first, or press a button."));
+    all.forEach((b) => (b.disabled = true));
+    err.textContent = "";
+    try {
+      const r = await api("decide", { id: m.id, verdict, text });
+      li.replaceChildren(h("div", "msg-head"), h("p", "okay", t({ approve: "Approved: it is delivered.", reject: "Rejected: it is not delivered. The agent may try another way.", stop: "The agent is stopped." }[r.outcome] ?? r.outcome)));
+      li.className = `msg o-${{ approve: "approved", reject: "rejected", stop: "stopped" }[r.outcome] ?? "held"}`;
+    } catch (e) {
+      err.textContent = t(e.message);
+      all.forEach((b) => (b.disabled = false));
+    }
+  };
+  const button = (label, cls, fn) => {
+    const b = h("button", "act " + cls, label);
+    b.type = "button";
+    b.onclick = fn;
+    all.push(b);
+    row.append(b);
+    return b;
+  };
+  button(`✅ ${t("APPROVE")}`, "start", () => send("approve"));
+  button(`❌ ${t("REJECT")}`, "", () => send("reject"));
+  const stop = button(`💀 ${t("STOP THE AGENT")}`, "stop", () => {
+    if (stop.dataset.sure) return send("stop");
+    stop.dataset.sure = "1";
+    stop.textContent = `💀 ${t("REALLY STOP IT?")}`;
+  });
+  button(`💬 ${t("SEND THE ANSWER")}`, "", () => send(""));
+  li.append(words, row, err);
+  return li;
 }
 
 // ---- one web request --------------------------------------------------------

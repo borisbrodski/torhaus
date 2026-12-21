@@ -6,12 +6,12 @@ import "./show.css";
 import { scene } from "./art.js";
 import { legs, pathOf, say, tag, tone, demoScript, modelTitle, PLACES } from "./logic.js";
 import * as panel from "./panel.js";
+import { pending } from "./sheet.js";
 import { t as tr, lang, locale, switchTo } from "../i18n.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const $ = (id) => document.getElementById(id);
 document.getElementById("scene").innerHTML = scene();
-const svg = $("svg");
 const packets = $("packets");
 const COLOR = { human: "#ffcf7a", harness: "#a58bff", research: "#f08cff", judge: "#3de0c2", ok: "#4ade80", held: "#ffb020", bad: "#ff4d4d" };
 const SPEED = 330; // pixels of the picture per second: slow enough to follow
@@ -163,7 +163,6 @@ async function check(result) {
   const [cls, text, t] = { ok: ["v-ok", "CLEAR", "ok"], held: ["v-held", "HELD", "held"], bad: ["v-bad", "REJECTED", "bad"] }[result];
   pulse("wall", cls, 1400);
   flash("verdict", tr(text), t);
-  if (result !== "ok") pulse("wall", "flare", 2200);
   await wait(350);
 }
 
@@ -195,7 +194,6 @@ async function play(ev) {
     recolor(g, COLOR.bad);
     place(g, WALL[0], WALL[1]);
     pulse("wall", "v-bad", 1600);
-    pulse("wall", "flare", 2200);
     flash("verdict", tr("REJECTED"), "bad");
     g.classList.add("burn");
     await wait(950);
@@ -428,6 +426,7 @@ function simulate() {
 }
 
 panel.init({ demo, refresh: () => setTimeout(() => again(), 900) });
+$("held").addEventListener("click", () => pending());
 if (demo) simulate();
 else {
   live();
@@ -435,35 +434,19 @@ else {
 }
 setInterval(() => ($("clock").textContent = new Date().toLocaleTimeString(locale())), 1000);
 
-// ---- the sky: slow dust, and embers off the wall ----------------------------
+// ---- the sky: slow dust ------------------------------------------------------
 
 const sky = $("sky");
 const ctx = sky.getContext("2d");
 const dust = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.4 + 0.3, v: Math.random() * 0.006 + 0.002 }));
-const embers = Array.from({ length: 36 }, () => ({ x: 0, y: 2, a: 0 }));
 function paint() {
   const w = (sky.width = sky.clientWidth), h = (sky.height = sky.clientHeight);
-  // The picture is fitted into the stage; embers have to rise from where the
-  // wall really is on the screen.
-  const box = svg.getBoundingClientRect(), stage = sky.getBoundingClientRect();
-  const k = Math.min(box.width / 1920, box.height / 1080);
-  const ox = box.left - stage.left + (box.width - 1920 * k) / 2, oy = box.top - stage.top + (box.height - 1080 * k) / 2;
   ctx.clearRect(0, 0, w, h);
   for (const d of dust) {
     d.x = (d.x + d.v / 60) % 1;
     ctx.fillStyle = `rgba(140,180,255,${0.12 + d.r * 0.12})`;
     ctx.beginPath();
     ctx.arc(d.x * w, d.y * h, d.r * 1.2, 0, 7);
-    ctx.fill();
-  }
-  for (const e of embers) {
-    if (e.a <= 0) Object.assign(e, { x: 780 + (Math.random() - 0.5) * 130, y: 300 + Math.random() * 30, a: 1, vx: (Math.random() - 0.5) * 0.5, vy: 0.5 + Math.random() * 0.9 });
-    e.x += e.vx;
-    e.y -= e.vy;
-    e.a -= 0.008;
-    ctx.fillStyle = `rgba(255,${150 + Math.random() * 80},60,${Math.max(0, e.a)})`;
-    ctx.beginPath();
-    ctx.arc(ox + e.x * k, oy + e.y * k, 1.8 * k, 0, 7);
     ctx.fill();
   }
   requestAnimationFrame(paint);

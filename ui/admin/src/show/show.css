@@ -25,7 +25,9 @@ html, body { margin: 0; height: 100%; background: #000; color: var(--ink); font-
 .mode.live { color: var(--ok); } .mode.live::before { content: "● "; animation: blink 1.6s infinite; }
 .mode.sim { color: var(--held); } .mode.lost { color: var(--bad); }
 .top-right { display: flex; gap: 1.6em; align-items: center; color: var(--dim); }
-.held-count { color: var(--held); border: 1px solid var(--held); padding: .25em .8em; border-radius: 999px; animation: breathe 1.8s infinite; }
+.held-count { font: inherit; letter-spacing: inherit; background: none; cursor: pointer; color: var(--held); border: 1px solid var(--held); padding: .25em .8em; border-radius: 999px; animation: breathe 1.8s infinite; }
+.held-count:hover { background: rgba(255,176,32,.15); }
+#held[hidden] { display: none; }
 .switch { color: var(--gate); text-decoration: none; border: 1px solid rgba(76,195,255,.4); padding: .35em .9em; border-radius: 6px; }
 .switch:hover { background: rgba(76,195,255,.12); }
 #caption { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; padding: 0 3vw 1.5vw; text-align: center; pointer-events: none;
@@ -89,10 +91,6 @@ svg text { font-family: var(--font); text-anchor: middle; }
 .gate-opening { fill: #04101c; } .gate-bars line { stroke: rgba(76,195,255,.35); stroke-width: 3; }
 .gate-scan { fill: var(--gate); filter: url(#glow); animation: scan 3.4s ease-in-out infinite; }
 
-.wall-aura { fill: var(--fire); opacity: .16; animation: breathe 3s ease-in-out infinite; }
-.tongue { transform-box: fill-box; transform-origin: 50% 100%; animation: flicker 1s ease-in-out infinite alternate; }
-.flames.back { opacity: .95; } .flames.front { opacity: .8; mix-blend-mode: screen; }
-#st-wall.flare .wall-aura { opacity: .5; } #st-wall.flare .flames { filter: url(#heat) brightness(1.5); transform-box: fill-box; }
 .scan-ring { stroke: var(--fire); transform-box: fill-box; transform-origin: center; animation: spin 14s linear infinite; }
 .scan-core { fill: rgba(255,138,42,.12); } .shield { fill: none; stroke: #ffd9a8; stroke-width: 2.5; stroke-linejoin: round; }
 #st-wall.scanning .scan-ring { animation-duration: 1s; stroke: #fff; }
@@ -162,11 +160,10 @@ svg text { font-family: var(--font); text-anchor: middle; }
 @keyframes breathe { 50% { opacity: .55; } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 @keyframes scan { 0%, 100% { transform: translateY(-70px); opacity: .9; } 50% { transform: translateY(105px); opacity: .5; } }
-@keyframes flicker { 0% { transform: scale(1, .82) skewX(-5deg); } 50% { transform: scale(.9, 1.08) skewX(4deg); } 100% { transform: scale(1.06, .9) skewX(-2deg); } }
 @keyframes spark { 0%, 100% { opacity: .25; } 50% { opacity: 1; stroke-width: 2.5; } }
 @keyframes turn { 0% { transform: scaleX(1); } 50% { transform: scaleX(.05); } 100% { transform: scaleX(1); } }
 @keyframes burn { 0% { transform: scale(1); } 40% { transform: scale(3.2); opacity: 1; } 100% { transform: scale(5); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .tongue, .sweep, .gate-scan, .meridian, .perimeter rect { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .sweep, .gate-scan, .meridian, .perimeter rect { animation: none; } }
 
 /* ---- two languages, and the sheet over the picture ---- */
 .langs { display: inline-flex; border: 1px solid rgba(76,195,255,.4); border-radius: 6px; overflow: hidden; }
@@ -211,3 +208,9 @@ button.switch { font: inherit; letter-spacing: inherit; background: none; cursor
 .paper { background: linear-gradient(180deg, #f3e7c9, #e6d3a8); color: #2b2113; border-radius: 4px; padding: 1.6em 2.4em; font-family: Georgia, "Times New Roman", serif; box-shadow: inset 0 0 60px rgba(120,80,20,.35); }
 .paper h1 { text-align: center; font-size: 1.9em; margin: 0 0 .5em; font-variant: small-caps; letter-spacing: .06em; } .paper h4 { font-size: 1.15em; margin: 1em 0 .3em; border-bottom: 1px solid rgba(80,50,10,.4); }
 .paper p { margin: .4em 0; } .paper .statement { display: grid; grid-template-columns: 3em 1fr; } .paper .num { font-weight: 700; color: #8a2b12; } .paper .way::before { content: "– "; }
+/* what waits for a human: one card each, with its buttons */
+#sheet .pend { cursor: default; display: flex; flex-direction: column; gap: .4em; padding: .7em .9em; }
+#sheet .pend textarea.reply { min-height: 3.2em; }
+#sheet .pend .row { margin: 0; flex-wrap: wrap; }
+#sheet .act.stop { border-color: var(--bad); background: rgba(255,77,77,.12); }
+#sheet .act:disabled { opacity: .4; cursor: default; }

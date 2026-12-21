@@ -171,3 +171,43 @@ func TestTheTrustedModelIsAskedAtTemperatureZero(t *testing.T) {
 		t.Fatalf("temperature %v, want 0", b["temperature"])
 	}
 }
+
+// 2026-12-21: what waits for a human can be decided in the show view. The
+// admin hands it to the firewall's control socket and says who decided.
+func TestADecisionGoesToTheFirewallWithTheNameOfWhoDecided(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "p.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/held" {
+			w.Write([]byte(`{"held":[{"id":"$1","agent":"hermes"}]}`))
+			return
+		}
+		json.NewDecoder(r.Body).Decode(&got)
+		w.Write([]byte(`{"outcome":"reject"}`))
+	})}
+	go srv.Serve(l)
+	defer srv.Close()
+	in, h := insideAt(t, false)
+	in.hold = sock
+	if w := do(h, "GET", "held", ""); w.Code != 401 {
+		t.Fatalf("without a login: %d", w.Code)
+	}
+	login := do(h, "POST", "login", `{"user":"boris","password":"right"}`)
+	cookie := login.Result().Cookies()[0]
+	c := "Cookie"
+	cv := cookie.Name + "=" + cookie.Value
+	if w := do(h, "GET", "held", "", c, cv); w.Code != 200 || !strings.Contains(w.Body.String(), "hermes") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "decide", `{"id":"$1","verdict":"reject","by":"@someone:else"}`, c, cv, "Sec-Fetch-Site", "cross-site"); w.Code != 403 {
+		t.Fatalf("from another site: %d", w.Code)
+	}
+	w := do(h, "POST", "decide", `{"id":"$1","verdict":"reject","text":"nein","by":"@someone:else"}`, c, cv)
+	if w.Code != 200 || got["by"] != "@boris:t" || got["verdict"] != "reject" || got["text"] != "nein" || got["id"] != "$1" {
+		t.Fatalf("%d %v", w.Code, got)
+	}
+}

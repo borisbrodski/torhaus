@@ -35,6 +35,7 @@ type inside struct {
 	conf      string // ~/.config/torhaus
 	modelURL  string
 	ask       func(system, user string, max int) (string, error) // the trusted model; nil when there is none
+	hold      string                                             // the firewall's control socket: what waits, and deciding it
 
 	mu       sync.Mutex
 	sessions map[string]session
@@ -102,6 +103,60 @@ func (in *inside) routes(mux *http.ServeMux, prefix string) {
 	mux.HandleFunc(prefix+"/api/request", guard(in.request))
 	mux.HandleFunc(prefix+"/api/agent", guard(in.agent))
 	mux.HandleFunc(prefix+"/api/settings", guard(in.settings))
+	mux.HandleFunc(prefix+"/api/held", guard(in.held))
+	mux.HandleFunc(prefix+"/api/decide", guard(in.decide))
+}
+
+// ---- what waits for a human --------------------------------------------------
+
+func (in *inside) holdCall(w http.ResponseWriter, method, path string, body []byte) {
+	if in.hold == "" {
+		refuse(w, http.StatusServiceUnavailable, "the firewall is not configured here")
+		return
+	}
+	req, _ := http.NewRequest(method, "http://firewall"+path, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := unixClient(in.hold, 90*time.Second).Do(req)
+	if err != nil {
+		refuse(w, http.StatusBadGateway, "the firewall does not answer")
+		return
+	}
+	defer resp.Body.Close()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(resp.StatusCode)
+	io.Copy(w, io.LimitReader(resp.Body, 8<<20))
+}
+
+func (in *inside) held(w http.ResponseWriter, r *http.Request, _ string) {
+	in.holdCall(w, "GET", "/held", nil)
+}
+
+// decide hands a human's decision to the firewall. Who decided is what the
+// login says, never what the page says.
+func (in *inside) decide(w http.ResponseWriter, r *http.Request, who string) {
+	if r.Method != http.MethodPost {
+		refuse(w, http.StatusMethodNotAllowed, "POST")
+		return
+	}
+	var req struct {
+		ID      string `json:"id"`
+		Verdict string `json:"verdict"`
+		Text    string `json:"text"`
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req) != nil || req.ID == "" {
+		refuse(w, http.StatusBadRequest, "which message")
+		return
+	}
+	switch req.Verdict {
+	case "", "approve", "reject", "stop":
+	default:
+		refuse(w, http.StatusBadRequest, "approve, reject or stop")
+		return
+	}
+	b, _ := json.Marshal(map[string]string{"id": req.ID, "verdict": req.Verdict, "text": req.Text, "by": who})
+	logEvent("admin_decide", "id", req.ID, "verdict", req.Verdict, "by", who)
+	in.holdCall(w, "POST", "/held/decide", b)
 }
 
 func (in *inside) login(w http.ResponseWriter, r *http.Request) {

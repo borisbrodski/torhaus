@@ -101,7 +101,7 @@ async function messagesOf(box, filter) {
     li.onclick = () => sheet.messages(filter);
     ul.append(li);
   });
-  fill(box, h("h3", "", t("MESSAGES")), list.length ? ul : h("p", "note", t("No message yet.")), button(t("SHOW ALL MESSAGES"), () => sheet.messages(filter)));
+  fill(box, h("h3", "", t("MESSAGES")), button(t("DECIDE WHAT WAITS"), () => sheet.pending()), list.length ? ul : h("p", "note", t("No message yet.")), button(t("SHOW ALL MESSAGES"), () => sheet.messages(filter)));
 }
 
 async function requests(box) {

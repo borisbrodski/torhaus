@@ -15,9 +15,6 @@ const defs = `
 <defs>
   <filter id="glow" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
   <filter id="glow-big" x="-120%" y="-120%" width="340%" height="340%"><feGaussianBlur stdDeviation="16"/></filter>
-  <filter id="heat" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="3"/></filter>
-  <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ff3d00"/><stop offset=".45" stop-color="#ff9a1f"/><stop offset=".8" stop-color="#ffe27a"/><stop offset="1" stop-color="#fff6d0" stop-opacity=".0"/></linearGradient>
-  <linearGradient id="flame-core" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ffb347"/><stop offset=".7" stop-color="#fff3b0"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
   <linearGradient id="brick" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a2a2a"/><stop offset="1" stop-color="#1d1518"/></linearGradient>
   <pattern id="bricks" width="60" height="40" patternUnits="userSpaceOnUse">
     <rect width="60" height="40" fill="#120c0e"/>
@@ -25,41 +22,16 @@ const defs = `
     <rect x="-28.5" y="21.5" width="57" height="17" rx="2" fill="url(#brick)"/>
     <rect x="31.5" y="21.5" width="57" height="17" rx="2" fill="url(#brick)"/>
   </pattern>
-  <linearGradient id="wall-heat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a1a" stop-opacity=".55"/><stop offset=".35" stop-color="#ff5a00" stop-opacity=".08"/><stop offset="1" stop-color="#ff5a00" stop-opacity=".16"/></linearGradient>
   <radialGradient id="glass" cx=".35" cy=".3" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".5" stop-color="#8fb4ff" stop-opacity=".05"/><stop offset="1" stop-color="#000" stop-opacity=".25"/></radialGradient>
   <radialGradient id="orb" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#fff"/><stop offset=".35" stop-color="currentColor"/><stop offset="1" stop-color="currentColor" stop-opacity=".0"/></radialGradient>
   <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b3b55"/><stop offset="1" stop-color="#0d1524"/></linearGradient>
 </defs>`;
 
-// One tongue of flame, rooted at (x, 0) and rising. Each flickers at its own pace.
-function flame(x, h, w, i) {
-  const d = `M${-w / 2} 0 C ${-w / 2} ${-h * 0.35}, ${-w * 0.15} ${-h * 0.5}, ${w * 0.05} ${-h} C ${w * 0.3} ${-h * 0.55}, ${w / 2} ${-h * 0.35}, ${w / 2} 0 Z`;
-  const dur = (0.7 + ((i * 37) % 60) / 100).toFixed(2);
-  const delay = (((i * 53) % 90) / 100).toFixed(2);
-  return `<g transform="translate(${x} 0)"><g class="tongue" style="animation-duration:${dur}s;animation-delay:-${delay}s">
-    <path d="${d}" fill="url(#flame)"/>
-    <path d="${d}" fill="url(#flame-core)" transform="scale(.5 .62)"/></g></g>`;
-}
-
 function firewall() {
   const W = 132, top = -235, bottom = 290;
-  let top_flames = "";
-  for (let i = 0; i < 9; i++) top_flames += flame(-W / 2 + 8 + i * 14.5, 70 + ((i * 29) % 55), 26 + ((i * 7) % 10), i);
-  let side = "";
-  for (let i = 0; i < 6; i++) {
-    const y = top + 50 + i * 84;
-    if (Math.abs(y) < 90) continue; // the checkpoint stays clear
-    side += `<g transform="translate(${-W / 2 + 2} ${y}) rotate(-28)">${flame(0, 46 + ((i * 17) % 24), 18, i + 11)}</g>`;
-    side += `<g transform="translate(${W / 2 - 2} ${y + 34}) rotate(28)">${flame(0, 46 + ((i * 23) % 24), 18, i + 23)}</g>`;
-  }
   return at(
     "wall",
-    `<rect class="wall-aura" x="${-W / 2 - 40}" y="${top - 90}" width="${W + 80}" height="${bottom - top + 110}" rx="60" filter="url(#glow-big)"/>
-     <g class="flames back" filter="url(#heat)" transform="translate(0 ${top})">${top_flames}</g>
-     <rect x="${-W / 2}" y="${top}" width="${W}" height="${bottom - top}" rx="6" fill="url(#bricks)" stroke="#5b2a12" stroke-width="2"/>
-     <rect x="${-W / 2}" y="${top}" width="${W}" height="${bottom - top}" rx="6" fill="url(#wall-heat)"/>
-     <g class="flames" filter="url(#heat)">${side}</g>
-     <g class="flames front" transform="translate(0 ${top}) scale(.8 .62)">${top_flames}</g>
+    `<rect x="${-W / 2}" y="${top}" width="${W}" height="${bottom - top}" rx="6" fill="url(#bricks)" stroke="#5b2a12" stroke-width="2"/>
      <g class="checkpoint">
        <circle r="54" fill="#070a12" stroke="#ffb066" stroke-width="2"/>
        <circle class="scan-ring" r="44" fill="none" stroke-width="5" stroke-dasharray="16 10"/>
