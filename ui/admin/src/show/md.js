@@ -97,3 +97,9 @@ export function mdNodes(text, doc = document) {
   };
   return mdTree(text).map(build);
 }
+
+// mdPlain: the words alone, for a one-line preview.
+export const mdPlain = (text) => {
+  const words = (kids) => kids.map((k) => (typeof k === "string" ? k : k.tag === "br" ? " " : words(k.kids))).join("");
+  return mdTree(text).map((n) => (n.tag === "ul" || n.tag === "ol" ? n.kids.map((li) => words(li.kids)).join(" ") : words(n.kids))).filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+};

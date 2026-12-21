@@ -3,7 +3,7 @@
 // as markup: most of it was written by an agent or by a web page. Markdown is
 // made into elements by md.js, with every word still a text node.
 import { t, lang, locale } from "../i18n.js";
-import { mdNodes } from "./md.js";
+import { mdNodes, mdPlain } from "./md.js";
 
 const $ = (id) => document.getElementById(id);
 export const h = (tag, cls, text) => {
@@ -111,11 +111,16 @@ function formatted(text) {
   return d;
 }
 
+const preview = (text) => {
+  const s = mdPlain(text);
+  return h("div", "msg-text", s.length < 160 ? s : s.slice(0, 150) + "…");
+};
+
 export function messageRow(m, full) {
   const li = h("li", `msg o-${m.outcome}`);
   const head = h("div", "msg-head");
   head.append(h("span", "face", FACE[m.outcome] ?? "·"), h("b", "", t(m.outcome)), h("span", "", `${t(NAME[m.from] ?? m.from)} → ${t(NAME[m.to] ?? m.to)}`), h("time", "", when(m.at)));
-  li.append(head, full ? formatted(m.text) : h("div", "msg-text", m.text.length < 160 ? m.text : m.text.slice(0, 150) + "…"));
+  li.append(head, full ? formatted(m.text) : preview(m.text));
   if (full && m.rule) li.append(h("div", "msg-why", `${t("held because")}: ${reasonOf(m)}`));
   if (full && m.by) li.append(h("div", "msg-why", `${t("decided by {who}", { who: m.by.replace(/^@|:.*$/g, "") })}, ${when(m.decided)}`));
   return li;

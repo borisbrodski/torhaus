@@ -181,7 +181,7 @@ button.switch { font: inherit; letter-spacing: inherit; background: none; cursor
 .msg-text { color: var(--ink); margin-top: .2em; }
 .msg-text.md > :first-child { margin-top: 0; } .msg-text.md > :last-child { margin-bottom: 0; }
 .msg-text.md p, .msg-text.md ul, .msg-text.md ol, .msg-text.md blockquote, .msg-text.md pre, .msg-text.md table { margin: .45em 0; }
-.msg-text.md h1, .msg-text.md h2, .msg-text.md h3, .msg-text.md h4 { font-size: 1.05em; margin: .7em 0 .3em; }
+.msg-text.md h1, .msg-text.md h2, .msg-text.md h3, .msg-text.md h4 { font-size: 1.05em; margin: .7em 0 .3em; letter-spacing: normal; text-transform: none; font-weight: 700; }
 .msg-text.md h1 { font-size: 1.15em; }
 .msg-text.md ul, .msg-text.md ol { padding-left: 1.4em; }
 .msg-text.md blockquote { border-left: 3px solid var(--line, #8886); padding: .1em .8em; opacity: .9; }

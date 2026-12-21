@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mdTree } from "./md.js";
+import { mdTree, mdPlain } from "./md.js";
 
 // The held message in the dialog is shown formatted, as in Matrix
 // (2026-12-21). The tree holds the agent's words only as strings: they become
@@ -37,4 +37,8 @@ test("code blocks and tables", () => {
       { tag: "tbody", kids: [{ tag: "tr", kids: [{ tag: "td", kids: ["Sacher"] }, { tag: "td", kids: ["1"] }] }] },
     ] },
   ]);
+});
+
+test("the short preview has the words without the marks", () => {
+  assert.equal(mdPlain("# Bericht\n\n**Zielort:** Großer Saal, `Tel` *bald*\n- eins\n> Liebe Frau"), "Bericht Zielort: Großer Saal, Tel bald eins Liebe Frau");
 });
