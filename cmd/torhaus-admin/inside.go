@@ -271,7 +271,7 @@ func askTrusted(sock, model string) func(system, user string, max int) (string, 
 	}
 	hc := unixClient(sock, 90*time.Second)
 	return func(system, user string, max int) (string, error) {
-		b, _ := json.Marshal(map[string]any{"model": model, "temperature": 0.2, "max_tokens": max,
+		b, _ := json.Marshal(map[string]any{"model": model, "temperature": 0, "max_tokens": max,
 			"messages":             []map[string]string{{"role": "system", "content": system + dataNotice}, {"role": "user", "content": "<data>\n" + user + "\n</data>"}},
 			"chat_template_kwargs": map[string]any{"enable_thinking": false}})
 		resp, err := hc.Post("http://trusted/v1/chat/completions", "application/json", bytes.NewReader(b))

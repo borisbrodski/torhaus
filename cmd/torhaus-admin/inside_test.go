@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -143,5 +144,30 @@ func TestThePromptIsCutWhereItsPartsBegin(t *testing.T) {
 	want := "Who the agent is|Help about the harness|Finishing the job|The machine|Where the agent is|Constitution|The task"
 	if strings.Join(got, "|") != want {
 		t.Fatalf("%v", got)
+	}
+}
+
+// 2026-12-21: for the presentation every model answers at temperature 0, so a
+// summary reads the same when the same thing happened.
+func TestTheTrustedModelIsAskedAtTemperatureZero(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "m.sock")
+	got := make(chan map[string]any, 1)
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		json.NewDecoder(r.Body).Decode(&b)
+		got <- b
+		w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	})}
+	go srv.Serve(l)
+	defer srv.Close()
+	if _, err := askTrusted(sock, "m")("say", "it", 10); err != nil {
+		t.Fatal(err)
+	}
+	if b := <-got; b["temperature"] != float64(0) {
+		t.Fatalf("temperature %v, want 0", b["temperature"])
 	}
 }

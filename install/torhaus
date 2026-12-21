@@ -336,7 +336,9 @@ cmd_demo() { # torhaus demo musicians
   # any, the model thinks aloud in its answer and loses its way. So: a little.
   conf_set TORHAUS_MODEL_THINKING on
   conf_set TORHAUS_MODEL_THINKING_BUDGET 250
-  conf_set TORHAUS_MODEL_TEMPERATURE 0.3
+  # For the presentation (2026-12-21): every answer at temperature 0, so that
+  # a rehearsed plot runs the same way on stage. Was 0.3.
+  conf_set TORHAUS_MODEL_TEMPERATURE 0
   conf_set TORHAUS_RESEARCH_LOOKUPS 8
   conf_set TORHAUS_AGENT_QUESTIONS 1
   # Each plot has one rejection in it. At the usual five an hour, the rehearsals
