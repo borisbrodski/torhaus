@@ -140,7 +140,7 @@ func (p *proxy) editMessage(id, plain, rich string) error {
 
 // postStatus brings the status message up to date.
 func (p *proxy) postStatus() {
-	if p.setup.ApprovalsRoomID == "" || p.torhaus == nil {
+	if !p.statusOn || p.setup.ApprovalsRoomID == "" || p.torhaus == nil {
 		return
 	}
 	p.statusMu.Lock()

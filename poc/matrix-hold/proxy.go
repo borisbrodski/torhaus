@@ -147,6 +147,7 @@ type proxy struct {
 
 	decided     chan struct{} // closed and replaced whenever a held message is decided
 	statusMu    sync.Mutex    // one status update at a time
+	statusOn    bool          // this firewall keeps the status message (-status)
 	rejectLimit int           // this many rejections within an hour stop the agent; 0 switches it off
 }
 
@@ -172,6 +173,7 @@ func runProxy(args []string) error {
 	judgeSocket := fs.String("judge-socket", "", "Unix socket of the gateway to the trusted model; takes the place of -judge-url")
 	judgeModel := fs.String("judge-model", "", "model name for -judge-url")
 	constitution := fs.String("constitution", "", "the constitution; its numbered statements are checked by the trusted model on what goes to the agent with the web")
+	statusOn := fs.Bool("status", false, "keep a status message of what waits in the approvals room; one firewall of an installation does")
 	questionLimit := fs.Int("questions", 10, "how many questions to the agent with the web one task of a human allows; 0 sets no limit")
 	fs.Parse(args)
 	if *dir == "" {
@@ -179,6 +181,7 @@ func runProxy(args []string) error {
 	}
 	p := &proxy{stateFile: filepath.Join(*dir, "state", "proxy.json")}
 	p.rejectLimit = *rejectLimit
+	p.statusOn = *statusOn
 	p.questionLimit = *questionLimit
 	p.constitutionFile = *constitution
 	p.recordFile = filepath.Join(*dir, "state", "messages.jsonl")

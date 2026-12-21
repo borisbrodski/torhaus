@@ -1331,7 +1331,7 @@ WantedBy=default.target
 UNIT
   unit_agent_side torhaus-harness-proxy "Torhaus harness: the hold proxy of the harness room" \
     "torhaus-demo-synapse.service" \
-    "$HDIR/bin/torhaus-demo proxy -dir $HDIR -upstream $MDIR/synapse/run/main.sock -control $DATA/watch/proxy-harness.sock -constitution $CONF/constitution.md$(judge_args)"
+    "$HDIR/bin/torhaus-demo proxy -dir $HDIR -upstream $MDIR/synapse/run/main.sock -control $DATA/watch/proxy-harness.sock -status -constitution $CONF/constitution.md$(judge_args)"
   gateway_pins
   # The sandbox. --network=none is the fence: no interface, so no address to
   # reach, no name to resolve and nothing to scan. What goes in: two sockets,

@@ -76,6 +76,7 @@ func statusProxy(t *testing.T) (*proxy, *fakeHomeserver) {
 	p.setup.Torhaus.UserID = "@torhaus:test"
 	p.approvers = map[string]bool{"@boris:test": true}
 	p.st.Pending = map[string]map[string][]json.RawMessage{}
+	p.statusOn = true
 	return p, f
 }
 
@@ -251,5 +252,18 @@ func TestAnUnclearReplyDecidesNothing(t *testing.T) {
 	}
 	if code, _ := decide(p, map[string]string{"id": "$one", "by": "x"}); code != 400 {
 		t.Fatal("neither a button nor words must be refused")
+	}
+}
+
+// Two firewalls of one installation share the approvals room (2026-12-21,
+// torhaus-t1): each kept a status of its own, and they disagreed. Only the
+// one started with -status posts one.
+func TestOnlyTheFirewallWithStatusOnPostsOne(t *testing.T) {
+	p, f := statusProxy(t)
+	p.statusOn = false
+	hold(p, "$one", "@agent-hermes:test", time.Now())
+	p.postStatus()
+	if n := len(f.events("!approvals")); n != 0 {
+		t.Fatalf("%d messages from a firewall without -status", n)
 	}
 }
