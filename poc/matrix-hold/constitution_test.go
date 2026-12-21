@@ -180,3 +180,13 @@ func TestTheRecordKeepsTextAndOutcome(t *testing.T) {
 		t.Fatalf("mode %v", fi.Mode())
 	}
 }
+
+// 2026-12-21: a held report showed its stars and hashes in the approvals room.
+// The quote is formatted the way the message will look once delivered.
+func TestTheHeldMessageIsQuotedFormatted(t *testing.T) {
+	p := withConstitution(t, sampleConstitution, judgeSaying(t, "", nil))
+	_, rich := p.request("@h", "# Hotels\n\n- **Sacher** <i>x</i>", "https://x", &rule{ID: "constitution-1", Reason: "w"})
+	if !strings.Contains(rich, "<blockquote><h1>Hotels</h1><ul><li><strong>Sacher</strong> &lt;i&gt;x&lt;/i&gt;</li></ul></blockquote>") {
+		t.Fatalf("%s", rich)
+	}
+}

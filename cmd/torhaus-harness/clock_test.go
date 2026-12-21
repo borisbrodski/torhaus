@@ -246,3 +246,15 @@ func TestTheBriefingSaysWhoAppliesTheNumberedStatements(t *testing.T) {
 		t.Errorf("what to do with private details is not clear:\n%s", b)
 	}
 }
+
+// 2026-12-21: the reports came as one block of plain text. Matrix shows
+// Markdown as formatting now, so both agents are told to write it.
+func TestTheBriefingAsksForMarkdown(t *testing.T) {
+	h := harnessWith(t, &fakeProxy{}, "true", time.Second)
+	for _, role := range []string{"", "research"} {
+		h.st.Role = role
+		if b := h.briefing("x"); !strings.Contains(b, "Write it in Markdown") {
+			t.Fatalf("role %q:\n%s", role, b)
+		}
+	}
+}

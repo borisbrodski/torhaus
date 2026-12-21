@@ -599,6 +599,7 @@ func (h *harness) briefing(task string) string {
 		"",
 		"How to answer: do the work first, then finish with a short report of what you did and what came of it.",
 		"Your last message is what "+map[bool]string{true: "the other agent", false: "the human"}[h.st.Role == "research"]+" reads, and all of it. Put the result itself into it: the text that was asked for, not a note that it is done or lies in a file.",
+		"Write it in Markdown, which the room shows formatted: a heading, short paragraphs, a list or a table for several items, **bold** for what matters most. A text meant to be sent on, such as a letter, goes in a block quote (lines starting with >).",
 	)
 	text, prompt := h.humansText()
 	if text != "" || prompt != "" {

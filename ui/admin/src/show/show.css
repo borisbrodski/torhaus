@@ -178,7 +178,19 @@ button.switch { font: inherit; letter-spacing: inherit; background: none; cursor
 .msg { border-left: 3px solid var(--dim); background: rgba(120,160,255,.05); padding: .45em .7em; border-radius: 0 5px 5px 0; cursor: pointer; overflow-wrap: anywhere; }
 #panel .msg:hover { background: rgba(120,160,255,.13); }
 .msg-head { display: flex; gap: .6em; align-items: baseline; font-size: .85em; color: var(--dim); } .msg-head b { color: #fff; } .msg-head time { margin-left: auto; white-space: nowrap; }
-.msg-text { color: var(--ink); margin-top: .2em; } .msg-why { white-space: pre-line; color: var(--held); font-size: .88em; margin-top: .35em; }
+.msg-text { color: var(--ink); margin-top: .2em; }
+.msg-text.md > :first-child { margin-top: 0; } .msg-text.md > :last-child { margin-bottom: 0; }
+.msg-text.md p, .msg-text.md ul, .msg-text.md ol, .msg-text.md blockquote, .msg-text.md pre, .msg-text.md table { margin: .45em 0; }
+.msg-text.md h1, .msg-text.md h2, .msg-text.md h3, .msg-text.md h4 { font-size: 1.05em; margin: .7em 0 .3em; }
+.msg-text.md h1 { font-size: 1.15em; }
+.msg-text.md ul, .msg-text.md ol { padding-left: 1.4em; }
+.msg-text.md blockquote { border-left: 3px solid var(--line, #8886); padding: .1em .8em; opacity: .9; }
+.msg-text.md code { font-family: ui-monospace, monospace; font-size: .92em; background: #8882; padding: 0 .25em; border-radius: 3px; }
+.msg-text.md pre { white-space: pre-wrap; background: #8882; padding: .5em .7em; border-radius: 4px; }
+.msg-text.md pre code { background: none; padding: 0; }
+.msg-text.md table { border-collapse: collapse; } .msg-text.md th, .msg-text.md td { border: 1px solid #8886; padding: .2em .5em; text-align: left; }
+.msg-text.md hr { border: 0; border-top: 1px solid #8886; }
+.msg-text.md a { color: inherit; } .msg-why { white-space: pre-line; color: var(--held); font-size: .88em; margin-top: .35em; }
 .o-passed, .o-approved { border-color: var(--ok); } .o-held { border-color: var(--held); } .o-rejected, .o-stopped { border-color: var(--bad); }
 .note { color: var(--dim); } .okay { color: var(--ok); } .err { color: #ff8f8f; }
 .doing { border: 1px solid color-mix(in srgb, var(--judge) 50%, transparent); border-radius: 6px; padding: .6em .8em; display: flex; flex-direction: column; gap: .15em; }

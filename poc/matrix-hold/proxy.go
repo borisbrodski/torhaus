@@ -484,7 +484,7 @@ func (p *proxy) agentSend(w http.ResponseWriter, r *http.Request, agent, tok str
 		return
 	}
 	// Only the checked fields are passed on.
-	pass := map[string]any{"msgtype": "m.text", "body": body}
+	pass := passOn(body)
 	if q := p.answerTo(content[answerField], agent, room); q != "" {
 		pass[answerField] = q
 	}

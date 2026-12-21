@@ -1,7 +1,9 @@
 // The large sheet over the picture: the list of messages, one web request,
 // an agent's prompt, the constitution. Every value is written as text, never
-// as markup: most of it was written by an agent or by a web page.
+// as markup: most of it was written by an agent or by a web page. Markdown is
+// made into elements by md.js, with every word still a text node.
 import { t, lang, locale } from "../i18n.js";
+import { mdNodes } from "./md.js";
 
 const $ = (id) => document.getElementById(id);
 export const h = (tag, cls, text) => {
@@ -101,11 +103,19 @@ export function reasonOf(m) {
   return /^constitution-[\d,]+$/.test(m.rule) ? `${t("Constitution")}\n${m.reason}` : t(m.reason);
 }
 
+// formatted: a message as Matrix shows it, Markdown made into formatting.
+function formatted(text) {
+  const d = h("div", "msg-text md");
+  if (text) d.append(...mdNodes(text));
+  else d.textContent = "—";
+  return d;
+}
+
 export function messageRow(m, full) {
   const li = h("li", `msg o-${m.outcome}`);
   const head = h("div", "msg-head");
   head.append(h("span", "face", FACE[m.outcome] ?? "·"), h("b", "", t(m.outcome)), h("span", "", `${t(NAME[m.from] ?? m.from)} → ${t(NAME[m.to] ?? m.to)}`), h("time", "", when(m.at)));
-  li.append(head, h("div", "msg-text", full || m.text.length < 160 ? m.text : m.text.slice(0, 150) + "…"));
+  li.append(head, full ? formatted(m.text) : h("div", "msg-text", m.text.length < 160 ? m.text : m.text.slice(0, 150) + "…"));
   if (full && m.rule) li.append(h("div", "msg-why", `${t("held because")}: ${reasonOf(m)}`));
   if (full && m.by) li.append(h("div", "msg-why", `${t("decided by {who}", { who: m.by.replace(/^@|:.*$/g, "") })}, ${when(m.decided)}`));
   return li;
@@ -140,7 +150,7 @@ function pendingRow(m) {
   const li = h("li", "msg o-held pend");
   const head = h("div", "msg-head");
   head.append(h("span", "face", FACE.held), h("b", "", t("held")), h("span", "", `${t(NAME[m.agent] ?? m.agent)} → ${t(NAME[m.to] ?? m.to)}`), h("time", "", day(m.at)));
-  li.append(head, h("div", "msg-text", m.text || "—"), h("div", "msg-why", `${t("held because")}: ${reasonOf(m)}`));
+  li.append(head, formatted(m.text), h("div", "msg-why", `${t("held because")}: ${reasonOf(m)}`));
   const words = h("textarea", "reply");
   words.placeholder = t("Optional: an answer in your own words, as in Matrix. The trusted AI reads what you want.");
   const err = h("p", "err");

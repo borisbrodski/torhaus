@@ -221,7 +221,7 @@ func (p *proxy) request(agent, body, link string, hit *rule) (plain, rich string
 	plain = "⚠️ " + head + agent + "\n" + reason + why + " (" + hit.ID + ")\n\n> " + strings.ReplaceAll(body, "\n", "\n> ") +
 		"\n\n" + open + ": " + link + "\n" + ask
 	rich = "⚠️ <b>" + head + "</b>" + html.EscapeString(agent) + "<br>" + reason + strings.ReplaceAll(html.EscapeString(why), "\n", "<br>") +
-		" (<code>" + html.EscapeString(hit.ID) + "</code>)<blockquote>" + strings.ReplaceAll(html.EscapeString(body), "\n", "<br>") +
+		" (<code>" + html.EscapeString(hit.ID) + "</code>)<blockquote>" + markdownHTML(body) +
 		"</blockquote><a href=\"" + html.EscapeString(link) + "\">" + open + "</a><br>" + ask
 	return plain, rich
 }
