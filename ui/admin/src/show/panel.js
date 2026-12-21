@@ -5,6 +5,7 @@
 import { describe, CONSEQUENCE, PLACES } from "./logic.js";
 import { t, locale } from "../i18n.js";
 import * as sheet from "./sheet.js";
+import { morph } from "./morph.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const RING = { human: [0, 0, 96], gate: [0, -16, 152], wall: [-104, -335, 208, 700], judge: [0, 0, 66], trusted: [0, 0, 80], harness: [0, 0, 124], research: [0, 0, 124], lockModel: [0, 0, 90], lockWeb: [0, 0, 90], model: [0, 0, 98], web: [0, 0, 88], watch: [0, 0, 64] };
@@ -26,6 +27,13 @@ const h = (tag, cls, text) => {
   return e;
 };
 const box = () => document.getElementById("panel");
+// fill gives a live part its new content without replacing what stayed the
+// same: someone may be reading or selecting in it.
+const fill = (target, ...parts) => {
+  const fresh = document.createElement("div");
+  fresh.append(...parts);
+  morph(target, fresh);
+};
 
 function ring(station) {
   document.getElementById("pick")?.remove();
@@ -93,7 +101,7 @@ async function messagesOf(box, filter) {
     li.onclick = () => sheet.messages(filter);
     ul.append(li);
   });
-  box.replaceChildren(h("h3", "", t("MESSAGES")), list.length ? ul : h("p", "note", t("No message yet.")), button(t("SHOW ALL MESSAGES"), () => sheet.messages(filter)));
+  fill(box, h("h3", "", t("MESSAGES")), list.length ? ul : h("p", "note", t("No message yet.")), button(t("SHOW ALL MESSAGES"), () => sheet.messages(filter)));
 }
 
 async function requests(box) {
@@ -107,7 +115,7 @@ async function requests(box) {
     li.onclick = () => sheet.webRequest(f.id);
     ul.append(li);
   }
-  box.replaceChildren(h("h3", "", t("WHAT WAS READ")), h("p", "note", t(list.length ? "Each line is one request: the site, and what was looked for. Click one to read it." : "Nothing has been fetched yet.")), ul);
+  fill(box, h("h3", "", t("WHAT WAS READ")), h("p", "note", t(list.length ? "Each line is one request: the site, and what was looked for. Click one to read it." : "Nothing has been fetched yet.")), ul);
 }
 
 async function agentLive(box, name) {
@@ -152,13 +160,14 @@ async function agentLive(box, name) {
   const row = h("div", "row");
   row.append(button(t("READ ITS PROMPT"), () => sheet.prompt(name, describe(name, snap).title)), button(t("MESSAGES"), () => sheet.messages((x) => x.from === name || x.to === name)));
   parts.push(row);
-  box.replaceChildren(...parts);
+  fill(box, ...parts);
   if (u.calls && !box.dataset.asking) {
     box.dataset.asking = "1";
     sheet.api(`agent?name=${name}&activity=1`).then((r) => {
       if (r.activity) {
         box.dataset.doing = r.activity;
-        act.querySelector("b").textContent = r.activity;
+        const b = box.querySelector(".doing b");
+        if (b) b.textContent = r.activity;
       }
     }).catch(() => {}).finally(() => setTimeout(() => delete box.dataset.asking, 15000));
   }
@@ -236,15 +245,15 @@ function confirm(a, root) {
   root.append(row);
 }
 
-function render() {
+// render draws the panel. A new snapshot changes it in place (soft), so a
+// reader keeps their place and their selection; a click draws it anew.
+function render(soft = false) {
   if (!open) return;
   const d = describe(open, simulated ? null : snap);
-  const p = box();
-  p.replaceChildren();
-  const kept = p.scrollTop;
-  requestAnimationFrame(() => (p.scrollTop = kept));
-  p.className = PLACES[open][0] < 960 ? "right" : "left";
-  p.hidden = false;
+  const real = box();
+  const p = document.createElement("div");
+  real.className = PLACES[open][0] < 960 ? "right" : "left";
+  real.hidden = false;
   const x = h("button", "x", "✕");
   x.title = t("close");
   x.onclick = close;
@@ -254,7 +263,11 @@ function render() {
   if (d.trust) pills.append(h("span", `pill ${d.trust}`, t(d.trust.toUpperCase())));
   if (pills.children.length) p.append(pills);
   p.append(h("p", "", d.text));
-  if (more) p.append(more);
+  if (more) {
+    const slot = h("div", "more-slot");
+    slot.dataset.keep = "1";
+    p.append(slot);
+  }
   if (d.facts.length) {
     const dl = h("dl");
     for (const [k, v] of d.facts) dl.append(h("dt", "", k), h("dd", "", v));
@@ -278,13 +291,17 @@ function render() {
     if (message) acts.append(h("p", message.cls, message.text));
   }
   if (acts.children.length) p.append(acts);
+  if (soft) morph(real, p);
+  else real.replaceChildren(...p.childNodes);
+  const slot = real.querySelector("[data-keep]");
+  if (more && slot && more.parentNode !== slot) slot.append(more);
 }
 
 // update: a newer snapshot. The panel follows, unless a human is in the
 // middle of the second click.
 export function update(s) {
   snap = s;
-  if (open && !asking) render();
+  if (open && !asking) render(true);
 }
 
 export function init({ demo, refresh }) {

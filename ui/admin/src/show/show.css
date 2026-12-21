@@ -188,12 +188,13 @@ button.switch { font: inherit; letter-spacing: inherit; background: none; cursor
 .doing b { color: #fff; font-size: 1.12em; font-weight: 600; } .doing .label { color: var(--judge); letter-spacing: .2em; text-transform: uppercase; font-size: .8em; } .doing .note { font-size: .8em; }
 #panel dl.two { display: grid; grid-template-columns: 1fr auto; gap: .25em 1em; margin: 0; } #panel dl.two dd { margin: 0; text-align: right; color: #fff; font-variant-numeric: tabular-nums; } #panel dl.two dt { margin: 0; }
 .barlabel { margin: 0; } .bar { height: .5em; border-radius: 99px; background: rgba(120,160,255,.15); overflow: hidden; } .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--gate), var(--harness)); }
-#sheet { position: absolute; inset: 0; z-index: 6; background: rgba(2,4,9,.72); display: grid; place-items: center; font-size: clamp(12px, 1vw, 19px); line-height: 1.45; }
+/* A flex box of the stage's height: the card may not grow past it, and its body scrolls. */
+#sheet { position: absolute; inset: 0; z-index: 6; background: rgba(2,4,9,.72); display: flex; align-items: center; justify-content: center; font-size: clamp(12px, 1vw, 19px); line-height: 1.45; }
 #sheet[hidden] { display: none; }
-#sheet .card { position: relative; width: 78%; max-height: 90%; display: flex; flex-direction: column; background: #080f1d; border: 1px solid rgba(76,195,255,.45); border-radius: 12px; box-shadow: 0 0 60px rgba(40,110,255,.25); padding: 1.4em 1.8em; }
+#sheet .card { position: relative; width: 78%; max-height: 92%; min-height: 0; display: flex; flex-direction: column; background: #080f1d; border: 1px solid rgba(76,195,255,.45); border-radius: 12px; box-shadow: 0 0 60px rgba(40,110,255,.25); padding: 1.4em 1.8em; }
 #sheet h2 { margin: 0 2em .5em 0; letter-spacing: .18em; font-size: 1.25em; color: #fff; }
 #sheet .x { position: absolute; right: 1em; top: 1em; font: inherit; background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 1.2em; }
-.sheet-body { overflow-y: auto; scrollbar-width: thin; scrollbar-color: #2c5fb8 transparent; padding-right: .6em; }
+.sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #2c5fb8 transparent; padding-right: .6em; }
 #sheet pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .92em/1.5 ui-monospace, "Cascadia Mono", Menlo, monospace; color: #cfe0ff; background: #050a14; padding: .9em 1em; border-radius: 6px; margin: .5em 0; }
 #sheet .pre { white-space: pre-wrap; color: #fff; }
 #sheet dl { display: grid; grid-template-columns: auto 1fr; gap: .3em 1.2em; margin: .3em 0; } #sheet dt { color: var(--dim); } #sheet dd { margin: 0; color: #fff; overflow-wrap: anywhere; }
