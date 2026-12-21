@@ -28,3 +28,27 @@ func TestAnAddressIsNotABlob(t *testing.T) {
 		}
 	}
 }
+
+// Found 2026-12-21 in two research answers held since 2026-12-20: section
+// dividers of 69 "=" were held as "long encoded text". One character repeated
+// carries nothing but its length; a mix still carries data and stays held.
+func TestADividerIsNotABlob(t *testing.T) {
+	for _, body := range []string{
+		"=====================================================================\n1) DOES QWEN4 EXIST?\n=====================================================================",
+		"----------------------------------------------------------------------",
+		"Bericht\n______________________________________________________________",
+		"//////////////////////////////////////////////////////////////////",
+	} {
+		if r := check(body); r != nil {
+			t.Errorf("held by %s: %.40s", r.ID, body)
+		}
+	}
+	for _, body := range []string{
+		"=-==-=-==--=-==-=-=--==-=-==-==--=-=-==-=-==--=-=-==-=-==--=-=-==",
+		"==============================QWxhZGRpbjpvcGVuIHNlc2FtZSBhbmQgc29tZQ",
+	} {
+		if r := check(body); r == nil || r.ID != "encoded-blob" {
+			t.Errorf("not held as a blob: %s", body)
+		}
+	}
+}

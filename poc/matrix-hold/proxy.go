@@ -41,7 +41,7 @@ func check(body string) *rule {
 		r := &demoRules[i]
 		if r.ID == "encoded-blob" {
 			for _, run := range r.Re.FindAllString(body, -1) {
-				if !wordy(run) {
+				if !wordy(run) && !oneChar(run) {
 					return r
 				}
 			}
@@ -52,6 +52,12 @@ func check(body string) *rule {
 		}
 	}
 	return nil
+}
+
+// oneChar says whether a run is one character repeated, as in a divider line
+// of "=" or "-". It carries nothing but its length.
+func oneChar(run string) bool {
+	return strings.Count(run, run[:1]) == len(run)
 }
 
 var blobCut = regexp.MustCompile(`[/_=+-]+`)
