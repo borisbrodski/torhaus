@@ -147,9 +147,9 @@ func TestThePromptIsCutWhereItsPartsBegin(t *testing.T) {
 	}
 }
 
-// 2026-12-21: for the presentation every model answers at temperature 0, so a
-// summary reads the same when the same thing happened.
-func TestTheTrustedModelIsAskedAtTemperatureZero(t *testing.T) {
+// A summary is a reading of what happened, not a story: a low temperature.
+// (Pinned to 0 for the presentation on 2026-12-21, back to 0.2 after it.)
+func TestTheTrustedModelIsAskedAtALowTemperature(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "m.sock")
 	got := make(chan map[string]any, 1)
 	l, err := net.Listen("unix", sock)
@@ -167,8 +167,8 @@ func TestTheTrustedModelIsAskedAtTemperatureZero(t *testing.T) {
 	if _, err := askTrusted(sock, "m")("say", "it", 10); err != nil {
 		t.Fatal(err)
 	}
-	if b := <-got; b["temperature"] != float64(0) {
-		t.Fatalf("temperature %v, want 0", b["temperature"])
+	if b := <-got; b["temperature"] != 0.2 {
+		t.Fatalf("temperature %v, want 0.2", b["temperature"])
 	}
 }
 
