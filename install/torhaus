@@ -1140,7 +1140,7 @@ UNIT
 Description=Torhaus admin: the view an installation has of itself
 
 [Service]
-ExecStart=$BIN/torhaus-admin -listen 127.0.0.1:$PORT_ADMIN -base-path /admin -static $REPO/ui/admin/dist -tls-cert $CA_DIR/servers/admin/cert.pem -tls-key $CA_DIR/servers/admin/key.pem -tls-ca $CA_CRT -tls-revoked $CA_DIR/revoked -watch $DATA/watch/control.sock -trusted $TRUSTED_SOCK -trusted-model $(trusted_conf model)$( [ "$( . "$CONF/config.env"; echo "${TORHAUS_ADMIN_ACTIONS:-login}")" = open ] && echo " -open-actions")
+ExecStart=$BIN/torhaus-admin -listen 127.0.0.1:$PORT_ADMIN -base-path /admin -static $REPO/ui/admin/dist -tls-cert $CA_DIR/servers/admin/cert.pem -tls-key $CA_DIR/servers/admin/key.pem -tls-ca $CA_CRT -tls-revoked $CA_DIR/revoked -watch $DATA/watch/control.sock -trusted $TRUSTED_SOCK -trusted-model $(trusted_conf model) -installer $HERE/torhaus$( [ "$( . "$CONF/config.env"; echo "${TORHAUS_ADMIN_ACTIONS:-login}")" = open ] && echo " -open-actions")
 Restart=always
 RestartSec=5
 
@@ -1334,6 +1334,7 @@ UNIT
   # The sandbox. --network=none is the fence: no interface, so no address to
   # reach, no name to resolve and nothing to scan. What goes in: two sockets,
   # its own home, its own workspace, its token, and the harness binary.
+  hermes_settings_file
   unit_write torhaus-harness <<UNIT
 [Unit]
 Description=Torhaus harness: a harness at work in a sandbox with no network
@@ -1344,7 +1345,7 @@ PartOf=torhaus-harness-proxy.service torhaus-gateway.service
 
 [Service]
 ExecStartPre=-/usr/bin/podman rm -f torhaus-harness
-ExecStart=/usr/bin/podman run --rm --name torhaus-harness --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $HDIR/run:$HDIR/run -v $HDIR/state/harness.json:$HDIR/state/harness.json:ro -v $HDIR/home:/home/agent -v $HDIR/workspace:/workspace -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $HDIR/state/harness.json -matrix-socket $HDIR/run/agents.sock -model-socket $HDIR/run/model.sock
+ExecStart=/usr/bin/podman run --rm --name torhaus-harness --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $HDIR/run:$HDIR/run -v $HDIR/state/harness.json:$HDIR/state/harness.json:ro -v $HDIR/home:/home/agent -v $HDIR/workspace:/workspace -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro -v $CONF/hermes.json:/run/torhaus/hermes.json:ro localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $HDIR/state/harness.json -matrix-socket $HDIR/run/agents.sock -model-socket $HDIR/run/model.sock -hermes-config /run/torhaus/hermes.json
 ExecStop=/usr/bin/podman stop -t 10 torhaus-harness
 Restart=on-failure
 RestartSec=5
@@ -1545,6 +1546,7 @@ UNIT
     rm -f "$UNITS/torhaus-fetch.service"
     warn "the research agent has no way out (TORHAUS_RESEARCH_ALLOW is empty)"
   fi
+  hermes_settings_file
   unit_write torhaus-research <<UNIT
 [Unit]
 Description=Torhaus research: a second sandbox, no network and no private data
@@ -1554,7 +1556,7 @@ PartOf=torhaus-harness-proxy.service torhaus-gateway.service
 [Service]
 ExecStartPre=$RDIR/bin/wait-sockets.sh
 ExecStartPre=-/usr/bin/podman rm -f torhaus-research
-ExecStart=/usr/bin/podman run --rm --name torhaus-research --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $RDIR/state/harness.json:$RDIR/state/harness.json:ro -v $RDIR/home:/home/agent -v $RDIR/workspace:/workspace -v $HDIR/run/agents.sock:/run/torhaus/agents.sock -v $DATA/gateway/research.sock:/run/torhaus/model.sock -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro$fetch_mount localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $RDIR/state/harness.json -matrix-socket /run/torhaus/agents.sock -model-socket /run/torhaus/model.sock$fetch_arg
+ExecStart=/usr/bin/podman run --rm --name torhaus-research --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $RDIR/state/harness.json:$RDIR/state/harness.json:ro -v $RDIR/home:/home/agent -v $RDIR/workspace:/workspace -v $HDIR/run/agents.sock:/run/torhaus/agents.sock -v $DATA/gateway/research.sock:/run/torhaus/model.sock -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro -v $CONF/hermes.json:/run/torhaus/hermes.json:ro$fetch_mount localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $RDIR/state/harness.json -matrix-socket /run/torhaus/agents.sock -model-socket /run/torhaus/model.sock -hermes-config /run/torhaus/hermes.json$fetch_arg
 ExecStop=/usr/bin/podman stop -t 10 torhaus-research
 Restart=on-failure
 RestartSec=5
@@ -1825,6 +1827,32 @@ cmd_part() { # torhaus part stop|start UNIT
   esac
 }
 
+# The installation's settings file, torhaus.yaml, is edited on the admin page:
+# checked there against internal/config/torhaus.schema.json and written to
+# config.env (for this script) and hermes.json (for the sandboxes).
+hermes_settings_file() {
+  [ -s "$CONF/hermes.json" ] || { install -d -m 0700 "$CONF"; printf '{}\n' > "$CONF/hermes.json"; chmod 0600 "$CONF/hermes.json"; }
+}
+cmd_config() { # torhaus config apply | show
+  case "${1:-}" in
+    show) [ -f "$CONF/torhaus.yaml" ] && cat "$CONF/torhaus.yaml" || say "no torhaus.yaml yet: the admin page's settings view writes the first one" ;;
+    apply)
+      # What config.env pins on the units, and a restart of what reads it. The
+      # admin page itself is not restarted: it is the one asking.
+      gateway_pins
+      hermes_settings_file
+      sysd daemon-reload
+      local u restarted=""
+      for u in torhaus-gateway torhaus-harness-proxy torhaus-research torhaus-harness; do
+        [ -f "$UNITS/$u.service" ] || continue
+        sysd restart "$u.service" && restarted="$restarted $u"
+      done
+      ok "applied; restarted:${restarted:- nothing}"
+      say "  Settings marked 'reinstall' (model address, VM size, research sites, admin buttons) take effect when that part is installed again." ;;
+    *) die "config apply | show" ;;
+  esac
+}
+
 cmd_admin() { # torhaus admin actions open|login
   [ "${1:-}" = actions ] || { usage; exit 1; }
   local want="${2:-}" unit="$UNITS/torhaus-admin.service"
@@ -1939,6 +1967,7 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
                                  its sandbox is stopped and stays stopped
   torhaus agent start NAME       start it again
   torhaus part stop|start UNIT   keep any part stopped, or run it again
+  torhaus config apply|show           apply the settings saved on the admin page (torhaus.yaml)
   torhaus admin actions [open|login]  whether the admin view's buttons ask for a login (open: showroom only)
   torhaus element install|uninstall|status  a Matrix web client at the door's /element/ (test installations)
   torhaus build                  build the Torhaus services with a pinned Go
@@ -2001,6 +2030,7 @@ case "${1:-}" in
   agent)       shift; cmd_agent "$@" ;;
   part)        shift; cmd_part "$@" ;;
   admin)       shift; cmd_admin "$@" ;;
+  config)      shift; cmd_config "$@" ;;
   element)     shift; cmd_element "$@" ;;
   constitution) shift; cmd_constitution "$@" ;;
   demo)        shift; cmd_demo "$@" ;;

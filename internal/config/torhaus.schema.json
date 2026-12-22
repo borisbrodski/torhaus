@@ -1,0 +1,298 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:torhaus:config",
+  "title": "Torhaus installation",
+  "description": "The settings of one Torhaus installation. The admin page checks the file against this schema before it is saved; the editor only helps.\n\nA setting with `x-env` is written to `config.env` on save, where the installer reads it. `x-applies` says what has to happen before it takes effect.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "model": {
+      "description": "The agents' model. The agents reach it only through the gateway, which pins it and logs every call; they never see its address.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "description": "Where the gateway reaches the model: an OpenAI-compatible endpoint.",
+          "type": "string",
+          "pattern": "^https?://",
+          "examples": ["http://127.0.0.1:27010/v1"],
+          "x-env": "TORHAUS_MODEL_BASE_URL",
+          "x-applies": "reinstall"
+        },
+        "name": {
+          "description": "The model name the gateway asks for. The agent cannot ask for another one.",
+          "type": "string",
+          "minLength": 1,
+          "x-env": "TORHAUS_MODEL_NAME",
+          "x-applies": "reinstall"
+        },
+        "thinking": {
+          "description": "Whether the model thinks before it answers.",
+          "type": "string",
+          "enum": ["on", "off"],
+          "x-env": "TORHAUS_MODEL_THINKING",
+          "x-applies": "apply"
+        },
+        "thinking_budget": {
+          "description": "How many tokens of thinking one step may take. Small is better on a stage: the agent answers sooner.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32768,
+          "default": 250,
+          "x-env": "TORHAUS_MODEL_THINKING_BUDGET",
+          "x-applies": "apply"
+        },
+        "temperature": {
+          "description": "How freely the model writes. 0 repeats itself most reliably; 0.3 is the recommended value for the agents.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2,
+          "default": 0.3,
+          "x-env": "TORHAUS_MODEL_TEMPERATURE",
+          "x-applies": "apply"
+        },
+        "max_answer": {
+          "description": "The longest answer, in tokens, the gateway lets through in one call.",
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 65536,
+          "x-env": "TORHAUS_MODEL_MAX_ANSWER",
+          "x-applies": "apply"
+        }
+      }
+    },
+    "trusted_model": {
+      "description": "The trusted model: a different one than the agents', from a different vendor. It reads a human's typed reply to a held message and writes the admin page's summaries. It never reads what an agent wrote as instructions.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "description": "Where it is reached. Empty: a typed reply is simply a rejection, and the admin page has no summaries.",
+          "type": "string",
+          "pattern": "^(https?://.*)?$",
+          "x-env": "TORHAUS_TRUSTED_BASE_URL",
+          "x-applies": "reinstall"
+        },
+        "model": {
+          "description": "The model name asked for.",
+          "type": "string",
+          "examples": ["gemma-4-26b-moe"],
+          "x-env": "TORHAUS_TRUSTED_MODEL",
+          "x-applies": "reinstall"
+        }
+      }
+    },
+    "firewall": {
+      "description": "The hold proxy between the agents and the rooms.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reject_limit": {
+          "description": "How many rejected messages in one hour stop an agent. Empty: 5.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 5,
+          "x-env": "TORHAUS_REJECT_LIMIT",
+          "x-applies": "apply"
+        },
+        "agent_questions": {
+          "description": "How many questions to the research agent one task allows. The firewall counts them.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "x-env": "TORHAUS_AGENT_QUESTIONS",
+          "x-applies": "apply"
+        }
+      }
+    },
+    "research": {
+      "description": "The research agent's way out.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "description": "The sites it may fetch pages from, subdomains included. HTTPS only, public addresses only, every address logged. Empty: no way out at all.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+          },
+          "uniqueItems": true,
+          "x-env": "TORHAUS_RESEARCH_ALLOW",
+          "x-applies": "reinstall"
+        },
+        "lookups": {
+          "description": "How many searches and pages the research agent may ask for in one task.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "x-env": "TORHAUS_RESEARCH_LOOKUPS",
+          "x-applies": "apply"
+        }
+      }
+    },
+    "vm": {
+      "description": "The agent VM. Keep it small: this machine also serves models.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "memory_mb": {
+          "description": "Memory of the VM, in MB.",
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 65536,
+          "default": 2048,
+          "x-env": "TORHAUS_VM_MEM_MB",
+          "x-applies": "reinstall"
+        },
+        "vcpus": {
+          "description": "Virtual CPUs of the VM.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32,
+          "default": 2,
+          "x-env": "TORHAUS_VM_VCPUS",
+          "x-applies": "reinstall"
+        }
+      }
+    },
+    "admin": {
+      "description": "This admin page.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "description": "The stop and start buttons: `login` asks for a Matrix name and password each time, `open` asks for nothing (a showroom: anyone who reaches the page can then stop and start parts). Saving this file always asks for a login.",
+          "type": "string",
+          "enum": ["login", "open"],
+          "default": "login",
+          "x-env": "TORHAUS_ADMIN_ACTIONS",
+          "x-applies": "reinstall"
+        }
+      }
+    },
+    "hermes": {
+      "description": "Settings for Hermes, the agent harness (version pinned by Torhaus). Written into Hermes' own `config.yaml` when the agent starts.\n\nThe fence comes last: the model, its address, the providers, the toolsets and telemetry are always Torhaus', whatever stands here.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_turns": {
+              "description": "How many steps the agent may take in one task.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 60
+            },
+            "api_max_retries": {
+              "description": "How often Hermes retries a failed model call before it gives up.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20,
+              "default": 3
+            },
+            "tool_use_enforcement": {
+              "description": "Tell the model to call tools instead of describing what it would do. `auto` applies it to the models known to need it.",
+              "oneOf": [
+                { "type": "boolean" },
+                { "type": "string", "enum": ["auto"] },
+                { "type": "array", "items": { "type": "string" } }
+              ],
+              "default": "auto"
+            }
+          }
+        },
+        "compression": {
+          "description": "How Hermes shortens a long conversation so it fits the model's context.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "description": "Shorten at all.", "type": "boolean", "default": true },
+            "threshold": {
+              "description": "Shorten when this share of the context is used.",
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 0.95,
+              "default": 0.5
+            },
+            "protect_last_n": {
+              "description": "The most recent messages always kept word for word.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500,
+              "default": 20
+            }
+          }
+        },
+        "memory": {
+          "description": "Hermes' own notes about the work and about the user, kept between tasks.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "memory_enabled": { "description": "Keep notes between tasks.", "type": "boolean", "default": true },
+            "user_profile_enabled": { "description": "Keep a profile of the user.", "type": "boolean", "default": true },
+            "write_approval": {
+              "description": "Ask before a note is written.",
+              "type": "boolean",
+              "default": false
+            },
+            "memory_char_limit": {
+              "description": "Longest notes, in characters.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000,
+              "default": 2200
+            },
+            "user_char_limit": {
+              "description": "Longest user profile, in characters.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000,
+              "default": 1375
+            }
+          }
+        },
+        "display": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "personality": { "description": "A named personality from Hermes, or empty.", "type": "string", "default": "" }
+          }
+        },
+        "timezone": {
+          "description": "The agent's time zone, e.g. `Europe/Berlin`. Empty: the machine's.",
+          "type": "string",
+          "pattern": "^([A-Za-z_]+(/[A-Za-z0-9_+-]+)*)?$",
+          "default": ""
+        },
+        "logging": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "level": { "description": "Least level written to Hermes' own log.", "type": "string", "enum": ["DEBUG", "INFO", "WARNING"], "default": "INFO" }
+          }
+        },
+        "extra": {
+          "description": "Anything else of Hermes' configuration that Torhaus does not know yet: copied into Hermes' `config.yaml` as it stands, and **not checked by Torhaus**. The settings above win over it, and the fence wins over everything.\n\nKeys that are part of the fence (the model, providers, tools, network, credentials, approvals) are refused here.",
+          "type": "object",
+          "propertyNames": {
+            "not": {
+              "enum": [
+                "model", "providers", "fallback_providers", "credential_pool_strategies",
+                "toolsets", "platform_toolsets", "mcp", "auxiliary", "delegation", "moa",
+                "openrouter", "bedrock", "model_catalog", "telemetry", "updates", "network",
+                "gateway", "secrets", "honcho", "hooks", "hooks_auto_accept", "approvals",
+                "command_allowlist", "security", "quick_commands"
+              ]
+            }
+          },
+          "default": {}
+        }
+      }
+    }
+  }
+}

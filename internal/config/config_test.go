@@ -1,0 +1,189 @@
+package config
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+const good = `# the settings of one installation
+model:
+  name: general
+  temperature: 0.3
+  thinking: "on"
+research:
+  allow: [wikipedia.org, go.dev]
+  lookups: 8
+hermes:
+  agent:
+    max_turns: 40
+  timezone: Europe/Berlin
+  extra:
+    agent:
+      max_turns: 999
+      gateway_timeout: 600
+    some_new_option: true
+`
+
+func TestAGoodFileHasNoProblems(t *testing.T) {
+	_, problems := Check([]byte(good))
+	if len(problems) != 0 {
+		t.Fatalf("problems in a good file: %+v", problems)
+	}
+}
+
+func lineOf(problems []Problem, part string) int {
+	for _, p := range problems {
+		if strings.Contains(p.Message, part) || strings.Contains(p.Path, part) {
+			return p.Line
+		}
+	}
+	return -1
+}
+
+func TestAnUnknownKeyIsNamedWithItsLine(t *testing.T) {
+	_, problems := Check([]byte("model:\n  name: general\n  temprature: 0.3\n"))
+	if len(problems) == 0 {
+		t.Fatal("a misspelt key passed")
+	}
+	if l := lineOf(problems, "temprature"); l != 3 {
+		t.Fatalf("misspelt key reported at line %d, want 3: %+v", l, problems)
+	}
+}
+
+func TestAWrongTypeIsNamedWithItsLine(t *testing.T) {
+	_, problems := Check([]byte("vm:\n  vcpus: 2\n  memory_mb: lots\n"))
+	if l := lineOf(problems, "/vm/memory_mb"); l != 3 {
+		t.Fatalf("wrong type reported at line %d, want 3: %+v", l, problems)
+	}
+}
+
+func TestBrokenYAMLIsAProblemNotAPanic(t *testing.T) {
+	_, problems := Check([]byte("model:\n  name: [general\n"))
+	if len(problems) == 0 || problems[0].Line == 0 {
+		t.Fatalf("broken YAML: %+v", problems)
+	}
+}
+
+func TestExtraCannotReachTheFence(t *testing.T) {
+	for _, key := range []string{"model", "providers", "toolsets", "telemetry", "mcp", "auxiliary"} {
+		_, problems := Check([]byte("hermes:\n  extra:\n    " + key + ": {}\n"))
+		if l := lineOf(problems, "/hermes/extra"); l != 3 {
+			t.Errorf("extra.%s: reported at line %d, want a refusal at line 3: %+v", key, l, problems)
+		}
+	}
+}
+
+func TestOnlyOneDocument(t *testing.T) {
+	_, problems := Check([]byte("model: {}\n---\nvm: {}\n"))
+	if len(problems) == 0 {
+		t.Fatal("a second document passed unnoticed")
+	}
+}
+
+func TestEnvValuesComeFromTheSchema(t *testing.T) {
+	c, problems := Check([]byte(good))
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	env := c.Env()
+	want := map[string]string{
+		"TORHAUS_MODEL_NAME":        "general",
+		"TORHAUS_MODEL_TEMPERATURE": "0.3",
+		"TORHAUS_MODEL_THINKING":    "on",
+		"TORHAUS_RESEARCH_ALLOW":    `"wikipedia.org,go.dev"`,
+		"TORHAUS_RESEARCH_LOOKUPS":  "8",
+	}
+	for k, v := range want {
+		if env[k] != v {
+			t.Errorf("%s = %q, want %q", k, env[k], v)
+		}
+	}
+	if _, ok := env["TORHAUS_VM_MEM_MB"]; ok {
+		t.Error("a setting the file does not name was written")
+	}
+}
+
+func TestEveryEnvKeyHasAnApplyNote(t *testing.T) {
+	for _, s := range EnvSettings() {
+		if s.Applies != "apply" && s.Applies != "reinstall" {
+			t.Errorf("%s (%s): x-applies is %q", s.Path, s.Env, s.Applies)
+		}
+	}
+	if len(EnvSettings()) < 10 {
+		t.Fatalf("only %d settings found in the schema", len(EnvSettings()))
+	}
+}
+
+func TestHermesExtraIsUnderTheNamedSettings(t *testing.T) {
+	c, _ := Check([]byte(good))
+	h := c.Hermes()
+	agent := h["agent"].(map[string]any)
+	if agent["max_turns"] != json.Number("40") && agent["max_turns"] != float64(40) && agent["max_turns"] != 40 {
+		t.Errorf("max_turns = %v (%T): the named setting must win over extra", agent["max_turns"], agent["max_turns"])
+	}
+	if agent["gateway_timeout"] == nil {
+		t.Error("extra.agent.gateway_timeout was lost in the merge")
+	}
+	if h["some_new_option"] != true {
+		t.Error("extra.some_new_option was not copied")
+	}
+	if _, ok := h["extra"]; ok {
+		t.Error("the word extra itself reached Hermes")
+	}
+}
+
+const envFile = `# Torhaus installation config.
+TORHAUS_VM_MEM_MB=2048
+TORHAUS_MODEL_TEMPERATURE=0
+TORHAUS_GUEST_MODEL_BASE_URL=http://10.0.0.1:8080/v1
+TORHAUS_RESEARCH_ALLOW="wikipedia.org,arxiv.org"
+`
+
+func TestWriteEnvChangesOnlyWhatTheSchemaOwns(t *testing.T) {
+	c, _ := Check([]byte("model:\n  temperature: 0.3\n  name: general\n"))
+	out := WriteEnv(envFile, c.Env())
+	for _, want := range []string{
+		"# Torhaus installation config.",
+		"TORHAUS_MODEL_TEMPERATURE=0.3\n",
+		"TORHAUS_MODEL_NAME=general\n",
+		"TORHAUS_GUEST_MODEL_BASE_URL=http://10.0.0.1:8080/v1\n", // not in the schema: kept
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	for _, gone := range []string{"TORHAUS_VM_MEM_MB", "TORHAUS_RESEARCH_ALLOW"} {
+		if strings.Contains(out, gone) {
+			t.Errorf("%s is in the schema but not in the file: it must go, so the installer's default applies\n%s", gone, out)
+		}
+	}
+}
+
+func TestAnEnvValueCannotInjectALine(t *testing.T) {
+	_, problems := Check([]byte("model:\n  name: \"general\\nTORHAUS_ADMIN_ACTIONS=open\"\n"))
+	if len(problems) == 0 {
+		t.Fatal("a value with a line break passed")
+	}
+}
+
+func TestFromEnvMakesAFileThatChecks(t *testing.T) {
+	text := FromEnv(ReadEnv(envFile))
+	c, problems := Check([]byte(text))
+	if len(problems) != 0 {
+		t.Fatalf("%+v\n%s", problems, text)
+	}
+	env := c.Env()
+	if env["TORHAUS_VM_MEM_MB"] != "2048" || env["TORHAUS_MODEL_TEMPERATURE"] != "0" || env["TORHAUS_RESEARCH_ALLOW"] != `"wikipedia.org,arxiv.org"` {
+		t.Fatalf("round trip lost values: %v\n%s", env, text)
+	}
+}
+
+func TestDriftNamesWhatChangedOutsideTheEditor(t *testing.T) {
+	c, _ := Check([]byte("model:\n  temperature: 0.3\n"))
+	d := c.Drift(ReadEnv(envFile))
+	got := strings.Join(d, ",")
+	if !strings.Contains(got, "model.temperature") || !strings.Contains(got, "vm.memory_mb") {
+		t.Fatalf("drift = %v", d)
+	}
+}

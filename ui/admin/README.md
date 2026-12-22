@@ -109,6 +109,32 @@ glyphs. They disagree about plenty, and agree about this:
 - how many client certificates exist and how many are revoked
 - which channels are mutual-TLS, which are internal, and which are blocked
 
+## Settings (the advanced view)
+
+The **SETTINGS** button opens the installation's settings as one YAML file,
+`~/.config/torhaus/torhaus.yaml`. The schema,
+`internal/config/torhaus.schema.json`, is the single source of truth:
+
+- **The editor** is CodeMirror. Red Hat's YAML language service (the one VS
+  Code uses) runs in a web worker, with no process or port of its own, and
+  shows problems, hover help and completion from the schema. It only helps.
+- **The admin service decides.** It checks the file again with the same
+  schema (`internal/config`) and refuses a file with problems. Saving always
+  asks for an approver's Matrix login, also on a showroom installation. Each
+  save keeps the previous version (the last 20, in `config-versions/`).
+- **Where a setting goes** is in the schema. A setting with `x-env` is written
+  to `config.env`, where the installer reads it. `x-applies` says when it takes
+  effect:
+  - `apply`: `torhaus config apply`, or the checkbox when saving.
+  - `reinstall`: when that part is installed again.
+- **`hermes:`** becomes Hermes' own `config.yaml` when the agents start.
+  `hermes.extra` takes anything Torhaus does not know yet, unchecked. The
+  named settings win over it. The fence (model, providers, toolsets,
+  telemetry) is written last by the harness, and the keys that belong to it
+  are refused in `extra` and dropped from the file in any case.
+- A first file is made from `config.env`. If the installer or a hand edit
+  changes `config.env` later, the view names the settings that drifted.
+
 ## Next
 
 - a **busy state for the harness** (asked for 2026-11-30). systemd only knows

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -16,6 +16,8 @@ import {
 import { layout } from "./layout.js";
 import { RoleIcon, roleOf, ROLE_LABEL, KIND_LABEL, ROLE_HUE } from "./icons.jsx";
 import { t, lang, locale, switchTo } from "./i18n.js";
+// The editor and the YAML language service load only when the settings open.
+const Settings = lazy(() => import("./settings/Settings.jsx"));
 
 document.documentElement.lang = lang;
 
@@ -340,6 +342,7 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [watch, setWatch] = useState(null);
   const [asking, setAsking] = useState(null); // the action a human is about to confirm
+  const [settings, setSettings] = useState(false);
 
   const load = useCallback(() => {
     fetch(WATCH, { cache: "no-store" })
@@ -395,6 +398,9 @@ export default function App() {
             </button>
           ))}
         </span>
+        <button className="look-switch" onClick={() => setSettings(true)} title={t("the installation's settings as one file, checked before it is saved")}>
+          {t("SETTINGS")}
+        </button>
         <a className="look-switch" href="show.html" title={t("the same installation, drawn for people who are not engineers")}>
           {t("SHOW VIEW →")}
         </a>
@@ -485,6 +491,11 @@ export default function App() {
           )}
         </aside>
       </main>
+      {settings && (
+        <Suspense fallback={<div className="settings">…</div>}>
+          <Settings close={() => setSettings(false)} />
+        </Suspense>
+      )}
       {asking && <Confirm action={asking} open={snap?.actions === "open"} close={() => setAsking(null)} done={load} />}
     </div>
   );

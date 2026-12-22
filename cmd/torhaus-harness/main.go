@@ -26,6 +26,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -41,6 +42,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"torhaus/internal/config"
 )
 
 type state struct {
@@ -62,18 +65,19 @@ type state struct {
 }
 
 type harness struct {
-	st        state
-	hc        *http.Client // to the hold proxy, over the mounted socket
-	hermes    string
-	home      string
-	workspace string
-	modelURL  string
-	timeout   time.Duration // of work; waiting for a human does not count
-	tick      time.Duration // how often the clock is looked at
-	maxTurns  int
-	lang      atomic.Value // "de" or "en", from the constitution
-	session   atomic.Int64 // bumped by !fresh, so the next task starts clean
-	txn       atomic.Uint64
+	st         state
+	hc         *http.Client // to the hold proxy, over the mounted socket
+	hermes     string
+	home       string
+	workspace  string
+	modelURL   string
+	timeout    time.Duration // of work; waiting for a human does not count
+	tick       time.Duration // how often the clock is looked at
+	maxTurns   int
+	hermesConf map[string]any // the hermes section of torhaus.yaml, under the fence
+	lang       atomic.Value   // "de" or "en", from the constitution
+	session    atomic.Int64   // bumped by !fresh, so the next task starts clean
+	txn        atomic.Uint64
 
 	mu          sync.Mutex
 	busy        bool   // one task at a time, claimed before the run starts
@@ -103,6 +107,7 @@ func main() {
 	timeout := flag.Duration("timeout", 2*time.Hour, "how long one task may work; the clock stands still while a message waits for a human")
 	lookups := flag.Int("lookups", 40, "how many searches and pages one task may ask for")
 	maxTurns := flag.Int("max-turns", 60, "how many steps the harness may take in one task")
+	hermesFile := flag.String("hermes-config", "", "the installation's settings for Hermes (JSON); the fence is written over them")
 	flag.Parse()
 
 	if *stateFile == "" || *matrixSock == "" || *modelSock == "" {
@@ -118,6 +123,11 @@ func main() {
 		maxTurns:  *maxTurns,
 		lookups:   *lookups,
 	}
+	settings, err := loadHermesSettings(*hermesFile)
+	if err != nil {
+		log.Fatalf("harness: -hermes-config: %v", err)
+	}
+	h.hermesConf = settings
 	b, err := os.ReadFile(*stateFile)
 	if err != nil {
 		log.Fatalf("harness: -state: %v", err)
@@ -796,6 +806,29 @@ func chunk(s string, limit int) []string {
 
 // ---- the harness's own configuration ----------------------------------------
 
+// loadHermesSettings reads the file the admin page writes. No file is no
+// settings; a broken file stops the start, so a mistake is seen, not skipped.
+func loadHermesSettings(path string) (map[string]any, error) {
+	m := map[string]any{}
+	if path == "" {
+		return m, nil
+	}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(b)) == 0 {
+		return m, nil
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
 // writeHarnessConfig puts the model address and the pinned model name in front
 // of the harness, and the one command it has for talking to the room. Written
 // on every start, so what the unit says is what the harness uses.
@@ -804,21 +837,30 @@ func (h *harness) writeHarnessConfig(matrixListen string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	cfg := fmt.Sprintf(`# Written by torhaus-harness on every start; edits do not survive a restart.
-model:
-  default: %s
-  provider: custom
-  base_url: %s
-providers: {}
-toolsets:
-- hermes-cli
-agent:
-  max_turns: %d
-  verbose: false
-telemetry:
-  enabled: false
-`, h.st.Model, h.modelURL, h.maxTurns)
-	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(cfg), 0o600); err != nil {
+	// Three layers, the last one wins: Torhaus' defaults, the installation's
+	// settings (the hermes section of torhaus.yaml), and the fence. Keys of the
+	// fence are dropped from the settings first, so a hand-edited file cannot
+	// reach them either.
+	cfg := map[string]any{"agent": map[string]any{"max_turns": h.maxTurns, "verbose": false}}
+	settings := map[string]any{}
+	config.Merge(settings, h.hermesConf)
+	for _, k := range config.FenceKeys() {
+		delete(settings, k)
+	}
+	config.Merge(cfg, settings)
+	config.Merge(cfg, map[string]any{
+		"model":     map[string]any{"default": h.st.Model, "provider": "custom", "base_url": h.modelURL},
+		"toolsets":  []any{"hermes-cli"},
+		"telemetry": map[string]any{"enabled": false},
+	})
+	cfg["providers"] = map[string]any{} // replaced, not merged
+	// JSON is YAML: Hermes reads it as its config.yaml.
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	out = append([]byte("# Written by torhaus-harness on every start; edits do not survive a restart.\n"), append(out, '\n')...)
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), out, 0o600); err != nil {
 		return err
 	}
 

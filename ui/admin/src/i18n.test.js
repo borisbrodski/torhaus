@@ -9,7 +9,7 @@ const here = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
 // a German version. A text without one would show up in English on stage.
 test("every text of the pages has a German version", () => {
   const missing = new Set();
-  for (const f of ["./App.jsx", "./show/logic.js", "./show/art.js", "./show/main.js", "./show/panel.js", "./show/sheet.js"])
+  for (const f of ["./App.jsx", "./settings/Settings.jsx", "./show/logic.js", "./show/art.js", "./show/main.js", "./show/panel.js", "./show/sheet.js"])
     for (const m of here(f).matchAll(/\bt[r]?\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g)) {
       const s = m[1][0] === '"' ? JSON.parse(m[1]) : m[1].slice(1, -1);
       if (!(s in DE)) missing.add(`${f}: ${s}`);

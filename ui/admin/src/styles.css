@@ -300,3 +300,47 @@ h2.second { margin-top: 1.6rem; }
 .langs { display: inline-flex; border: 1px solid #2a3b5a; border-radius: 6px; overflow: hidden; }
 .langs button { font: inherit; background: none; border: 0; color: #8da3c2; padding: 4px 9px; cursor: pointer; margin: 0; }
 .langs button.on { background: rgba(53,189,246,.2); color: #fff; }
+
+/* The settings view: one file, an editor, and how a change takes effect. */
+.settings { position: fixed; inset: 0; z-index: 40; background: var(--navy-950); display: flex; flex-direction: column; }
+.settings-head { display: flex; align-items: center; gap: .9rem; padding: .8rem 1.2rem; border-bottom: 1px solid var(--line); }
+.settings-head h2 { margin: 0; font-size: 1.05rem; }
+.settings-head code { font-family: var(--mono); font-size: .8rem; }
+.settings-state { margin-left: auto; font-family: var(--mono); font-size: .78rem; }
+.settings-state .ok { color: var(--ok); }
+.settings-state .bad { color: var(--bad); }
+.settings-head button:disabled { opacity: .45; }
+.settings-note { margin: 0; padding: .5rem 1.2rem; font-size: .85rem; color: var(--muted); border-bottom: 1px solid var(--line); }
+.settings-note.warn { color: var(--warn); }
+.settings-note.err { color: var(--bad); }
+.settings-body { flex: 1; display: flex; min-height: 0; }
+.settings-editor { flex: 1; min-width: 0; overflow: auto; border-right: 1px solid var(--line); }
+.settings-editor .cm-editor { height: 100%; font-size: 14px; background: var(--navy-900); color: var(--ink); }
+.settings-editor .cm-scroller { font-family: var(--mono); line-height: 1.5; }
+.settings-editor .cm-gutters { background: var(--navy-900); color: #4b5d7d; border-right: 1px solid var(--line); }
+.settings-editor .cm-activeLine, .settings-editor .cm-activeLineGutter { background: rgba(53,189,246,.06); }
+.settings-editor .cm-cursor { border-left-color: var(--blue-400); }
+.settings-editor .cm-selectionBackground, .settings-editor .cm-focused .cm-selectionBackground { background: rgba(53,189,246,.22) !important; }
+.settings-side { width: 22rem; padding: 1rem 1.2rem; overflow: auto; font-size: .85rem; line-height: 1.45; }
+.settings-side h3 { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0 0 .6rem; }
+.settings-side h3 + p, .settings-side p { margin: 0 0 .6rem; }
+.settings-side p + h3 { margin-top: 1.4rem; }
+.versions { list-style: none; padding: 0; margin: 0; }
+.versions button { width: 100%; text-align: left; margin: 0 0 .3rem; font-family: var(--mono); font-size: .78rem; }
+.versions button.on { border-color: var(--blue-400); }
+.confirm label.check { display: flex; gap: .5rem; align-items: flex-start; color: var(--ink); font-size: .84rem; }
+.confirm label.check input { width: auto; margin: .2rem 0 0; }
+.confirm pre.applied { max-height: 10rem; overflow: auto; font-size: .72rem; background: var(--navy-950); padding: .5rem; border-radius: 6px; white-space: pre-wrap; }
+/* Tooltips of the editor: hover help, problems, completion. */
+.cm-tooltip { background: var(--navy-800) !important; color: var(--ink); border: 1px solid var(--line) !important; border-radius: 8px; }
+.cm-yaml-hover { max-width: 30rem; padding: .5rem .7rem; font-size: .84rem; line-height: 1.45; }
+.cm-yaml-hover p { margin: 0 0 .4rem; }
+.cm-yaml-hover code { font-family: var(--mono); font-size: .8rem; color: var(--blue-400); }
+.cm-tooltip-lint .cm-diagnostic { padding: .3rem .6rem; }
+.cm-tooltip-autocomplete ul li[aria-selected] { background: rgba(53,189,246,.25) !important; color: #fff !important; }
+.cm-completionInfo { max-width: 26rem; padding: .4rem .6rem; font-size: .82rem; }
+.cm-tooltip.cm-completionInfo { white-space: pre-wrap; }
+.settings-head button, .settings-side button { font: inherit; font-size: .8rem; background: var(--navy-800); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px; padding: .4rem .8rem; cursor: pointer; }
+.settings-head button:hover, .settings-side button:hover { border-color: var(--blue-400); }
+.settings-head button.act-start { background: rgba(74,222,128,.12); border-color: rgba(74,222,128,.5); color: var(--ok); font-weight: 600; }

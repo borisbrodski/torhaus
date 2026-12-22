@@ -142,6 +142,7 @@ func main() {
 	trustedSock := flag.String("trusted", "", "socket of the gateway to the trusted model; with it the views carry short summaries")
 	trustedModel := flag.String("trusted-model", "", "model name for -trusted")
 	holdSock := flag.String("hold-control", "", "the firewall's control socket (default: proxy-harness.sock next to -watch)")
+	installer := flag.String("installer", "", "install/torhaus: with it, saved settings can be applied from the page (torhaus config apply)")
 	watchSock := flag.String("watch", "", "the watchman's control socket; with it the view shows health and can stop and start parts")
 	flag.Parse()
 
@@ -177,6 +178,14 @@ func main() {
 		in.hold = filepath.Join(filepath.Dir(*watchSock), "proxy-harness.sock")
 	}
 	in.routes(mux, prefix)
+	set := &settings{conf: conf, verify: act.verify, approvers: act.approvers}
+	if *installer != "" {
+		set.apply = func() (string, error) {
+			out, err := exec.Command(*installer, "config", "apply").CombinedOutput()
+			return string(out), err
+		}
+	}
+	set.routes(mux, prefix)
 	mux.HandleFunc(prefix+"/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, collect())
 	})
