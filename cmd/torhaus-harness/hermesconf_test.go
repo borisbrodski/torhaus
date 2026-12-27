@@ -58,6 +58,11 @@ func TestTheFenceIsWrittenOverTheSettings(t *testing.T) {
 	if agent["max_turns"] != 40 || agent["gateway_timeout"] != 600 || agent["verbose"] != false {
 		t.Errorf("agent = %v", agent)
 	}
+	// Regression, 2026-12-28 on t1: config.yaml said 400 but "--max-turns"
+	// passed the unit's 60. The setting is what each task gets.
+	if h.maxTurns != 40 {
+		t.Errorf("the tasks get %d turns, the settings say 40", h.maxTurns)
+	}
 	if m["timezone"] != "Europe/Berlin" || m["some_new_option"] != true {
 		t.Errorf("the settings were lost: %v", m)
 	}

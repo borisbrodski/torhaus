@@ -402,6 +402,21 @@ func (h *harness) askedSince(start time.Time) bool {
 }
 
 // run gives the harness one task and puts what it says into the room.
+// turns reads a number of turns from settings, whichever type YAML gave it.
+func turns(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, n > 0
+	case int64:
+		return int(n), n > 0
+	case float64:
+		return int(n), n > 0 && n == float64(int(n))
+	case uint64:
+		return int(n), n > 0
+	}
+	return 0, false
+}
+
 // The conversation a room session goes on with: Hermes's session id, kept with
 // the number of the room session it belongs to. "!fresh" starts a new room
 // session, and so a new conversation.
@@ -950,6 +965,12 @@ func (h *harness) writeHarnessConfig(matrixListen string) error {
 		"telemetry": map[string]any{"enabled": false},
 	})
 	cfg["providers"] = map[string]any{} // replaced, not merged
+	// What the settings say is what "--max-turns" passes to each task.
+	if a, ok := cfg["agent"].(map[string]any); ok {
+		if n, ok := turns(a["max_turns"]); ok {
+			h.maxTurns = n
+		}
+	}
 	// JSON is YAML: Hermes reads it as its config.yaml.
 	out, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
