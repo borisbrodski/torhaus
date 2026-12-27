@@ -149,7 +149,7 @@ function PushTable({ pushes, onOpen }) {
                 ) : model.length === 0 ? (
                   <span className="ok">{t("no concerns")}</span>
                 ) : (
-                  <span className={"sev-" + worst}>{t("{n} concerns", { n: model.length })}</span>
+                  <span className={"sev-" + worst}>{model.length === 1 ? t("1 concern") : t("{n} concerns", { n: model.length })}</span>
                 )}
               </td>
               <td><span className={"push-state st-" + p.status}>{t(p.status)}</span></td>

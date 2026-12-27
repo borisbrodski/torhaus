@@ -254,7 +254,7 @@ export const DE = {
   "Decide…": "Entscheiden…", "Package {name}@{version}": "Paket {name}@{version}",
   "It is {n} days old. Allowed, the mirror hands it out at once; refused, it is never held again.": "Es ist {n} Tage alt. Erlaubt, gibt der Spiegel es sofort heraus; abgelehnt, wird es nie wieder zurückgehalten.",
   "Repository": "Repository", "Branch": "Branch", "Commits": "Commits", "Model": "Modell", "State": "Zustand", "Open": "Öffnen",
-  "reading…": "liest…", "no concerns": "keine Bedenken", "{n} concerns": "{n} Bedenken",
+  "reading…": "liest…", "no concerns": "keine Bedenken", "1 concern": "1 Bedenken", "{n} concerns": "{n} Bedenken",
   "held": "zurückgehalten", "reviewing": "wird gelesen", "approved": "freigegeben", "pushed": "hochgeladen", "refused": "abgelehnt",
   "superseded": "überholt", "outdated": "veraltet", "failed": "gescheitert",
   "high": "hoch", "medium": "mittel", "low": "niedrig",
