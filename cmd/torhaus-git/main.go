@@ -192,9 +192,12 @@ func (g *gateway) sync(r *remote, force bool) error {
 		return nil
 	}
 	dir := g.repoDir(r.Name)
+	// Reading a public repository needs no login. Without the token yet, the
+	// gateway reads without one; a private repository then fails here, plainly.
 	env, err := g.authEnv(r)
 	if err != nil {
-		return err
+		logJSON("git_fetch_without_token", "remote", r.Name, "why", err.Error())
+		env = nil
 	}
 	cmd := exec.Command("git", "fetch", "--prune", "--quiet", "--no-tags", r.URL, "+refs/heads/*:refs/upstream/*", "+refs/tags/*:refs/tags/*")
 	cmd.Dir = dir

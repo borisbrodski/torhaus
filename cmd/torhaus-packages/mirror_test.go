@@ -291,3 +291,71 @@ func TestDisabledEcosystemIsRefused(t *testing.T) {
 		t.Errorf("maven switched off answered %d", code)
 	}
 }
+
+// Regression, 2026-12-27 on t1: Maven Central answered 429 to Gradle's many
+// parallel requests. The mirror asked each file twice (HEAD, then GET), passed
+// a 429 on to the next repository, and called it "not found".
+func TestBusyUpstreamIsWaitedForNotCalledMissing(t *testing.T) {
+	var busy, heads int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			atomic.AddInt64(&heads, 1)
+		}
+		if atomic.AddInt64(&busy, 1) <= 2 {
+			w.Header().Set("Retry-After", "0")
+			http.Error(w, "slow down", http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Last-Modified", now.Add(-400*24*time.Hour).Format(http.TimeFormat))
+		fmt.Fprint(w, "jar")
+	}))
+	defer srv.Close()
+	m, _, _ := newTestMirror(t)
+	m.maven = []string{srv.URL + "/m2/"}
+	m.hc = srv.Client()
+	code, body := get(t, m, "/maven/org/example/lib/1.0.0/lib-1.0.0.jar")
+	if code != 200 || body != "jar" {
+		t.Fatalf("after two 429s: %d %q", code, body)
+	}
+	if heads != 0 {
+		t.Errorf("%d HEAD requests; one GET is enough", heads)
+	}
+}
+
+func TestUpstreamThatKeepsFailingIsNotAMissingFile(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "0")
+		http.Error(w, "slow down", http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	m, _, _ := newTestMirror(t)
+	m.maven = []string{srv.URL + "/m2/"}
+	m.hc = srv.Client()
+	m.retryWait = time.Millisecond
+	code, body := get(t, m, "/maven/org/example/lib/1.0.0/lib-1.0.0.jar")
+	if code == 404 || code == 200 {
+		t.Fatalf("a busy upstream became %d: %s", code, body)
+	}
+	if !strings.Contains(body, "429") {
+		t.Errorf("the answer does not say why: %q", body)
+	}
+}
+
+// Regression, 2026-12-27 on t1: Maven Central answers 429 to Go's default
+// User-Agent, whatever the rate. The mirror names itself.
+func TestTheMirrorNamesItself(t *testing.T) {
+	var ua string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ua = r.Header.Get("User-Agent")
+		w.Header().Set("Last-Modified", now.Add(-400*24*time.Hour).Format(http.TimeFormat))
+		fmt.Fprint(w, "jar")
+	}))
+	defer srv.Close()
+	m, _, _ := newTestMirror(t)
+	m.maven = []string{srv.URL + "/m2/"}
+	m.hc = named(srv.Client())
+	get(t, m, "/maven/org/example/lib/1.0.0/lib-1.0.0.jar")
+	if !strings.HasPrefix(ua, "torhaus-packages/") {
+		t.Errorf("User-Agent %q", ua)
+	}
+}

@@ -889,6 +889,10 @@ unit_write() { # unit_write NAME <<'UNIT'
 
 lan_ip() { ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1; }
 
+# The sandbox's user has its home where HOME says. Without it the user database
+# says /workspace, and Java (Gradle, Maven) takes its home from there, not from HOME.
+# $$: in a unit, systemd would replace $USERNAME itself; podman fills these in.
+sandbox_passwd() { printf -- '--passwd-entry $$USERNAME:*:$$UID:$$GID::/home/agent:/bin/bash'; }
 podman_user_args() { printf -- '--userns=keep-id --user %s:%s' "$(id -u)" "$(id -g)"; }
 
 matrix_require() {
@@ -1347,7 +1351,7 @@ PartOf=torhaus-harness-proxy.service torhaus-gateway.service
 
 [Service]
 ExecStartPre=-/usr/bin/podman rm -f torhaus-harness
-ExecStart=/usr/bin/podman run --rm --name torhaus-harness --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $HDIR/run:$HDIR/run -v $HDIR/state/harness.json:$HDIR/state/harness.json:ro -v $HDIR/home:/home/agent -v $HDIR/workspace:/workspace -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro -v $CONF/hermes.json:/run/torhaus/hermes.json:ro$(harness_tool_mounts) $(agent_image_tag) /usr/local/bin/torhaus-harness -state $HDIR/state/harness.json -matrix-socket $HDIR/run/agents.sock -model-socket $HDIR/run/model.sock -hermes-config /run/torhaus/hermes.json$(harness_tool_args)
+ExecStart=/usr/bin/podman run --rm --name torhaus-harness --network=none $(podman_user_args) $(sandbox_passwd) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $HDIR/run:$HDIR/run -v $HDIR/state/harness.json:$HDIR/state/harness.json:ro -v $HDIR/home:/home/agent -v $HDIR/workspace:/workspace -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro -v $CONF/hermes.json:/run/torhaus/hermes.json:ro$(harness_tool_mounts) $(agent_image_tag) /usr/local/bin/torhaus-harness -state $HDIR/state/harness.json -matrix-socket $HDIR/run/agents.sock -model-socket $HDIR/run/model.sock -hermes-config /run/torhaus/hermes.json$(harness_tool_args)
 ExecStop=/usr/bin/podman stop -t 10 torhaus-harness
 Restart=on-failure
 RestartSec=5
@@ -1558,7 +1562,7 @@ PartOf=torhaus-harness-proxy.service torhaus-gateway.service
 [Service]
 ExecStartPre=$RDIR/bin/wait-sockets.sh
 ExecStartPre=-/usr/bin/podman rm -f torhaus-research
-ExecStart=/usr/bin/podman run --rm --name torhaus-research --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $RDIR/state/harness.json:$RDIR/state/harness.json:ro -v $RDIR/home:/home/agent -v $RDIR/workspace:/workspace -v $HDIR/run/agents.sock:/run/torhaus/agents.sock -v $DATA/gateway/research.sock:/run/torhaus/model.sock -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro -v $CONF/hermes.json:/run/torhaus/hermes.json:ro$fetch_mount localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $RDIR/state/harness.json -matrix-socket /run/torhaus/agents.sock -model-socket /run/torhaus/model.sock -hermes-config /run/torhaus/hermes.json$fetch_arg
+ExecStart=/usr/bin/podman run --rm --name torhaus-research --network=none $(podman_user_args) $(sandbox_passwd) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $RDIR/state/harness.json:$RDIR/state/harness.json:ro -v $RDIR/home:/home/agent -v $RDIR/workspace:/workspace -v $HDIR/run/agents.sock:/run/torhaus/agents.sock -v $DATA/gateway/research.sock:/run/torhaus/model.sock -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro -v $CONF/hermes.json:/run/torhaus/hermes.json:ro$fetch_mount localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $RDIR/state/harness.json -matrix-socket /run/torhaus/agents.sock -model-socket /run/torhaus/model.sock -hermes-config /run/torhaus/hermes.json$fetch_arg
 ExecStop=/usr/bin/podman stop -t 10 torhaus-research
 Restart=on-failure
 RestartSec=5
@@ -1939,17 +1943,30 @@ keystore_unit() {
   fi
   keystore_fetch
   install -d -m 0700 "$KS_DIR" "$KS_DIR/data" "$KS_DIR/run"
+  # Raft is OpenBao's own storage, on one node here. It needs a cluster address,
+  # which only a TCP listener gives: so there is one, on loopback, with a port of
+  # this installation's own. No sandbox has a network to reach it, and the API
+  # still wants a token; the gateways use the Unix socket.
+  local port=$((30000 + 2 * ($(id -u) % 1000)))
   cat > "$KS_DIR/bao.hcl" <<HCL
-# Written by torhaus. Reached only over its Unix socket; no TCP port.
-storage "file" { path = "$KS_DIR/data" }
+# Written by torhaus.
+storage "raft" {
+  path    = "$KS_DIR/data"
+  node_id = "torhaus"
+}
 listener "unix" {
   address     = "$KS_DIR/run/bao.sock"
   socket_mode = "0600"
 }
-disable_mlock = true
-ui            = false
-api_addr      = "http://127.0.0.1"
-log_level     = "warn"
+listener "tcp" {
+  address         = "127.0.0.1:$port"
+  cluster_address = "127.0.0.1:$((port + 1))"
+  tls_disable     = true
+}
+ui           = false
+api_addr     = "http://127.0.0.1:$port"
+cluster_addr = "http://127.0.0.1:$((port + 1))"
+log_level    = "warn"
 HCL
   chmod 0600 "$KS_DIR/bao.hcl"
   unit_write torhaus-keystore <<UNIT
@@ -1978,13 +1995,27 @@ keystore_unseal() {
   local i
   for i in $(seq 1 100); do [ -S "$KS_DIR/run/bao.sock" ] && break; sleep 0.1; done
   [ -S "$KS_DIR/run/bao.sock" ] || die "the keystore's socket did not appear"
-  if ! bao status -format=json 2>/dev/null | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["initialized"] else 1)'; then
+  # The socket comes before the answers. Decide only on a real answer: "bao
+  # status" exits 2 when sealed, so its output counts, not its exit code.
+  local st=""
+  for i in $(seq 1 100); do
+    st="$(bao status -format=json 2>/dev/null || true)"
+    [ -n "$st" ] && break
+    sleep 0.1
+  done
+  [ -n "$st" ] || die "the keystore does not answer on its socket"
+  if printf '%s' "$st" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["initialized"] is False else 1)'; then
+    # Never over a key that exists: that would lock the secrets away for good.
+    [ -s "$KS_DIR/init.json" ] && die "the keystore says it is empty, but $KS_DIR/init.json exists; not initialising over it"
     umask 077
     bao operator init -key-shares=1 -key-threshold=1 -format=json > "$KS_DIR/init.json.new"
     mv "$KS_DIR/init.json.new" "$KS_DIR/init.json"
   fi
+  rm -f "$KS_DIR/init.json.new"
   local key; key="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["unseal_keys_b64"][0])' "$KS_DIR/init.json")"
   bao operator unseal "$key" >/dev/null
+  # Unsealed is not yet ready: raft elects its one node first.
+  for i in $(seq 1 100); do BAO_TOKEN="$(bao_root)" bao secrets list >/dev/null 2>&1 && break; sleep 0.2; done
   BAO_TOKEN="$(bao_root)" bao secrets list -format=json | grep -q '"secret/"' \
     || BAO_TOKEN="$(bao_root)" bao secrets enable -path=secret kv-v2 >/dev/null
   keystore_gateway_token

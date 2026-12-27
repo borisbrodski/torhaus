@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -267,7 +268,9 @@ func TestPushOnAnOldUpstreamMustRebase(t *testing.T) {
 	run(t, other, "git", "push", "--quiet", "origin", "candidate")
 
 	w.commit("vault/findings/b.md", "b\n", "b")
+	w.g.syncMu.Lock()
 	w.g.synced = map[string]time.Time{} // the next request fetches
+	w.g.syncMu.Unlock()
 	out, err := w.push("candidate")
 	if err == nil {
 		t.Fatalf("a push behind the upstream was accepted:\n%s", out)
@@ -571,4 +574,37 @@ func TestKeystoreOverAUnixSocket(t *testing.T) {
 	if tok, err := b.token("github/proj"); err != nil || tok != "github_pat_x" {
 		t.Fatalf("%q %v", tok, err)
 	}
+}
+
+// Regression, 2026-12-27 on t1: the gateway did not start while the keystore
+// had no token yet, although a public repository can be read without one.
+func TestAPublicRemoteIsReadWithoutTheToken(t *testing.T) {
+	rules := findingsRules()
+	w := newWorld(t, rules, nil)
+	w.g.conf.Remotes[0].Secret = "github/proj" // named, but the keystore is empty
+	w.g.secrets = emptyKeystore{}
+	if err := w.g.sync(&w.g.conf.Remotes[0], true); err != nil {
+		t.Fatalf("reading failed without the token: %v", err)
+	}
+	// Pushing still needs it: an approved push waits.
+	w.g.anyUpstream = false
+	w.commit("vault/findings/k.md", "k\n", "k")
+	if out, err := w.push("candidate"); err != nil {
+		t.Fatal(out)
+	}
+	w.g.step()
+	all, _ := w.g.pushes.list()
+	p, _ := w.g.decide(all[0].ID, true, "@boris:test", "")
+	if p.Status != "approved" || !strings.Contains(p.Error, "waiting for a token") {
+		t.Errorf("without a token: %+v", p)
+	}
+	if w.upstreamHas("candidate", "k") {
+		t.Error("pushed without a token")
+	}
+}
+
+type emptyKeystore struct{}
+
+func (emptyKeystore) token(name string) (string, error) {
+	return "", errors.New("the keystore has no secret " + name + " yet")
 }

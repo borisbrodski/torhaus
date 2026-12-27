@@ -4,12 +4,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -88,22 +91,91 @@ func (m *mirror) send(w http.ResponseWriter, r *http.Request, path, eco, name, v
 	http.ServeContent(w, r, "", st.ModTime(), f)
 }
 
+// upstreamError is an answer of an upstream that is not the file: a 404 means
+// "not here, ask the next one"; anything else means "could not tell".
+type upstreamError struct{ code int }
+
+func (e *upstreamError) Error() string { return fmt.Sprintf("the upstream answered %d", e.code) }
+
+func missing(err error) bool {
+	var ue *upstreamError
+	return errors.As(err, &ue) && (ue.code == 404 || ue.code == 403 || ue.code == 410)
+}
+
+// fetch asks an upstream for a file, a few at a time for each upstream, and
+// waits and asks again when it says it is busy. Registries limit how fast one
+// address may ask, and a build asks for hundreds of files at once.
+func (m *mirror) fetch(src string) (*http.Response, error) {
+	u, err := url.Parse(src)
+	if err != nil {
+		return nil, err
+	}
+	slot := m.slot(u.Host)
+	slot <- struct{}{}
+	defer func() { <-slot }()
+	wait := m.retryWait
+	if wait == 0 {
+		wait = time.Second
+	}
+	for try := 0; ; try++ {
+		res, err := m.hc.Get(src)
+		if err != nil {
+			if try < 3 {
+				time.Sleep(wait << try)
+				continue
+			}
+			return nil, fmt.Errorf("the upstream did not answer: %v", err)
+		}
+		switch res.StatusCode {
+		case 200:
+			return res, nil
+		case 429, 502, 503, 504:
+			if try < 6 {
+				d := wait << try
+				if s, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && s >= 0 {
+					d = time.Duration(s) * time.Second
+				}
+				if d > 30*time.Second {
+					d = 30 * time.Second
+				}
+				res.Body.Close()
+				m.rec.log("package_upstream_busy", "host", u.Host, "status", fmt.Sprint(res.StatusCode), "try", fmt.Sprint(try+1))
+				time.Sleep(d)
+				continue
+			}
+		}
+		res.Body.Close()
+		return nil, &upstreamError{res.StatusCode}
+	}
+}
+
+// slot is the place in line for one upstream: four requests at a time.
+func (m *mirror) slot(host string) chan struct{} {
+	m.slotsMu.Lock()
+	defer m.slotsMu.Unlock()
+	if m.slots == nil {
+		m.slots = map[string]chan struct{}{}
+	}
+	c := m.slots[host]
+	if c == nil {
+		c = make(chan struct{}, 4)
+		m.slots[host] = c
+	}
+	return c
+}
+
+// download fetches a file into the cache, with its publishing time beside it.
 func (m *mirror) download(src, path string) error {
 	unlock := m.locks.lock(src)
 	defer unlock()
-	if _, err := os.Stat(path); err == nil {
-		if st, _ := os.Stat(path); st != nil && !strings.HasSuffix(src, ".xml") && !strings.Contains(src, "maven-metadata") {
-			return nil // another request fetched it meanwhile
-		}
+	if _, err := os.Stat(path); err == nil && !strings.Contains(src, "maven-metadata") {
+		return nil // another request fetched it meanwhile
 	}
-	res, err := m.hc.Get(src)
+	res, err := m.fetch(src)
 	if err != nil {
-		return fmt.Errorf("the upstream did not answer: %v", err)
+		return err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return fmt.Errorf("the upstream answered %d", res.StatusCode)
-	}
 	if res.ContentLength > m.maxBytes {
 		return fmt.Errorf("the file is larger than %d bytes", m.maxBytes)
 	}

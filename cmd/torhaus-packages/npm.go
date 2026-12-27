@@ -90,17 +90,12 @@ func (m *mirror) packument(name string) (*packument, error) {
 	if strings.HasPrefix(name, "@") {
 		esc = strings.Replace(name, "/", "%2f", 1)
 	}
-	req, _ := http.NewRequest("GET", m.npm+esc, nil)
-	// The full document: the short one has no publishing times.
-	req.Header.Set("Accept", "application/json")
-	res, err := m.hc.Do(req)
+	// The full document (no "corgi" Accept header): the short one has no publishing times.
+	res, err := m.fetch(m.npm + esc)
 	if err != nil {
-		return nil, fmt.Errorf("the registry did not answer: %v", err)
+		return nil, fmt.Errorf("the registry, asked for %s: %v", name, err)
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return nil, fmt.Errorf("the registry answered %d for %s", res.StatusCode, name)
-	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, 200<<20))
 	if err != nil {
 		return nil, err

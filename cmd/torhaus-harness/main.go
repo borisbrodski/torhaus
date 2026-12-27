@@ -190,7 +190,7 @@ func main() {
 	h.waitForProxy(60 * time.Second)
 
 	logJSON("harness_started", "agent", h.st.UserID, "room", h.st.RoomID, "model", h.st.Model,
-		"role", h.role(), "network", "none; two mounted sockets", "tasked_by", strings.Join(h.st.Approvers, ","))
+		"role", h.role(), "network", "none; mounted sockets only", "packages", fmt.Sprint(h.packagesListen != ""), "git", fmt.Sprint(h.gitListen != ""), "tasked_by", strings.Join(h.st.Approvers, ","))
 	h.noteLanguage()
 	h.say(h.hello())
 	h.loop()
@@ -420,6 +420,7 @@ func (h *harness) run(sender, task string) {
 			_ = os.Remove(filepath.Join(h.home, ".torhaus", f))
 		}
 	}
+	h.refreshTools()
 	session := fmt.Sprintf("torhaus-room-%d", h.session.Load())
 	args := []string{
 		"-z", h.briefing(task),
@@ -442,6 +443,7 @@ func (h *harness) run(sender, task string) {
 		"NO_COLOR=1",
 		"TORHAUS_LOOKUPS="+fmt.Sprint(h.lookups),
 	)
+	cmd.Env = append(cmd.Env, h.toolEnv()...)
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb

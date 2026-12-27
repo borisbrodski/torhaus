@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -40,6 +41,9 @@ type mirror struct {
 	hc         *http.Client
 	maxBytes   int64
 	locks      keyLocks
+	retryWait  time.Duration // first wait when an upstream is busy; doubles each try
+	slotsMu    sync.Mutex
+	slots      map[string]chan struct{}
 	packuments packumentCache
 }
 
@@ -77,7 +81,7 @@ func main() {
 		}
 		return nil
 	}}
-	m.hc = &http.Client{
+	m.hc = named(&http.Client{
 		Timeout:   30 * time.Minute, // a large file on a slow line; the dial and the headers have their own limits
 		Transport: &http.Transport{DialContext: d.DialContext, Proxy: nil, TLSHandshakeTimeout: 20 * time.Second, ResponseHeaderTimeout: 60 * time.Second, MaxIdleConnsPerHost: 8},
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
@@ -89,7 +93,7 @@ func main() {
 			}
 			return nil
 		},
-	}
+	})
 	for _, d := range []string{m.cache, m.held} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			log.Fatal(err)
@@ -108,6 +112,26 @@ func main() {
 		*socket, cooldown.String(), m.npm, strings.Join(m.maven, ","), m.gradleDist)
 	srv := &http.Server{Handler: m, ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.Serve(l))
+}
+
+// named gives every request the mirror's own name. Registries behind
+// Cloudflare answer 429 to Go's default User-Agent; a plain name, nothing
+// about the installation or its owner, is enough.
+func named(c *http.Client) *http.Client {
+	base := c.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	c.Transport = userAgent{base}
+	return c
+}
+
+type userAgent struct{ next http.RoundTripper }
+
+func (u userAgent) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("User-Agent", "torhaus-packages/1.0")
+	return u.next.RoundTrip(r)
 }
 
 func slash(u string) string {

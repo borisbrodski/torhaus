@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -28,27 +29,50 @@ func (m *mirror) serveMaven(w http.ResponseWriter, r *http.Request, p string) {
 		version = parts[len(parts)-2]
 		name = strings.Join(parts[:len(parts)-3], ".") + ":" + parts[len(parts)-3]
 	}
+	var failed error
 	for _, up := range m.maven {
 		src := up + p
-		published, found, err := m.lastModified(src)
-		if err != nil {
-			m.rec.log("package_upstream_error", "ecosystem", eco, "url", src, "error", err.Error())
-			continue
+		path := m.cachePath(src)
+		if isMeta {
+			// Listings change; they are asked for again after a while.
+			st, err := os.Stat(path)
+			if err != nil || time.Since(st.ModTime()) > 30*time.Minute {
+				if err := m.download(src, path); err != nil {
+					if missing(err) {
+						continue
+					}
+					if st == nil {
+						failed = err
+						continue
+					}
+				}
+			}
+			m.send(w, r, path, eco, p, "", true)
+			return
 		}
-		if !found {
-			continue
+		// One GET: the file and its publishing time come together.
+		cached := true
+		if _, err := os.Stat(path); err != nil {
+			cached = false
+			if err := m.download(src, path); err != nil {
+				if !missing(err) {
+					m.rec.log("package_upstream_error", "ecosystem", eco, "url", src, "error", err.Error())
+					failed = err
+				}
+				continue
+			}
 		}
+		published, _ := m.cachedTime(src)
 		if name != "" && m.tooNew(eco, name, version, published) {
 			m.heldAnswer(w, eco, name, version, published)
 			return
 		}
-		key := "maven/" + hostKey(up) + "/" + p
-		if isMeta {
-			// Listings change; they are asked for again after a while.
-			m.serveFresh(w, r, key, src, 30*time.Minute, eco, p)
-			return
-		}
-		m.serveFile(w, r, key, src, eco, name, version)
+		m.send(w, r, path, eco, name, version, cached)
+		return
+	}
+	if failed != nil {
+		// Not "missing": a build that reads 404 believes it and stops looking.
+		http.Error(w, "the upstream could not be asked: "+failed.Error(), http.StatusBadGateway)
 		return
 	}
 	http.Error(w, "no listed repository has "+p, http.StatusNotFound)
@@ -62,37 +86,23 @@ func (m *mirror) serveGradleDist(w http.ResponseWriter, r *http.Request, file st
 	}
 	src := m.gradleDist + file
 	version := strings.TrimSuffix(strings.TrimPrefix(file, "gradle-"), ".zip")
-	published, found, err := m.lastModified(src)
-	if err != nil || !found {
-		http.Error(w, fmt.Sprintf("no such distribution: %s", file), http.StatusNotFound)
-		return
+	path := m.cachePath(src)
+	if _, err := os.Stat(path); err != nil {
+		if err := m.download(src, path); err != nil {
+			code := http.StatusBadGateway
+			if missing(err) {
+				code = http.StatusNotFound
+			}
+			http.Error(w, fmt.Sprintf("%s: %v", file, err), code)
+			return
+		}
 	}
+	published, _ := m.cachedTime(src)
 	if m.tooNew("gradle", "gradle", version, published) {
 		m.heldAnswer(w, "gradle", "gradle", version, published)
 		return
 	}
-	m.serveFile(w, r, "gradle-dist/"+file, src, "gradle", "gradle", version)
-}
-
-// lastModified asks an upstream whether it has a file and when it was published.
-func (m *mirror) lastModified(src string) (time.Time, bool, error) {
-	if t, ok := m.cachedTime(src); ok {
-		return t, true, nil
-	}
-	req, _ := http.NewRequest(http.MethodHead, src, nil)
-	res, err := m.hc.Do(req)
-	if err != nil {
-		return time.Time{}, false, err
-	}
-	res.Body.Close()
-	if res.StatusCode == 404 || res.StatusCode == 403 || res.StatusCode == 410 {
-		return time.Time{}, false, nil
-	}
-	if res.StatusCode != 200 {
-		return time.Time{}, false, fmt.Errorf("upstream answered %d", res.StatusCode)
-	}
-	t, _ := http.ParseTime(res.Header.Get("Last-Modified"))
-	return t, true, nil
+	m.send(w, r, path, "gradle", "gradle", version, true)
 }
 
 func hostKey(u string) string {

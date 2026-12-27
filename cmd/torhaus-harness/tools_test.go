@@ -1,10 +1,17 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,5 +107,100 @@ func TestReviewResultFromTheSystemAccountIsATask(t *testing.T) {
 	h.st.System = ""
 	if h.systemTask("@torhaus:test", "🔁 Push #3") {
 		t.Error("without a system account configured, nothing should be a task")
+	}
+}
+
+// Regression, 2026-12-27 on t1: the harness started before the git gateway's
+// socket was there, and never learned the remotes. It looks again at each task.
+func TestRemotesAreLookedUpAgainWhenMissing(t *testing.T) {
+	h := &harness{home: t.TempDir(), workspace: "/workspace", gitListen: "127.0.0.1:1"} // nothing listens
+	if err := h.writeToolConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.gitRemotes) != 0 {
+		t.Fatal("remotes from nowhere")
+	}
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"remotes": []map[string]any{{"name": "proj", "url": "https://github.com/example/proj.git", "fetch": true}}})
+	}))
+	defer gw.Close()
+	h.gitListen = strings.TrimPrefix(gw.URL, "http://")
+	h.refreshTools()
+	if len(h.gitRemotes) != 1 {
+		t.Fatal("the remotes were not looked up again")
+	}
+	if gc, _ := os.ReadFile(filepath.Join(h.home, ".gitconfig")); !strings.Contains(string(gc), "insteadOf = https://github.com/example/proj.git") {
+		t.Errorf(".gitconfig: %s", gc)
+	}
+}
+
+// Regression, 2026-12-27 on t1: a wrapper that finds the zip but no unpacked
+// distribution checks its download address first, which fails without a
+// network. The seed unpacks it and writes the marker the wrapper looks for.
+func TestGradleSeedUnpacksAndMarks(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	if _, err := exec.LookPath("unzip"); err != nil {
+		t.Skip("no unzip")
+	}
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	hdr := &zip.FileHeader{Name: "gradle-1.0/bin/gradle", Method: zip.Deflate}
+	hdr.SetMode(0o755)
+	f, _ := zw.CreateHeader(hdr)
+	_, _ = f.Write([]byte("#!/bin/sh\necho gradle\n"))
+	_ = zw.Close()
+	sum := sha256.Sum256(zipBuf.Bytes())
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/gradle-dist/gradle-1.0-bin.zip" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(zipBuf.Bytes())
+	}))
+	defer mirror.Close()
+
+	home, project, guh := t.TempDir(), t.TempDir(), t.TempDir()
+	url := "https://services.gradle.org/distributions/gradle-1.0-bin.zip"
+	writeT := func(p, s string) {
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.WriteFile(p, []byte(s), 0o644)
+	}
+	writeT(filepath.Join(project, "gradle", "wrapper", "gradle-wrapper.properties"),
+		"distributionUrl=https\\://services.gradle.org/distributions/gradle-1.0-bin.zip\ndistributionSha256Sum="+hex.EncodeToString(sum[:])+"\n")
+	h := &harness{home: home, packagesListen: strings.TrimPrefix(mirror.URL, "http://")}
+	if err := h.writeToolConfig(); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(filepath.Join(home, "bin", "torhaus-gradle-seed"), project)
+	cmd.Env = append(os.Environ(), "GRADLE_USER_HOME="+guh)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// The wrapper's folder: the MD5 of the address, in base 36.
+	md := md5.Sum([]byte(url))
+	dir := filepath.Join(guh, "wrapper", "dists", "gradle-1.0-bin", new(big.Int).SetBytes(md[:]).Text(36))
+	for _, p := range []string{"gradle-1.0-bin.zip", "gradle-1.0-bin.zip.ok", "gradle-1.0/bin/gradle"} {
+		if _, err := os.Stat(filepath.Join(dir, p)); err != nil {
+			t.Errorf("missing %s", p)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "gradle-1.0", "bin", "gradle")); err == nil && fi.Mode()&0o100 == 0 {
+		t.Error("the gradle script lost its executable bit")
+	}
+}
+
+// Regression, 2026-12-27 on t1: Java takes its home from the user database,
+// which says /workspace in the sandbox, so Gradle looked for its wrapper and
+// init scripts there. The task's environment names Gradle's home outright.
+func TestTaskEnvironmentNamesGradlesHome(t *testing.T) {
+	h := &harness{home: "/home/agent", packagesListen: "127.0.0.1:8083"}
+	env := strings.Join(h.toolEnv(), "\n")
+	if !strings.Contains(env, "GRADLE_USER_HOME=/home/agent/.gradle") {
+		t.Errorf("env: %s", env)
+	}
+	if (&harness{home: "/home/agent"}).toolEnv() != nil {
+		t.Error("tool variables without the mirror")
 	}
 }

@@ -78,6 +78,16 @@ func (h *harness) writeToolConfig() error {
 			return err
 		}
 	}
+	h.refreshTools()
+	return nil
+}
+
+// refreshTools asks the git gateway for its remotes when they are not known
+// yet: at start, the gateway may still be starting. Called again at each task.
+func (h *harness) refreshTools() {
+	if h.gitListen == "" || len(h.gitRemotes) > 0 {
+		return
+	}
 	if rs := h.remotes(); len(rs) > 0 {
 		var b strings.Builder
 		b.WriteString("# Written by Torhaus: the repositories outside are reached through the git gateway.\n")
@@ -86,11 +96,12 @@ func (h *harness) writeToolConfig() error {
 		}
 		b.WriteString("[pull]\n\trebase = true\n[init]\n\tdefaultBranch = main\n")
 		if err := writeFile(filepath.Join(h.home, ".gitconfig"), b.String(), 0o644); err != nil {
-			return err
+			logJSON("gitconfig_failed", "error", err.Error())
+			return
 		}
 		h.gitRemotes = rs
+		logJSON("git_remotes", "count", fmt.Sprint(len(rs)))
 	}
-	return nil
 }
 
 func writeFile(path, text string, mode os.FileMode) error {
@@ -138,9 +149,17 @@ allprojects {
 func gradleSeed(base string) string {
 	return `#!/usr/bin/env python3
 # torhaus-gradle-seed [DIR] - fetch the Gradle distributions that DIR's wrappers name from the package mirror.
-import hashlib, os, pathlib, sys, urllib.request, urllib.error
+import hashlib, os, pathlib, subprocess, sys, urllib.request, urllib.error
 
 MIRROR = "` + base + `/gradle-dist/"
+
+def unpack(zipfile, marker):
+    # A wrapper that finds only the zip checks its download address first, which
+    # fails here. Unpacked, with the wrapper's marker, it is used as it is.
+    # unzip keeps the executable bits that Python's zipfile drops.
+    subprocess.run(["unzip", "-q", "-o", str(zipfile), "-d", str(zipfile.parent)], check=True)
+    marker.write_text("")
+
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 home = pathlib.Path(os.environ.get("GRADLE_USER_HOME", pathlib.Path.home() / ".gradle"))
 found = 0
@@ -165,8 +184,13 @@ for props in root.rglob("gradle/wrapper/gradle-wrapper.properties"):
         n, r = divmod(n, 36)
         h = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + h
     target = home / "wrapper" / "dists" / name / (h or "0") / zipname
-    if target.exists():
+    marker = target.with_name(zipname + ".ok")
+    if marker.exists():
         print(f"{props.relative_to(root)}: {zipname} is already there")
+        continue
+    if target.exists():
+        unpack(target, marker)
+        print(f"{props.relative_to(root)}: {zipname} is unpacked")
         continue
     try:
         data = urllib.request.urlopen(MIRROR + zipname, timeout=1800).read()
@@ -181,10 +205,20 @@ for props in root.rglob("gradle/wrapper/gradle-wrapper.properties"):
     tmp = target.with_suffix(".part")
     tmp.write_bytes(data)
     tmp.rename(target)
+    unpack(target, marker)
     print(f"{props.relative_to(root)}: {zipname} is in place ({len(data)//1048576} MB)")
 if not found:
     print("no gradle/wrapper/gradle-wrapper.properties below " + str(root))
 `
+}
+
+// toolEnv is what a task's environment needs for the tools. Java takes its
+// home from the user database, not from HOME, so Gradle is told where its own is.
+func (h *harness) toolEnv() []string {
+	if h.packagesListen == "" {
+		return nil
+	}
+	return []string{"GRADLE_USER_HOME=" + filepath.Join(h.home, ".gradle")}
 }
 
 // toolLines is the briefing's part about the mirror and the git gateway: only
