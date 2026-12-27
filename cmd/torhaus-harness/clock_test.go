@@ -195,10 +195,10 @@ func TestAModelThatRepeatsALookupIsToldSoAndTheNumberIsLimited(t *testing.T) {
 // "I have to write the report now", and no report came.
 func TestAnAnnouncedReportIsAskedForOnce(t *testing.T) {
 	for name, c := range map[string]struct{ script, want, not string }{
-		"announced": {`mkdir -p .torhaus; case "$2" in *"ended your work"*) echo "The full report";; *) echo q > .torhaus/last-question; echo "I write it now.";; esac`,
+		"announced": {`mkdir -p .torhaus; case "$4" in *"ended your work"*) echo "The full report";; *) echo q > .torhaus/last-question; echo "I write it now.";; esac`,
 			"The full report", "I write it now."},
-		"nothing more comes": {`mkdir -p .torhaus; case "$2" in *"ended your work"*) ;; *) echo q > .torhaus/last-question; echo "Four.";; esac`, "Four.", "no output"},
-		"no question asked":  {`case "$2" in *"ended your work"*) echo "asked again";; *) echo "Four.";; esac`, "Four.", "asked again"},
+		"nothing more comes": {`mkdir -p .torhaus; case "$4" in *"ended your work"*) ;; *) echo q > .torhaus/last-question; echo "Four.";; esac`, "Four.", "no output"},
+		"no question asked":  {`case "$4" in *"ended your work"*) echo "asked again";; *) echo "Four.";; esac`, "Four.", "asked again"},
 	} {
 		f := &fakeProxy{}
 		h := harnessWith(t, f, "", 5*time.Second)

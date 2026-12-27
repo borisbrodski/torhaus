@@ -402,6 +402,43 @@ func (h *harness) askedSince(start time.Time) bool {
 }
 
 // run gives the harness one task and puts what it says into the room.
+// The conversation a room session goes on with: Hermes's session id, kept with
+// the number of the room session it belongs to. "!fresh" starts a new room
+// session, and so a new conversation.
+func (h *harness) conversationFile() string {
+	return filepath.Join(h.home, ".torhaus", "conversation")
+}
+
+func (h *harness) conversation() string {
+	b, err := os.ReadFile(h.conversationFile())
+	if err != nil {
+		return ""
+	}
+	key, id, ok := strings.Cut(strings.TrimSpace(string(b)), " ")
+	if !ok || key != fmt.Sprint(h.session.Load()) || sessionID("session_id: "+id) != id {
+		return ""
+	}
+	return id
+}
+
+func (h *harness) rememberConversation(id string) {
+	_ = os.MkdirAll(filepath.Dir(h.conversationFile()), 0o700)
+	_ = os.WriteFile(h.conversationFile(), []byte(fmt.Sprintf("%d %s\n", h.session.Load(), id)), 0o600)
+}
+
+func (h *harness) forgetConversation() { _ = os.Remove(h.conversationFile()) }
+
+var sessionLine = regexp.MustCompile(`(?m)^session_id: ([A-Za-z0-9_.-]{1,80})\s*$`)
+
+// sessionID is the id "hermes chat -Q" prints on stderr when it ends.
+func sessionID(stderr string) string {
+	m := sessionLine.FindAllStringSubmatch(stderr, -1)
+	if len(m) == 0 {
+		return ""
+	}
+	return m[len(m)-1][1]
+}
+
 func (h *harness) run(sender, task string) {
 	start := time.Now()
 	h.noteLanguage()
@@ -421,12 +458,17 @@ func (h *harness) run(sender, task string) {
 		}
 	}
 	h.refreshTools()
-	session := fmt.Sprintf("torhaus-room-%d", h.session.Load())
+	// "hermes chat", not "hermes -z": the one-shot mode always allows 90 turns,
+	// whatever the config says, and starts a new conversation every time.
+	// The config read here is the one this harness wrote at its start.
 	args := []string{
-		"-z", h.briefing(task),
+		"chat", "-Q", "-q", h.briefing(task),
 		"--yolo", // there is no human in the sandbox to ask; the fence is the answer
-		"--continue", session,
-		"--ignore-user-config",
+		"--max-turns", fmt.Sprint(h.maxTurns),
+	}
+	resumed := h.conversation()
+	if resumed != "" {
+		args = append(args, "--resume", resumed)
 	}
 	cmd := exec.Command(h.hermes, args...)
 	cmd.Dir = h.workspace
@@ -497,6 +539,18 @@ func (h *harness) run(sender, task string) {
 				}
 			}
 		}
+	}
+	if id := sessionID(errb.String()); id != "" {
+		h.rememberConversation(id)
+	} else if resumed != "" && err != nil && strings.Contains(strings.ToLower(errb.String()), "not found") {
+		// Hermes no longer has that conversation: the task starts a new one.
+		logJSON("conversation_gone", "id", resumed)
+		h.forgetConversation()
+		h.mu.Lock()
+		h.running = nil
+		h.mu.Unlock()
+		h.run(sender, task)
+		return
 	}
 	text := strings.TrimSpace(out.String())
 	logJSON("task_finished", "from", sender, "seconds", fmt.Sprint(int(time.Since(start).Seconds())),
@@ -879,7 +933,11 @@ func (h *harness) writeHarnessConfig(matrixListen string) error {
 	// settings (the hermes section of torhaus.yaml), and the fence. Keys of the
 	// fence are dropped from the settings first, so a hand-edited file cannot
 	// reach them either.
-	cfg := map[string]any{"agent": map[string]any{"max_turns": h.maxTurns, "verbose": false}}
+	cfg := map[string]any{"agent": map[string]any{"max_turns": h.maxTurns, "verbose": false},
+		// "hermes chat -Q" prints only the answer on stdout with these: the
+		// reasoning box and the warning about the missing tirith scanner go.
+		"display":  map[string]any{"show_reasoning": false},
+		"security": map[string]any{"tirith_enabled": false}}
 	settings := map[string]any{}
 	config.Merge(settings, h.hermesConf)
 	for _, k := range config.FenceKeys() {
