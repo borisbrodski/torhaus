@@ -143,6 +143,8 @@ func main() {
 	trustedModel := flag.String("trusted-model", "", "model name for -trusted")
 	holdSock := flag.String("hold-control", "", "the firewall's control socket (default: proxy-harness.sock next to -watch)")
 	installer := flag.String("installer", "", "install/torhaus: with it, saved settings can be applied from the page (torhaus config apply)")
+	gitControl := flag.String("git-control", "", "the git gateway's control socket; with it the page shows held pushes and decides them")
+	packagesDir := flag.String("packages", "", "the package mirror's folder; with it the page shows held packages and decides them")
 	watchSock := flag.String("watch", "", "the watchman's control socket; with it the view shows health and can stop and start parts")
 	flag.Parse()
 
@@ -186,6 +188,8 @@ func main() {
 		}
 	}
 	set.routes(mux, prefix)
+	rv := &reviews{gitControl: *gitControl, packages: *packagesDir, verify: act.verify, approvers: act.approvers}
+	rv.routes(mux, prefix)
 	mux.HandleFunc(prefix+"/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, collect())
 	})

@@ -15,7 +15,9 @@
           "description": "Where the gateway reaches the model: an OpenAI-compatible endpoint.",
           "type": "string",
           "pattern": "^https?://",
-          "examples": ["http://127.0.0.1:27010/v1"],
+          "examples": [
+            "http://127.0.0.1:27010/v1"
+          ],
           "x-env": "TORHAUS_MODEL_BASE_URL",
           "x-applies": "reinstall"
         },
@@ -29,7 +31,10 @@
         "thinking": {
           "description": "Whether the model thinks before it answers.",
           "type": "string",
-          "enum": ["on", "off"],
+          "enum": [
+            "on",
+            "off"
+          ],
           "x-env": "TORHAUS_MODEL_THINKING",
           "x-applies": "apply"
         },
@@ -76,7 +81,9 @@
         "model": {
           "description": "The model name asked for.",
           "type": "string",
-          "examples": ["gemma-4-26b-moe"],
+          "examples": [
+            "gemma-4-26b-moe"
+          ],
           "x-env": "TORHAUS_TRUSTED_MODEL",
           "x-applies": "reinstall"
         }
@@ -132,6 +139,230 @@
         }
       }
     },
+    "agent": {
+      "description": "How long and how far the agent may work on one task, and in which image.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "task_hours": {
+          "description": "How many hours of work one task may take. Waiting for a human does not count. A long test run needs many.",
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 72,
+          "x-env": "TORHAUS_AGENT_TASK_HOURS",
+          "x-applies": "reinstall"
+        },
+        "image": {
+          "description": "The sandbox's image. standard: Hermes, git, Node and file tools. developer: also a recent Node, a JDK and PostgreSQL, for building and testing software.",
+          "type": "string",
+          "enum": [
+            "standard",
+            "developer"
+          ],
+          "x-env": "TORHAUS_AGENT_IMAGE",
+          "x-applies": "reinstall"
+        },
+        "memory_gb": {
+          "description": "Most memory the agent's sandbox may use, in GB. 0: no limit of its own.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 512,
+          "x-env": "TORHAUS_AGENT_MEMORY_GB",
+          "x-applies": "reinstall"
+        }
+      }
+    },
+    "packages": {
+      "description": "The package mirror: the only place the agent gets libraries from. Read only; a package newer than the cooldown is held until a human allows it on the admin page; every download is logged.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Whether the agent's sandbox has the mirror at all.",
+          "type": "boolean",
+          "x-env": "TORHAUS_PACKAGES",
+          "x-applies": "reinstall"
+        },
+        "cooldown_days": {
+          "description": "A version published fewer days ago than this is held for a human. New releases are where supply-chain attacks land; most are found within two weeks.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 365,
+          "x-env": "TORHAUS_PACKAGES_COOLDOWN_DAYS",
+          "x-applies": "reinstall"
+        },
+        "npm": {
+          "description": "The upstream npm registry. Empty: npm is switched off.",
+          "type": "string",
+          "pattern": "^(https://[^\\s,]+/)?$",
+          "x-env": "TORHAUS_PACKAGES_NPM",
+          "x-applies": "reinstall"
+        },
+        "maven": {
+          "description": "Upstream Maven repositories, asked in this order. Maven Central and the Gradle plugin portal cover most builds. Empty: Maven and Gradle libraries are switched off.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^https://[^\\s,]+/$"
+          },
+          "uniqueItems": true,
+          "x-env": "TORHAUS_PACKAGES_MAVEN",
+          "x-applies": "reinstall"
+        },
+        "gradle_dist": {
+          "description": "Where Gradle distributions come from, for ./gradlew. Empty: switched off.",
+          "type": "string",
+          "pattern": "^(https://[^\\s,]+/)?$",
+          "x-env": "TORHAUS_PACKAGES_GRADLE_DIST",
+          "x-applies": "reinstall"
+        }
+      }
+    },
+    "git": {
+      "description": "The git gateway: the only way the agent reaches repositories outside. The agent holds no token; every push is checked against these rules, read by the trusted model, and held if the rules say so. Written to git.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "remotes": {
+          "description": "The repositories the agent may reach.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "url"
+            ],
+            "properties": {
+              "name": {
+                "description": "The gateway's name for it. The agent uses the real address; git is set up to go through the gateway.",
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+              },
+              "url": {
+                "description": "The upstream repository, https.",
+                "type": "string",
+                "pattern": "^https://[^\\s]+$"
+              },
+              "fetch": {
+                "description": "The agent may clone and pull.",
+                "type": "boolean"
+              },
+              "secret": {
+                "description": "The name of the login in the keystore, never the login itself. Put it in with: torhaus secret put NAME. Empty for a public repository that is only read.",
+                "type": "string",
+                "pattern": "^([a-z0-9][a-z0-9/_-]*)?$"
+              },
+              "push": {
+                "description": "Leave it out and the repository is read only.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "branches"
+                ],
+                "properties": {
+                  "branches": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[^\\s]+$"
+                    },
+                    "uniqueItems": true,
+                    "description": "Branches a push may go to; patterns with * and **.",
+                    "minItems": 1
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[^\\s]+$"
+                    },
+                    "uniqueItems": true,
+                    "description": "Files every commit may touch; patterns with * and **, a pattern ending in / means everything below. Empty: any path."
+                  },
+                  "force": {
+                    "description": "Allow pushes that rewrite history.",
+                    "type": "boolean"
+                  },
+                  "delete": {
+                    "description": "Allow deleting a branch.",
+                    "type": "boolean"
+                  },
+                  "create": {
+                    "description": "Allow branches that do not exist upstream yet.",
+                    "type": "boolean"
+                  },
+                  "tags": {
+                    "description": "Allow pushing tags.",
+                    "type": "boolean"
+                  },
+                  "merges": {
+                    "description": "Allow merge commits. Off: the history stays a line (pull --rebase).",
+                    "type": "boolean"
+                  },
+                  "symlinks": {
+                    "description": "Allow symbolic links.",
+                    "type": "boolean"
+                  },
+                  "max_file_bytes": {
+                    "description": "Largest file in a push.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1073741824
+                  },
+                  "max_commits": {
+                    "description": "Most commits in one push.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10000
+                  },
+                  "hold": {
+                    "description": "always: every push waits for a human. on_comments: a push goes out unless the trusted model has concerns. never: it goes out after the rules.",
+                    "type": "string",
+                    "enum": [
+                      "always",
+                      "on_comments",
+                      "never"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "review": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trusted_model": {
+              "description": "The trusted model reads every push for backdoors, exploits, prompt injections and secrets. Its comments are advice for the human.",
+              "type": "boolean"
+            },
+            "max_chars": {
+              "description": "The longest diff the model is shown; a longer one is cut, and the cut is said.",
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 1000000
+            }
+          }
+        }
+      }
+    },
+    "keystore": {
+      "description": "Where logins for the outside are kept: OpenBao. Only gateways read from it, each only its own secrets; no sandbox can reach it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Whether the installation has a keystore.",
+          "type": "boolean",
+          "x-env": "TORHAUS_KEYSTORE",
+          "x-applies": "reinstall"
+        }
+      }
+    },
     "vm": {
       "description": "The agent VM. Keep it small: this machine also serves models.",
       "type": "object",
@@ -165,7 +396,10 @@
         "actions": {
           "description": "The stop and start buttons: `login` asks for a Matrix name and password each time, `open` asks for nothing (a showroom: anyone who reaches the page can then stop and start parts). Saving this file always asks for a login.",
           "type": "string",
-          "enum": ["login", "open"],
+          "enum": [
+            "login",
+            "open"
+          ],
           "default": "login",
           "x-env": "TORHAUS_ADMIN_ACTIONS",
           "x-applies": "reinstall"
@@ -198,9 +432,21 @@
             "tool_use_enforcement": {
               "description": "Tell the model to call tools instead of describing what it would do. `auto` applies it to the models known to need it.",
               "oneOf": [
-                { "type": "boolean" },
-                { "type": "string", "enum": ["auto"] },
-                { "type": "array", "items": { "type": "string" } }
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto"
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
               ],
               "default": "auto"
             }
@@ -211,7 +457,11 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "enabled": { "description": "Shorten at all.", "type": "boolean", "default": true },
+            "enabled": {
+              "description": "Shorten at all.",
+              "type": "boolean",
+              "default": true
+            },
             "threshold": {
               "description": "Shorten when this share of the context is used.",
               "type": "number",
@@ -233,8 +483,16 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "memory_enabled": { "description": "Keep notes between tasks.", "type": "boolean", "default": true },
-            "user_profile_enabled": { "description": "Keep a profile of the user.", "type": "boolean", "default": true },
+            "memory_enabled": {
+              "description": "Keep notes between tasks.",
+              "type": "boolean",
+              "default": true
+            },
+            "user_profile_enabled": {
+              "description": "Keep a profile of the user.",
+              "type": "boolean",
+              "default": true
+            },
             "write_approval": {
               "description": "Ask before a note is written.",
               "type": "boolean",
@@ -260,7 +518,11 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "personality": { "description": "A named personality from Hermes, or empty.", "type": "string", "default": "" }
+            "personality": {
+              "description": "A named personality from Hermes, or empty.",
+              "type": "string",
+              "default": ""
+            }
           }
         },
         "timezone": {
@@ -273,7 +535,16 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "level": { "description": "Least level written to Hermes' own log.", "type": "string", "enum": ["DEBUG", "INFO", "WARNING"], "default": "INFO" }
+            "level": {
+              "description": "Least level written to Hermes' own log.",
+              "type": "string",
+              "enum": [
+                "DEBUG",
+                "INFO",
+                "WARNING"
+              ],
+              "default": "INFO"
+            }
           }
         },
         "extra": {
@@ -282,11 +553,31 @@
           "propertyNames": {
             "not": {
               "enum": [
-                "model", "providers", "fallback_providers", "credential_pool_strategies",
-                "toolsets", "platform_toolsets", "mcp", "auxiliary", "delegation", "moa",
-                "openrouter", "bedrock", "model_catalog", "telemetry", "updates", "network",
-                "gateway", "secrets", "honcho", "hooks", "hooks_auto_accept", "approvals",
-                "command_allowlist", "security", "quick_commands"
+                "model",
+                "providers",
+                "fallback_providers",
+                "credential_pool_strategies",
+                "toolsets",
+                "platform_toolsets",
+                "mcp",
+                "auxiliary",
+                "delegation",
+                "moa",
+                "openrouter",
+                "bedrock",
+                "model_catalog",
+                "telemetry",
+                "updates",
+                "network",
+                "gateway",
+                "secrets",
+                "honcho",
+                "hooks",
+                "hooks_auto_accept",
+                "approvals",
+                "command_allowlist",
+                "security",
+                "quick_commands"
               ]
             }
           },

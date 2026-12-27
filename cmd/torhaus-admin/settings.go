@@ -33,6 +33,7 @@ var versionName = regexp.MustCompile(`^torhaus-[0-9]{8}-[0-9]{6}(-[0-9]+)?\.yaml
 func (s *settings) file() string     { return filepath.Join(s.conf, "torhaus.yaml") }
 func (s *settings) env() string      { return filepath.Join(s.conf, "config.env") }
 func (s *settings) hermes() string   { return filepath.Join(s.conf, "hermes.json") }
+func (s *settings) gitFile() string  { return filepath.Join(s.conf, "git.json") }
 func (s *settings) versions() string { return filepath.Join(s.conf, "config-versions") }
 
 func (s *settings) routes(mux *http.ServeMux, prefix string) {
@@ -137,6 +138,12 @@ func (s *settings) save(w http.ResponseWriter, r *http.Request) {
 	before := config.ReadEnv(string(envText))
 	oldHermes, _ := os.ReadFile(s.hermes())
 	hermes, _ := json.MarshalIndent(c.Hermes(), "", "  ")
+	oldGit, _ := os.ReadFile(s.gitFile())
+	var gitJSON []byte
+	if g := c.Git(); g != nil {
+		gitJSON, _ = json.MarshalIndent(g, "", "  ")
+		gitJSON = append(gitJSON, '\n')
+	}
 
 	if old, err := os.ReadFile(s.file()); err == nil {
 		if err := s.keep(old); err != nil {
@@ -157,9 +164,17 @@ func (s *settings) save(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// No git section: no git gateway, so no file for it.
+	if gitJSON == nil {
+		_ = os.Remove(s.gitFile())
+	} else if err := writeAtomic(s.gitFile(), gitJSON); err != nil {
+		refuseJSON(w, http.StatusInternalServerError, "not saved: "+err.Error())
+		return
+	}
 
 	after := c.Env()
-	next := map[string]any{"apply": []string{}, "reinstall": []string{}, "hermes": strings.TrimSpace(string(oldHermes)) != strings.TrimSpace(string(hermes))}
+	next := map[string]any{"apply": []string{}, "reinstall": []string{}, "hermes": strings.TrimSpace(string(oldHermes)) != strings.TrimSpace(string(hermes)),
+		"git": strings.TrimSpace(string(oldGit)) != strings.TrimSpace(string(gitJSON))}
 	for _, st := range config.EnvSettings() {
 		a, inA := before[st.Env]
 		b, inB := after[st.Env]

@@ -1,0 +1,230 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// The tools a sandbox may be given beside the model: a package mirror and a
+// git gateway. Each is a mounted socket that the harness puts on a loopback
+// port, and each is told to the tools that use it by their own configuration
+// files, so that npm, Gradle and git need no command line of their own.
+
+// gitRemote is what the git gateway says about one remote: its rules are not
+// secret, and an agent that knows them wastes fewer pushes.
+type gitRemote struct {
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Fetch bool   `json:"fetch"`
+	Push  *struct {
+		Branches []string `json:"branches"`
+		Paths    []string `json:"paths"`
+		Hold     string   `json:"hold"`
+	} `json:"push"`
+}
+
+// systemMark starts every message of the system account that is meant for the
+// agent: the result of a review. Nothing else from that account is a task.
+const systemMark = "🔁 "
+
+func (h *harness) systemTask(sender, body string) bool {
+	return h.st.System != "" && sender == h.st.System && strings.HasPrefix(body, systemMark)
+}
+
+func (h *harness) remotes() []gitRemote {
+	if h.gitListen == "" {
+		return nil
+	}
+	hc := &http.Client{Timeout: 10 * time.Second}
+	res, err := hc.Get("http://" + h.gitListen + "/torhaus/remotes")
+	if err != nil {
+		logJSON("git_remotes_failed", "error", err.Error())
+		return nil
+	}
+	defer res.Body.Close()
+	var out struct {
+		Remotes []gitRemote `json:"remotes"`
+	}
+	if json.NewDecoder(res.Body).Decode(&out) != nil {
+		return nil
+	}
+	return out.Remotes
+}
+
+func (h *harness) writeToolConfig() error {
+	if h.packagesListen != "" {
+		base := "http://" + h.packagesListen
+		files := map[string]string{
+			".npmrc": "# Written by Torhaus: the package mirror is the only registry.\n" +
+				"registry=" + base + "/npm/\naudit=false\nfund=false\nupdate-notifier=false\n",
+			".gradle/init.d/torhaus-mirror.gradle": gradleInit(base),
+			".m2/settings.xml": `<settings><!-- Written by Torhaus: the package mirror is the only repository. -->
+  <mirrors><mirror><id>torhaus</id><mirrorOf>*</mirrorOf><url>` + base + `/maven/</url></mirror></mirrors>
+</settings>
+`,
+			".gradle/gradle.properties": "# Written by Torhaus.\norg.gradle.daemon.idletimeout=900000\n",
+		}
+		for name, text := range files {
+			if err := writeFile(filepath.Join(h.home, name), text, 0o644); err != nil {
+				return err
+			}
+		}
+		if err := writeFile(filepath.Join(h.home, "bin", "torhaus-gradle-seed"), gradleSeed(base), 0o755); err != nil {
+			return err
+		}
+	}
+	if rs := h.remotes(); len(rs) > 0 {
+		var b strings.Builder
+		b.WriteString("# Written by Torhaus: the repositories outside are reached through the git gateway.\n")
+		for _, r := range rs {
+			fmt.Fprintf(&b, "[url \"http://%s/%s.git\"]\n\tinsteadOf = %s\n", h.gitListen, r.Name, r.URL)
+		}
+		b.WriteString("[pull]\n\trebase = true\n[init]\n\tdefaultBranch = main\n")
+		if err := writeFile(filepath.Join(h.home, ".gitconfig"), b.String(), 0o644); err != nil {
+			return err
+		}
+		h.gitRemotes = rs
+	}
+	return nil
+}
+
+func writeFile(path, text string, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(text), mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// gradleInit points every repository of a build, its plugins included, at the
+// mirror. Gradle refuses plain HTTP unless told; the mirror is on loopback.
+func gradleInit(base string) string {
+	return `// Written by Torhaus: the package mirror is the only repository.
+def torhausMirror = '` + base + `/maven/'
+def redirect = { repos ->
+    repos.configureEach { repo ->
+        if (repo instanceof MavenArtifactRepository) {
+            repo.url = torhausMirror
+            repo.allowInsecureProtocol = true
+        } else if (repo instanceof IvyArtifactRepository) {
+            repos.remove(repo)
+        }
+    }
+}
+beforeSettings { settings ->
+    redirect(settings.pluginManagement.repositories)
+    settings.pluginManagement.repositories.maven { url = torhausMirror; allowInsecureProtocol = true }
+    redirect(settings.dependencyResolutionManagement.repositories)
+    settings.buildscript.repositories.with { redirect(it) }
+}
+allprojects {
+    buildscript.repositories.with { redirect(it) }
+    redirect(repositories)
+}
+`
+}
+
+// gradleSeed puts the Gradle distribution that a project's wrapper names into
+// the wrapper's own folder, fetched from the mirror and checked against the
+// wrapper's sha256, so that ./gradlew finds it and does not try the internet.
+func gradleSeed(base string) string {
+	return `#!/usr/bin/env python3
+# torhaus-gradle-seed [DIR] - fetch the Gradle distributions that DIR's wrappers name from the package mirror.
+import hashlib, os, pathlib, sys, urllib.request, urllib.error
+
+MIRROR = "` + base + `/gradle-dist/"
+root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+home = pathlib.Path(os.environ.get("GRADLE_USER_HOME", pathlib.Path.home() / ".gradle"))
+found = 0
+for props in root.rglob("gradle/wrapper/gradle-wrapper.properties"):
+    if "node_modules" in props.parts or "build" in props.parts:
+        continue
+    kv = {}
+    for line in props.read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            kv[k.strip()] = v.strip().replace("\\:", ":")
+    url = kv.get("distributionUrl", "")
+    if not url:
+        continue
+    found += 1
+    zipname = url.rsplit("/", 1)[-1]
+    name = zipname[:-4] if zipname.endswith(".zip") else zipname
+    digest = hashlib.md5(url.encode()).digest()
+    n = int.from_bytes(digest, "big")
+    h = ""
+    while n:
+        n, r = divmod(n, 36)
+        h = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + h
+    target = home / "wrapper" / "dists" / name / (h or "0") / zipname
+    if target.exists():
+        print(f"{props.relative_to(root)}: {zipname} is already there")
+        continue
+    try:
+        data = urllib.request.urlopen(MIRROR + zipname, timeout=1800).read()
+    except urllib.error.HTTPError as e:
+        print(f"{props.relative_to(root)}: the mirror answered {e.code}: {e.read().decode(errors='replace').strip()}", file=sys.stderr)
+        sys.exit(1)
+    want = kv.get("distributionSha256Sum")
+    if want and hashlib.sha256(data).hexdigest() != want:
+        print(f"{zipname}: the sha256 does not match the wrapper's; not used", file=sys.stderr)
+        sys.exit(1)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".part")
+    tmp.write_bytes(data)
+    tmp.rename(target)
+    print(f"{props.relative_to(root)}: {zipname} is in place ({len(data)//1048576} MB)")
+if not found:
+    print("no gradle/wrapper/gradle-wrapper.properties below " + str(root))
+`
+}
+
+// toolLines is the briefing's part about the mirror and the git gateway: only
+// what this sandbox has, and the rules as they are.
+func (h *harness) toolLines() []string {
+	var lines []string
+	if h.packagesListen != "" {
+		seed := filepath.Join(h.home, "bin", "torhaus-gradle-seed")
+		lines = append(lines,
+			"- a package mirror is your only source of libraries: npm, Maven and Gradle are already set up to use it (~/.npmrc, ~/.gradle/init.d, ~/.m2).",
+			"  It serves only versions older than the installation's cooldown. A newer one is held for a human, and the error says so;",
+			"  use an older version, or say in your report which package you need and why. Asking again does not release it.",
+			"  Gradle wrappers: run `"+seed+"` in a project before ./gradlew, so the wrapper finds its distribution.",
+		)
+	}
+	if len(h.gitRemotes) > 0 {
+		lines = append(lines,
+			"- a git gateway is your only way to repositories outside. Use their normal addresses; git is set up to go through the gateway:")
+		for _, r := range h.gitRemotes {
+			switch {
+			case r.Push == nil:
+				lines = append(lines, "  "+r.URL+": clone and pull only.")
+			default:
+				paths := "any path"
+				if len(r.Push.Paths) > 0 {
+					paths = strings.Join(r.Push.Paths, ", ")
+				}
+				hold := map[string]string{
+					"always":      "every push is held for a human, who reviews it before it goes out",
+					"on_comments": "a push goes out unless the reviewing model has concerns; then it is held for a human",
+					"never":       "a push goes out after the checks",
+				}[r.Push.Hold]
+				lines = append(lines, fmt.Sprintf("  %s: clone and pull; push only to %s, only changes to %s; no force push, no merge commits (pull --rebase), no secrets. %s.",
+					r.URL, strings.Join(r.Push.Branches, ", "), paths, hold))
+			}
+		}
+		lines = append(lines,
+			"  A refused push tells you why at once. A held push is not upstream yet: go on working. The result comes into the room as a message starting with "+strings.TrimSpace(systemMark)+",",
+			"  and a refusal carries the reviewer's comments: act on them, then push again.",
+		)
+	}
+	return lines
+}

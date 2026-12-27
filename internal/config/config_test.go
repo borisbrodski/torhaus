@@ -187,3 +187,79 @@ func TestDriftNamesWhatChangedOutsideTheEditor(t *testing.T) {
 		t.Fatalf("drift = %v", d)
 	}
 }
+
+const tester = `agent:
+  task_hours: 12
+  image: developer
+packages:
+  enabled: true
+  cooldown_days: 14
+  npm: https://registry.npmjs.org/
+  maven: [https://repo.maven.apache.org/maven2/, https://plugins.gradle.org/m2/]
+git:
+  remotes:
+    - name: proj
+      url: https://github.com/example/proj.git
+      fetch: true
+      secret: github/proj
+      push:
+        branches: [candidate]
+        paths: [vault/findings/**, tests/field/]
+        hold: always
+  review:
+    trusted_model: true
+keystore:
+  enabled: true
+`
+
+func TestPackagesAndAgentGoToConfigEnv(t *testing.T) {
+	c, problems := Check([]byte(tester))
+	if len(problems) != 0 {
+		t.Fatalf("%+v", problems)
+	}
+	env := c.Env()
+	want := map[string]string{
+		"TORHAUS_AGENT_TASK_HOURS":       "12",
+		"TORHAUS_AGENT_IMAGE":            "developer",
+		"TORHAUS_PACKAGES":               "true",
+		"TORHAUS_PACKAGES_COOLDOWN_DAYS": "14",
+		"TORHAUS_PACKAGES_MAVEN":         `"https://repo.maven.apache.org/maven2/,https://plugins.gradle.org/m2/"`,
+		"TORHAUS_KEYSTORE":               "true",
+	}
+	for k, v := range want {
+		if env[k] != v {
+			t.Errorf("%s = %q, want %q", k, env[k], v)
+		}
+	}
+}
+
+func TestGitSectionBecomesGitJSON(t *testing.T) {
+	c, _ := Check([]byte(tester))
+	g := c.Git()
+	if g == nil {
+		t.Fatal("no git section")
+	}
+	b, _ := json.Marshal(g)
+	for _, s := range []string{`"name":"proj"`, `"paths":["vault/findings/**","tests/field/"]`, `"hold":"always"`, `"trusted_model":true`} {
+		if !strings.Contains(string(b), s) {
+			t.Errorf("git.json lacks %s: %s", s, b)
+		}
+	}
+	if c2, _ := Check([]byte(good)); c2.Git() != nil {
+		t.Error("a file without a git section gave a git.json")
+	}
+}
+
+func TestGitRulesAreChecked(t *testing.T) {
+	for _, bad := range []string{
+		"git:\n  remotes:\n    - name: p\n      url: http://insecure.example/p.git\n",
+		"git:\n  remotes:\n    - name: p\n      url: https://x/p.git\n      push:\n        branches: []\n",
+		"git:\n  remotes:\n    - name: p\n      url: https://x/p.git\n      push:\n        branches: [a]\n        hold: sometimes\n",
+		"git:\n  remotes:\n    - url: https://x/p.git\n",
+		"git:\n  remotes:\n    - name: p\n      url: https://x/p.git\n      secret: ghp_realtokenvalue/../x\n",
+	} {
+		if _, problems := Check([]byte(bad)); len(problems) == 0 {
+			t.Errorf("accepted:\n%s", bad)
+		}
+	}
+}

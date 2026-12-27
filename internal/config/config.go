@@ -506,3 +506,15 @@ var FenceKeys = func() func() []string {
 	}
 	return func() []string { return keys }
 }()
+
+// ---- git ----------------------------------------------------------------------
+
+// Git is the git section as the git gateway reads it (git.json), or nil when
+// the file has none: then the installation has no git gateway.
+func (c *Config) Git() map[string]any {
+	g, ok := c.data["git"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	return g
+}

@@ -601,7 +601,7 @@ cmd_build() {
   install -d -m 0700 "$BIN"
   require_mem 2048 "building the Torhaus services"
   local what
-  for what in torhaus-edge torhaus-admin torhaus-gateway torhaus-harness torhaus-watch torhaus-fetch; do
+  for what in torhaus-edge torhaus-admin torhaus-gateway torhaus-harness torhaus-watch torhaus-fetch torhaus-packages torhaus-git; do
     [ -d "$REPO/cmd/$what" ] || continue
     step "building $what"
     ( cd "$REPO" && CGO_ENABLED=0 GOFLAGS=-mod=mod GOCACHE="$CACHE/go-build" \
@@ -1335,6 +1335,8 @@ UNIT
   # reach, no name to resolve and nothing to scan. What goes in: two sockets,
   # its own home, its own workspace, its token, and the harness binary.
   hermes_settings_file
+  dev_image
+  agent_tools
   unit_write torhaus-harness <<UNIT
 [Unit]
 Description=Torhaus harness: a harness at work in a sandbox with no network
@@ -1345,7 +1347,7 @@ PartOf=torhaus-harness-proxy.service torhaus-gateway.service
 
 [Service]
 ExecStartPre=-/usr/bin/podman rm -f torhaus-harness
-ExecStart=/usr/bin/podman run --rm --name torhaus-harness --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $HDIR/run:$HDIR/run -v $HDIR/state/harness.json:$HDIR/state/harness.json:ro -v $HDIR/home:/home/agent -v $HDIR/workspace:/workspace -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro -v $CONF/hermes.json:/run/torhaus/hermes.json:ro localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $HDIR/state/harness.json -matrix-socket $HDIR/run/agents.sock -model-socket $HDIR/run/model.sock -hermes-config /run/torhaus/hermes.json
+ExecStart=/usr/bin/podman run --rm --name torhaus-harness --network=none $(podman_user_args) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $HDIR/run:$HDIR/run -v $HDIR/state/harness.json:$HDIR/state/harness.json:ro -v $HDIR/home:/home/agent -v $HDIR/workspace:/workspace -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro -v $CONF/hermes.json:/run/torhaus/hermes.json:ro$(harness_tool_mounts) $(agent_image_tag) /usr/local/bin/torhaus-harness -state $HDIR/state/harness.json -matrix-socket $HDIR/run/agents.sock -model-socket $HDIR/run/model.sock -hermes-config /run/torhaus/hermes.json$(harness_tool_args)
 ExecStop=/usr/bin/podman stop -t 10 torhaus-harness
 Restart=on-failure
 RestartSec=5
@@ -1830,6 +1832,317 @@ cmd_part() { # torhaus part stop|start UNIT
 # The installation's settings file, torhaus.yaml, is edited on the admin page:
 # checked there against internal/config/torhaus.schema.json and written to
 # config.env (for this script) and hermes.json (for the sandboxes).
+# ---- tools for the agent: the package mirror, the git gateway, the keystore ----
+#
+# Each is switched on in torhaus.yaml and is a service of its own outside every
+# sandbox. The sandbox gets a directory with one socket in it, never more: the
+# directory, not the socket file, so that a restarted service is reached again
+# without restarting the sandbox.
+
+conf_get() { ( [ -f "$CONF/config.env" ] && . "$CONF/config.env"; eval "printf '%s' \"\${$1:-}\"" ); }
+conf_has() { grep -q "^$1=" "$CONF/config.env" 2>/dev/null; }
+
+PKG_DIR="$DATA/packages"
+GIT_DIR="$DATA/git"
+KS_DIR="$DATA/keystore"
+
+agent_image_tag() {
+  if [ "$(conf_get TORHAUS_AGENT_IMAGE)" = developer ]; then
+    echo "localhost/torhaus-agent-dev:$TORHAUS_HERMES_VERSION-$TORHAUS_NODE_VERSION"
+  else
+    echo "localhost/torhaus-agent:$TORHAUS_HERMES_VERSION"
+  fi
+}
+
+# The developer image: the agent image plus a JDK, PostgreSQL and a pinned Node.
+dev_image() {
+  [ "$(conf_get TORHAUS_AGENT_IMAGE)" = developer ] || return 0
+  local tag; tag="$(agent_image_tag)"
+  if podman image exists "$tag"; then ok "developer image: $tag"; return 0; fi
+  require_mem 2048 "building the developer image"
+  local url sha file ctx
+  url="$(arch_value TORHAUS_NODE_URL)"; sha="$(arch_value TORHAUS_NODE_SHA256)"
+  [ -n "$sha" ] || die "no pinned Node for $ARCH in install/versions.env"
+  file="$CACHE/downloads/node-$TORHAUS_NODE_VERSION-$ARCH.tar.xz"
+  download_verify "$url" "$sha" "$file"
+  ctx="$(mktemp -d)"
+  cp "$REPO/images/agent-dev/Containerfile" "$ctx/Containerfile"
+  cp "$file" "$ctx/node.tar.xz"
+  step "building the developer image ($tag: a JDK, PostgreSQL and Node $TORHAUS_NODE_VERSION; a few minutes)"
+  if ! podman build --build-arg "BASE=localhost/torhaus-agent:$TORHAUS_HERMES_VERSION" -t "$tag" "$ctx" > "$CACHE/developer-image.log" 2>&1; then
+    rm -rf "$ctx"
+    die "could not build $tag — see $CACHE/developer-image.log"
+  fi
+  rm -rf "$ctx"
+  ok "built $tag"
+}
+
+# The package mirror.
+packages_unit() {
+  if [ "$(conf_get TORHAUS_PACKAGES)" != true ]; then
+    sysd disable -q --now torhaus-packages.service >/dev/null 2>&1 || true
+    rm -f "$UNITS/torhaus-packages.service"
+    return 0
+  fi
+  local days args=""
+  days="$(conf_get TORHAUS_PACKAGES_COOLDOWN_DAYS)"; days="${days:-14}"
+  conf_has TORHAUS_PACKAGES_NPM && args="$args -npm '$(conf_get TORHAUS_PACKAGES_NPM)'"
+  conf_has TORHAUS_PACKAGES_MAVEN && args="$args -maven '$(conf_get TORHAUS_PACKAGES_MAVEN)'"
+  conf_has TORHAUS_PACKAGES_GRADLE_DIST && args="$args -gradle-dist '$(conf_get TORHAUS_PACKAGES_GRADLE_DIST)'"
+  install -d -m 0700 "$PKG_DIR" "$PKG_DIR/run"
+  unit_write torhaus-packages <<UNIT
+[Unit]
+Description=Torhaus package mirror: libraries for the sandbox, read only, held when new
+
+[Service]
+ExecStart=$BIN/torhaus-packages -socket $PKG_DIR/run/packages.sock -dir $PKG_DIR -cooldown $((days * 24))h$args
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+UNIT
+  sysd daemon-reload
+  sysd enable -q torhaus-packages.service
+  sysd restart torhaus-packages.service
+  ok "package mirror: cooldown $days days, held packages on the admin page"
+}
+
+# The keystore: OpenBao on a Unix socket, its data and its unseal key in this
+# user's home. On one machine the unseal key has to live somewhere; here it is a
+# file only this user reads, like config.env. It gives policies per gateway and
+# an audit trail; a hardware key can come later.
+bao_bin() { echo "$BIN/bao"; }
+bao() { BAO_ADDR="unix://$KS_DIR/run/bao.sock" "$(bao_bin)" "$@"; }
+bao_root() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["root_token"])' "$KS_DIR/init.json"; }
+
+keystore_fetch() {
+  local url sha file
+  if [ -x "$(bao_bin)" ] && "$(bao_bin)" version 2>/dev/null | grep -q "v$TORHAUS_OPENBAO_VERSION "; then return 0; fi
+  url="$(arch_value TORHAUS_OPENBAO_URL)"; sha="$(arch_value TORHAUS_OPENBAO_SHA256)"
+  [ -n "$sha" ] || die "no pinned OpenBao for $ARCH in install/versions.env"
+  file="$CACHE/downloads/openbao-$TORHAUS_OPENBAO_VERSION-$ARCH.tar.gz"
+  download_verify "$url" "$sha" "$file"
+  local tmp; tmp="$(mktemp -d)"
+  tar -xzf "$file" -C "$tmp" bao
+  install -m 0755 "$tmp/bao" "$(bao_bin)"
+  rm -rf "$tmp"
+  ok "$(bao_bin): $("$(bao_bin)" version | head -1)"
+}
+
+keystore_unit() {
+  if [ "$(conf_get TORHAUS_KEYSTORE)" != true ]; then
+    sysd disable -q --now torhaus-keystore.service >/dev/null 2>&1 || true
+    rm -f "$UNITS/torhaus-keystore.service"
+    return 0
+  fi
+  keystore_fetch
+  install -d -m 0700 "$KS_DIR" "$KS_DIR/data" "$KS_DIR/run"
+  cat > "$KS_DIR/bao.hcl" <<HCL
+# Written by torhaus. Reached only over its Unix socket; no TCP port.
+storage "file" { path = "$KS_DIR/data" }
+listener "unix" {
+  address     = "$KS_DIR/run/bao.sock"
+  socket_mode = "0600"
+}
+disable_mlock = true
+ui            = false
+api_addr      = "http://127.0.0.1"
+log_level     = "warn"
+HCL
+  chmod 0600 "$KS_DIR/bao.hcl"
+  unit_write torhaus-keystore <<UNIT
+[Unit]
+Description=Torhaus keystore: OpenBao, read by the gateways only
+
+[Service]
+ExecStart=$(bao_bin) server -config $KS_DIR/bao.hcl
+ExecStartPost=$HERE/torhaus keystore unseal
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+UNIT
+  sysd daemon-reload
+  sysd enable -q torhaus-keystore.service
+  sysd restart torhaus-keystore.service
+  ok "keystore: $KS_DIR (OpenBao $TORHAUS_OPENBAO_VERSION, Unix socket only)"
+}
+
+# Run by systemd after the server starts: the first time it initialises the
+# store; every time it unseals it, mounts secret/ and renews the gateway's token.
+keystore_unseal() {
+  local i
+  for i in $(seq 1 100); do [ -S "$KS_DIR/run/bao.sock" ] && break; sleep 0.1; done
+  [ -S "$KS_DIR/run/bao.sock" ] || die "the keystore's socket did not appear"
+  if ! bao status -format=json 2>/dev/null | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["initialized"] else 1)'; then
+    umask 077
+    bao operator init -key-shares=1 -key-threshold=1 -format=json > "$KS_DIR/init.json.new"
+    mv "$KS_DIR/init.json.new" "$KS_DIR/init.json"
+  fi
+  local key; key="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["unseal_keys_b64"][0])' "$KS_DIR/init.json")"
+  bao operator unseal "$key" >/dev/null
+  BAO_TOKEN="$(bao_root)" bao secrets list -format=json | grep -q '"secret/"' \
+    || BAO_TOKEN="$(bao_root)" bao secrets enable -path=secret kv-v2 >/dev/null
+  keystore_gateway_token
+}
+
+# The git gateway's own token: it may read the secrets that git.json names and
+# nothing else. Periodic: it lives while the gateway renews it.
+keystore_gateway_token() {
+  [ -s "$CONF/git.json" ] || return 0
+  local names policy
+  names="$(python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+print(" ".join(sorted({r["secret"] for r in d.get("remotes",[]) if r.get("secret")})))' "$CONF/git.json")"
+  policy="# Written by torhaus: what the git gateway may read."
+  local n
+  for n in $names; do policy="$policy
+path \"secret/data/$n\" { capabilities = [\"read\"] }"; done
+  [ -n "$names" ] || policy="$policy
+# no remote names a secret"
+  printf '%s\n' "$policy" | BAO_TOKEN="$(bao_root)" bao policy write torhaus-git - >/dev/null
+  install -d -m 0700 "$GIT_DIR"
+  if [ ! -s "$GIT_DIR/keystore-token" ] || ! BAO_TOKEN="$(cat "$GIT_DIR/keystore-token")" bao token lookup >/dev/null 2>&1; then
+    umask 077
+    BAO_TOKEN="$(bao_root)" bao token create -policy=torhaus-git -period=768h -orphan -display-name=torhaus-git -field=token > "$GIT_DIR/keystore-token.new"
+    mv "$GIT_DIR/keystore-token.new" "$GIT_DIR/keystore-token"
+  fi
+}
+
+cmd_keystore() { # torhaus keystore install | unseal | status
+  case "${1:-}" in
+    install) keystore_unit ;;
+    unseal)  keystore_unseal ;;
+    status)
+      [ -f "$UNITS/torhaus-keystore.service" ] || { say "no keystore (keystore.enabled in torhaus.yaml)"; return 0; }
+      say "  $(sysd is-active torhaus-keystore.service)  torhaus-keystore"
+      BAO_TOKEN="$(bao_root)" bao kv list -format=json secret/ 2>/dev/null | python3 -c 'import json,sys
+for k in json.load(sys.stdin): print("  secret:", k)' || say "  no secrets yet" ;;
+    *) die "keystore install | unseal | status" ;;
+  esac
+}
+
+# torhaus secret put NAME key=value key=@file … — the human puts a login in.
+# The values are never printed; a value from a file stays out of the shell's history.
+cmd_secret() {
+  [ -S "$KS_DIR/run/bao.sock" ] || die "there is no keystore running (keystore.enabled in torhaus.yaml, then: $0 harness install --force)"
+  case "${1:-}" in
+    put)
+      local name="${2:-}"; shift 2 || true
+      [[ "$name" =~ ^[a-z0-9][a-z0-9/_-]*$ ]] || die "secret put NAME key=value… (NAME like github/migace)"
+      [ $# -gt 0 ] || die "secret put $name key=value … — for a GitHub App: app_id=… installation_id=… private_key=@key.pem; for a token: token=@file"
+      BAO_TOKEN="$(bao_root)" bao kv put "secret/$name" "$@" >/dev/null
+      ok "secret/$name: $(printf '%s ' "$@" | sed -E 's/=[^ ]*/=…/g')"
+      keystore_gateway_token
+      sysd restart torhaus-git.service 2>/dev/null || true ;;
+    list) BAO_TOKEN="$(bao_root)" bao kv list secret/ ;;
+    delete) BAO_TOKEN="$(bao_root)" bao kv metadata delete "secret/${2:?secret delete NAME}" && ok "deleted ${2}" ;;
+    *) die "secret put NAME key=value… | list | delete NAME" ;;
+  esac
+}
+
+# The git gateway.
+git_unit() {
+  if [ ! -s "$CONF/git.json" ]; then
+    sysd disable -q --now torhaus-git.service >/dev/null 2>&1 || true
+    rm -f "$UNITS/torhaus-git.service"
+    return 0
+  fi
+  [ -f "$HDIR/state/harness.json" ] || die "the git gateway tells the agent's room; install the harness first"
+  local room args="" after="torhaus-demo-synapse.service"
+  room="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["room_id"])' "$HDIR/state/harness.json")"
+  args=" -matrix-socket $MDIR/synapse/run/main.sock -setup $MDIR/state/setup.json -room $room"
+  if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("review",{}).get("trusted_model") else 1)' "$CONF/git.json"; then
+    args="$args -review-url unix://$TRUSTED_SOCK -review-model $(trusted_conf model)"
+    after="$after torhaus-trusted.service"
+  fi
+  if [ -f "$UNITS/torhaus-keystore.service" ]; then
+    args="$args -keystore unix://$KS_DIR/run/bao.sock -keystore-token $GIT_DIR/keystore-token"
+    after="$after torhaus-keystore.service"
+  fi
+  install -d -m 0700 "$GIT_DIR" "$GIT_DIR/run"
+  unit_write torhaus-git <<UNIT
+[Unit]
+Description=Torhaus git gateway: the sandbox's only way to a repository outside
+After=$after
+
+[Service]
+ExecStart=$BIN/torhaus-git -socket $GIT_DIR/run/git.sock -control $GIT_DIR/control.sock -config $CONF/git.json -dir $GIT_DIR$args
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+UNIT
+  sysd daemon-reload
+  sysd enable -q torhaus-git.service
+  sysd restart torhaus-git.service
+  ok "git gateway: $(python3 -c 'import json,sys;print(", ".join(r["url"] for r in json.load(open(sys.argv[1]))["remotes"]))' "$CONF/git.json")"
+}
+
+# The installation's own account may give the agent tasks: the results of reviews.
+harness_system_account() {
+  [ -f "$HDIR/state/harness.json" ] && [ -f "$MDIR/state/setup.json" ] || return 0
+  python3 - "$HDIR/state/harness.json" "$MDIR/state/setup.json" "$CONF/git.json" <<'PY'
+import json, os, sys
+h, setup, git = sys.argv[1:4]
+d = json.load(open(h))
+# Only an agent with a git gateway hears from the system account.
+if os.path.exists(git):
+    d["system"] = json.load(open(setup))["torhaus"]["user_id"]
+else:
+    d.pop("system", None)
+tmp = h + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(d, f, indent=2)
+os.chmod(tmp, 0o600)
+os.replace(tmp, h)
+PY
+}
+
+# What the agent's sandbox gets besides the model and the room.
+harness_tool_mounts() {
+  local m=""
+  [ -f "$UNITS/torhaus-packages.service" ] && m="$m -v $PKG_DIR/run:/run/torhaus-packages"
+  [ -f "$UNITS/torhaus-git.service" ] && m="$m -v $GIT_DIR/run:/run/torhaus-git"
+  local gb; gb="$(conf_get TORHAUS_AGENT_MEMORY_GB)"
+  [ -n "$gb" ] && [ "$gb" != 0 ] && m="$m --memory=${gb}g"
+  printf '%s' "$m"
+}
+harness_tool_args() {
+  local a=""
+  [ -f "$UNITS/torhaus-packages.service" ] && a="$a -packages-socket /run/torhaus-packages/packages.sock"
+  [ -f "$UNITS/torhaus-git.service" ] && a="$a -git-socket /run/torhaus-git/git.sock"
+  local h; h="$(conf_get TORHAUS_AGENT_TASK_HOURS)"
+  [ -n "$h" ] && a="$a -timeout ${h}h"
+  printf '%s' "$a"
+}
+
+# The admin page shows held pushes and packages when it knows where they are.
+admin_tool_flags() {
+  local u="$UNITS/torhaus-admin.service"
+  [ -f "$u" ] || return 0
+  sed -i -E '/^ExecStart=/s# -(git-control|packages) [^ ]+##g' "$u"
+  [ -f "$UNITS/torhaus-git.service" ] && sed -i "/^ExecStart=/s#\$# -git-control $GIT_DIR/control.sock#" "$u"
+  [ -f "$UNITS/torhaus-packages.service" ] && sed -i "/^ExecStart=/s#\$# -packages $PKG_DIR#" "$u"
+  sysd daemon-reload
+  sysd restart torhaus-admin.service 2>/dev/null || true
+}
+
+# All of it, in order: keystore before the git gateway, both before the sandbox.
+agent_tools() {
+  packages_unit
+  keystore_unit
+  harness_system_account
+  git_unit
+  admin_tool_flags
+}
+
 hermes_settings_file() {
   [ -s "$CONF/hermes.json" ] || { install -d -m 0700 "$CONF"; printf '{}\n' > "$CONF/hermes.json"; chmod 0600 "$CONF/hermes.json"; }
 }
@@ -1843,7 +2156,9 @@ cmd_config() { # torhaus config apply | show
       hermes_settings_file
       sysd daemon-reload
       local u restarted=""
-      for u in torhaus-gateway torhaus-harness-proxy torhaus-research torhaus-harness; do
+      # The git gateway reads its rules at start; the keystore's policy follows the secrets git.json names.
+      [ -S "$KS_DIR/run/bao.sock" ] && keystore_gateway_token
+      for u in torhaus-gateway torhaus-harness-proxy torhaus-git torhaus-research torhaus-harness; do
         [ -f "$UNITS/$u.service" ] || continue
         sysd restart "$u.service" && restarted="$restarted $u"
       done
@@ -1968,6 +2283,9 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
   torhaus agent start NAME       start it again
   torhaus part stop|start UNIT   keep any part stopped, or run it again
   torhaus config apply|show           apply the settings saved on the admin page (torhaus.yaml)
+  torhaus secret put NAME k=v k=@file put a login into the keystore, for a gateway (values never printed)
+  torhaus secret list|delete NAME     the names in the keystore; delete one
+  torhaus keystore status             the keystore and the names of its secrets
   torhaus admin actions [open|login]  whether the admin view's buttons ask for a login (open: showroom only)
   torhaus element install|uninstall|status  a Matrix web client at the door's /element/ (test installations)
   torhaus build                  build the Torhaus services with a pinned Go
@@ -2031,6 +2349,8 @@ case "${1:-}" in
   part)        shift; cmd_part "$@" ;;
   admin)       shift; cmd_admin "$@" ;;
   config)      shift; cmd_config "$@" ;;
+  keystore)    shift; cmd_keystore "$@" ;;
+  secret)      shift; cmd_secret "$@" ;;
   element)     shift; cmd_element "$@" ;;
   constitution) shift; cmd_constitution "$@" ;;
   demo)        shift; cmd_demo "$@" ;;

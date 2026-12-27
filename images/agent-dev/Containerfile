@@ -1,0 +1,33 @@
+# The developer image: the agent image, plus what building and testing
+# software needs. A JDK, PostgreSQL, and a Node recent enough for today's
+# projects (Debian's is 20; many ask for 22 or 24).
+#
+# Built by `torhaus harness install` when torhaus.yaml says agent.image: developer.
+# The Node tarball is downloaded and hash-checked by the installer and handed in
+# as node.tar.xz; nothing here downloads it. The Debian packages come from
+# Debian's signed archive, like the base image's.
+#
+# What is deliberately NOT in here: Docker, kubectl, helm. A container sandbox
+# cannot run containers safely; Kubernetes waits for the microVM.
+
+ARG BASE
+FROM ${BASE}
+
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      openjdk-21-jdk-headless postgresql postgresql-client \
+      build-essential python3-dev xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+# PostgreSQL's server programs (initdb, pg_ctl, postgres) are not on PATH in Debian.
+RUN for f in /usr/lib/postgresql/*/bin/*; do ln -sf "$f" /usr/local/bin/; done \
+ && ln -s /usr/lib/jvm/java-21-openjdk-* /usr/lib/jvm/default-21
+
+COPY node.tar.xz /tmp/node.tar.xz
+RUN mkdir -p /opt/node \
+ && tar -xJf /tmp/node.tar.xz -C /opt/node --strip-components=1 \
+ && rm /tmp/node.tar.xz \
+ && for b in node npm npx corepack; do ln -sf /opt/node/bin/$b /usr/local/bin/$b; done \
+ && node --version && npm --version && java -version 2>&1 | head -1 && pg_ctl --version
+
+ENV JAVA_HOME=/usr/lib/jvm/default-21
+WORKDIR /workspace

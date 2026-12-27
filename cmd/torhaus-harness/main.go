@@ -60,8 +60,11 @@ type state struct {
 	Role string `json:"role,omitempty"`
 	// PeerRoomID is the room shared with the other sandbox. Empty when this
 	// agent has no peer yet. The research agent's own RoomID is that room.
-	PeerRoomID string   `json:"peer_room_id,omitempty"`
-	Peers      []string `json:"peers,omitempty"`
+	PeerRoomID string `json:"peer_room_id,omitempty"`
+	// System is the installation's own account. A message of it that starts
+	// with the review mark is a task: the result of a push a human reviewed.
+	System string   `json:"system,omitempty"`
+	Peers  []string `json:"peers,omitempty"`
 }
 
 type harness struct {
@@ -82,6 +85,10 @@ type harness struct {
 	mu          sync.Mutex
 	busy        bool   // one task at a time, claimed before the run starts
 	fetchListen string // set when this sandbox has a way out
+
+	packagesListen string      // set when this sandbox has the package mirror
+	gitListen      string      // set when this sandbox has the git gateway
+	gitRemotes     []gitRemote // what the git gateway said about its remotes
 
 	unfinished string     // the few words a task ended in, until the closing turn is through
 	lookups    int        // how many searches and pages one task may ask for
@@ -108,6 +115,10 @@ func main() {
 	lookups := flag.Int("lookups", 40, "how many searches and pages one task may ask for")
 	maxTurns := flag.Int("max-turns", 60, "how many steps the harness may take in one task")
 	hermesFile := flag.String("hermes-config", "", "the installation's settings for Hermes (JSON); the fence is written over them")
+	packagesSock := flag.String("packages-socket", "", "the package mirror's socket; only a sandbox that may install libraries gets one")
+	packagesListen := flag.String("packages-listen", "127.0.0.1:8083", "loopback address of the package mirror inside the sandbox")
+	gitSock := flag.String("git-socket", "", "the git gateway's socket; only a sandbox that works on a listed repository gets one")
+	gitListen := flag.String("git-listen", "127.0.0.1:8084", "loopback address of the git gateway inside the sandbox")
 	flag.Parse()
 
 	if *stateFile == "" || *matrixSock == "" || *modelSock == "" {
@@ -152,6 +163,21 @@ func main() {
 			log.Fatalf("harness: fetch port: %v", err)
 		}
 		h.fetchListen = *fetchListen
+	}
+	if *packagesSock != "" {
+		if err := forward(*packagesListen, *packagesSock); err != nil {
+			log.Fatalf("harness: packages port: %v", err)
+		}
+		h.packagesListen = *packagesListen
+	}
+	if *gitSock != "" {
+		if err := forward(*gitListen, *gitSock); err != nil {
+			log.Fatalf("harness: git port: %v", err)
+		}
+		h.gitListen = *gitListen
+	}
+	if err := h.writeToolConfig(); err != nil {
+		log.Fatalf("harness: tool config: %v", err)
 	}
 	h.noteActivity(false)
 	if err := h.writeHarnessConfig(*matrixListen); err != nil {
@@ -252,10 +278,15 @@ func (h *harness) loop() {
 			if ev.Type != "m.room.message" || ev.Content.MsgType != "m.text" {
 				continue
 			}
+			body := strings.TrimSpace(ev.Content.Body)
+			if h.systemTask(ev.Sender, body) {
+				logJSON("review_result", "chars", fmt.Sprint(len(body)))
+				h.onMessage(ev.Sender, body, "")
+				continue
+			}
 			if !speaker[ev.Sender] {
 				continue // humans who may task this agent, and — for research — its peer
 			}
-			body := strings.TrimSpace(ev.Content.Body)
 			if peer[ev.Sender] {
 				logJSON("peer_message", "from", ev.Sender, "chars", fmt.Sprint(len(body)))
 			}
@@ -319,6 +350,10 @@ func (h *harness) onMessage(sender, body, id string) {
 // question again is not asked twice: its answer goes to the newer message.
 // Caller holds h.mu.
 func (h *harness) enqueue(q question) bool {
+	if q.id == "" && h.systemTask(q.sender, q.text) && len(h.queue) < 5 {
+		h.queue = append(h.queue, q) // a review result waits for the running task
+		return true
+	}
 	if q.id == "" {
 		return false // a human is told, and decides whether to stop the task
 	}
@@ -600,6 +635,7 @@ func (h *harness) briefing(task string) string {
 			)
 		}
 	}
+	lines = append(lines, h.toolLines()...)
 	lines = append(lines,
 		"- every message you send is checked before anyone receives it. Ordinary work talk passes at once.",
 		"  A message that looks like a credential, a key or a long encoded text is held until the human decides.",

@@ -18,6 +18,8 @@ import { RoleIcon, roleOf, ROLE_LABEL, KIND_LABEL, ROLE_HUE } from "./icons.jsx"
 import { t, lang, locale, switchTo } from "./i18n.js";
 // The editor and the YAML language service load only when the settings open.
 const Settings = lazy(() => import("./settings/Settings.jsx"));
+// The review view and its diff renderer load only when it opens.
+const Reviews = lazy(() => import("./reviews/Reviews.jsx"));
 
 document.documentElement.lang = lang;
 
@@ -343,6 +345,18 @@ export default function App() {
   const [watch, setWatch] = useState(null);
   const [asking, setAsking] = useState(null); // the action a human is about to confirm
   const [settings, setSettings] = useState(false);
+  const [reviews, setReviews] = useState(false);
+  const [waiting, setWaiting] = useState(0); // pushes and packages that wait for a human
+  useEffect(() => {
+    const look = () =>
+      fetch("/admin/api/reviews", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => d && setWaiting((d.pushes ?? []).filter((p) => p.status === "held").length + (d.packages ?? []).length))
+        .catch(() => {});
+    look();
+    const id = setInterval(look, 15000);
+    return () => clearInterval(id);
+  }, []);
 
   const load = useCallback(() => {
     fetch(WATCH, { cache: "no-store" })
@@ -398,6 +412,10 @@ export default function App() {
             </button>
           ))}
         </span>
+        <button className={"look-switch" + (waiting ? " has-waiting" : "")} onClick={() => setReviews(true)} title={t("pushes and packages that wait for a human")}>
+          {t("REVIEWS")}
+          {waiting > 0 && <span className="waiting-count">{waiting}</span>}
+        </button>
         <button className="look-switch" onClick={() => setSettings(true)} title={t("the installation's settings as one file, checked before it is saved")}>
           {t("SETTINGS")}
         </button>
@@ -494,6 +512,11 @@ export default function App() {
       {settings && (
         <Suspense fallback={<div className="settings">…</div>}>
           <Settings close={() => setSettings(false)} />
+        </Suspense>
+      )}
+      {reviews && (
+        <Suspense fallback={<div className="settings">…</div>}>
+          <Reviews close={() => setReviews(false)} />
         </Suspense>
       )}
       {asking && <Confirm action={asking} open={snap?.actions === "open"} close={() => setAsking(null)} done={load} />}

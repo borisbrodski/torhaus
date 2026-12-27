@@ -190,3 +190,26 @@ func TestDriftIsShown(t *testing.T) {
 		t.Fatalf("drift = %v", out["drift"])
 	}
 }
+
+func TestTheGitSectionIsWrittenToGitJSONAndRemovedWithIt(t *testing.T) {
+	s, mux, _ := newSettings(t)
+	text := "git:\n  remotes:\n    - name: proj\n      url: https://github.com/example/proj.git\n      fetch: true\n      push:\n        branches: [candidate]\n        hold: always\n"
+	code, out := call(t, mux, "POST", "/admin/api/config/save", map[string]any{"text": text, "user": "boris", "password": "right"})
+	if code != 200 {
+		t.Fatal(code, out)
+	}
+	b, err := os.ReadFile(filepath.Join(s.conf, "git.json"))
+	if err != nil || !strings.Contains(string(b), `"branches": [`) {
+		t.Fatalf("git.json: %v %s", err, b)
+	}
+	if next, _ := out["next"].(map[string]any); next["git"] != true {
+		t.Errorf("the change of git.json is not reported: %v", out["next"])
+	}
+	code, _ = call(t, mux, "POST", "/admin/api/config/save", map[string]any{"text": "model:\n  temperature: 0.3\n", "user": "boris", "password": "right"})
+	if code != 200 {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(filepath.Join(s.conf, "git.json")); err == nil {
+		t.Error("git.json is still there without a git section")
+	}
+}

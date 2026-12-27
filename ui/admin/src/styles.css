@@ -344,3 +344,50 @@ h2.second { margin-top: 1.6rem; }
   border: 1px solid var(--line); border-radius: 8px; padding: .4rem .8rem; cursor: pointer; }
 .settings-head button:hover, .settings-side button:hover { border-color: var(--blue-400); }
 .settings-head button.act-start { background: rgba(74,222,128,.12); border-color: rgba(74,222,128,.5); color: var(--ok); font-weight: 600; }
+
+/* Reviews: held pushes and packages */
+.look-switch.has-waiting { border-color: var(--warn); color: var(--warn); }
+.waiting-count { display: inline-block; margin-left: .4rem; min-width: 1.2rem; padding: 0 .35rem; border-radius: 999px; background: var(--warn); color: var(--navy-950); font-weight: 700; font-size: .72rem; text-align: center; }
+.reviews-body { flex: 1; overflow: auto; padding: 1rem 1.4rem 2rem; }
+.reviews-body section { margin-bottom: 1.6rem; }
+.reviews-body h3 { margin: 0 0 .6rem; font-size: 1rem; }
+.reviews-body h4 { margin: 1rem 0 .4rem; font-size: .85rem; color: var(--muted); font-weight: 600; }
+.reviews-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.reviews-table th { text-align: left; color: var(--muted); font-weight: 500; font-size: .75rem; border-bottom: 1px solid var(--line); padding: .35rem .5rem; }
+.reviews-table td { border-bottom: 1px solid var(--line); padding: .45rem .5rem; vertical-align: top; }
+.reviews-table code, .push-view code { font-family: var(--mono); font-size: .8rem; }
+.reviews button { font: inherit; font-size: .8rem; background: var(--navy-800); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: .3rem .7rem; cursor: pointer; }
+.reviews button:hover { border-color: var(--blue-400); }
+.reviews button.act-start { background: rgba(74,222,128,.12); border-color: rgba(74,222,128,.5); color: var(--ok); font-weight: 600; }
+.reviews button.act-stop { background: rgba(248,113,113,.12); border-color: rgba(248,113,113,.55); color: var(--bad); font-weight: 600; }
+.push-state { font-family: var(--mono); font-size: .75rem; padding: .1rem .45rem; border-radius: 6px; border: 1px solid var(--line); }
+.push-state.st-held { color: var(--warn); border-color: var(--warn); }
+.push-state.st-reviewing { color: var(--blue-400); }
+.push-state.st-pushed { color: var(--ok); }
+.push-state.st-refused, .push-state.st-failed { color: var(--bad); }
+.push-state.st-approved { color: var(--ok); border-style: dashed; }
+.ok { color: var(--ok); }
+.sev-high { color: var(--bad); }
+.sev-medium { color: var(--warn); }
+.sev-low { color: var(--muted); }
+.push-head { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; margin-bottom: .8rem; }
+.push-head h3 { margin: 0; }
+.push-actions { margin-left: auto; display: flex; gap: .5rem; }
+.push-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.4rem; }
+.push-commits, .push-comments { list-style: none; margin: 0; padding: 0; font-size: .85rem; }
+.push-commits li { padding: .25rem 0; }
+.push-comments li { border-left: 3px solid var(--line); padding: .35rem .7rem; margin-bottom: .5rem; background: var(--navy-900, rgba(255,255,255,.02)); color: var(--ink); }
+.push-comments li.sev-high { border-left-color: var(--bad); }
+.push-comments li.sev-medium { border-left-color: var(--warn); }
+.push-comments li.sev-human { border-left-color: var(--blue-400); }
+.push-comments li b { margin-right: .5rem; }
+.push-comments li code { margin-left: .5rem; color: var(--muted); }
+.push-comments li div { margin-top: .2rem; }
+.sev-tag { font-family: var(--mono); font-size: .7rem; margin-left: .2rem; text-transform: uppercase; }
+.muted.small { font-size: .75rem; }
+.push-diff-head { display: flex; align-items: center; gap: 1rem; margin-top: 1rem; }
+.push-diff-head label { font-size: .8rem; color: var(--muted); }
+.push-diff { margin-top: .4rem; font-size: .8rem; }
+.push-diff .d2h-wrapper { color-scheme: dark; }
+.review-confirm { width: min(32rem, 94vw); }
+.review-confirm textarea { display: block; width: 100%; margin-top: .25rem; background: var(--navy-950); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: .5rem; font: inherit; font-size: .85rem; }
