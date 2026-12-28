@@ -85,6 +85,9 @@ func TestGitGatewayRemotesBecomeInsteadOfAndBriefing(t *testing.T) {
 	if !strings.Contains(string(gc), want) {
 		t.Errorf(".gitconfig lacks the redirect:\n%s", gc)
 	}
+	if !strings.Contains(string(gc), "forkPoint = false") {
+		t.Errorf(".gitconfig lets a rebase drop the agent's commits:\n%s", gc)
+	}
 	b := h.briefing("x")
 	for _, s := range []string{"git gateway", "https://github.com/example/proj.git", "candidate", "vault/findings/**", "held for a human"} {
 		if !strings.Contains(b, s) {

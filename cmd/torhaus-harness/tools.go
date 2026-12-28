@@ -94,7 +94,11 @@ func (h *harness) refreshTools() {
 		for _, r := range rs {
 			fmt.Fprintf(&b, "[url \"http://%s/%s.git\"]\n\tinsteadOf = %s\n", h.gitListen, r.Name, r.URL)
 		}
-		b.WriteString("[pull]\n\trebase = true\n[init]\n\tdefaultBranch = main\n")
+		// forkPoint off: when the gateway stops offering a waiting push because
+		// the upstream moved on, a rebase must replay the agent's own commits
+		// and not drop them as "rewritten upstream". git pull --rebase ignores
+		// this setting, so the gateway's advice is git fetch, then git rebase.
+		b.WriteString("[pull]\n\trebase = true\n[rebase]\n\tforkPoint = false\n[init]\n\tdefaultBranch = main\n")
 		if err := writeFile(filepath.Join(h.home, ".gitconfig"), b.String(), 0o644); err != nil {
 			logJSON("gitconfig_failed", "error", err.Error())
 			return
@@ -251,7 +255,7 @@ func (h *harness) toolLines() []string {
 					"on_comments": "a push goes out unless the reviewing model has concerns; then it is held for a human",
 					"never":       "a push goes out after the checks",
 				}[r.Push.Hold]
-				lines = append(lines, fmt.Sprintf("  %s: clone and pull; push only to %s, only changes to %s; no force push, no merge commits (pull --rebase), no secrets. %s.",
+				lines = append(lines, fmt.Sprintf("  %s: clone and pull; push only to %s, only changes to %s; no force push, no merge commits (git fetch, then git rebase origin/<branch>; not git pull --rebase, which can drop your commits that wait for review), no secrets. %s.",
 					r.URL, strings.Join(r.Push.Branches, ", "), paths, hold))
 			}
 		}

@@ -608,3 +608,58 @@ type emptyKeystore struct{}
 func (emptyKeystore) token(name string) (string, error) {
 	return "", errors.New("the keystore has no secret " + name + " yet")
 }
+
+// Seen 2026-12-28 on t1: a push waited for review while the coder pushed 25
+// commits upstream. The gateway kept offering the held tip, so the sandbox's
+// pull said "up to date", and its next push was refused for being behind an
+// upstream it could not see. Once the upstream has moved past a waiting push,
+// the sandbox sees the upstream; the waiting push stays for the human.
+func TestAWaitingPushDoesNotHideANewUpstream(t *testing.T) {
+	w := newWorld(t, findingsRules(), nil)
+	w.commit("vault/findings/e.md", "e\n", "e")
+	if out, err := w.push("candidate"); err != nil {
+		t.Fatal(out)
+	}
+	w.g.step()
+	other := filepath.Join(t.TempDir(), "other")
+	run(t, "/", "git", "clone", "--quiet", "--branch", "candidate", w.upstream, other)
+	write(t, filepath.Join(other, "core", "newer.ts"), "z\n")
+	run(t, other, "git", "add", ".")
+	run(t, other, "git", "commit", "--quiet", "-m", "coder's newer work")
+	run(t, other, "git", "push", "--quiet", "origin", "candidate")
+	w.g.syncMu.Lock()
+	w.g.synced = map[string]time.Time{}
+	w.g.syncMu.Unlock()
+
+	// As the gateway advises: git pull --rebase would drop "e" as rewritten
+	// upstream, because origin/candidate once pointed at it.
+	run(t, w.clone, "git", "fetch", "--quiet")
+	run(t, w.clone, "git", "rebase", "--quiet", "origin/candidate")
+	if out := run(t, w.clone, "git", "log", "--format=%s"); !strings.Contains(out, "coder's newer work") || !strings.Contains(out, "e\n") {
+		t.Fatalf("after the pull the sandbox should have the upstream and its own commit:\n%s", out)
+	}
+	if out, err := w.push("candidate"); err != nil {
+		t.Fatalf("the rebased work could not be pushed: %v\n%s", err, out)
+	}
+	all, _ := w.g.pushes.list()
+	if len(all) != 2 || all[1].Status != "superseded" {
+		t.Fatalf("records: %+v", all)
+	}
+}
+
+// While the upstream has not moved, the sandbox still sees its waiting work.
+func TestAWaitingPushIsOfferedWhileTheUpstreamStands(t *testing.T) {
+	w := newWorld(t, findingsRules(), nil)
+	w.commit("vault/findings/f.md", "f\n", "f")
+	if out, err := w.push("candidate"); err != nil {
+		t.Fatal(out)
+	}
+	if err := w.g.sync(&w.g.conf.Remotes[0], true); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := w.g.pushes.list()
+	head := strings.TrimSpace(run(t, w.g.repoDir("proj"), "git", "rev-parse", "refs/heads/candidate"))
+	if head != all[0].Tip {
+		t.Fatalf("head %s, waiting tip %s", head, all[0].Tip)
+	}
+}

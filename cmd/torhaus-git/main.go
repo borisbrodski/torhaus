@@ -183,8 +183,22 @@ func (g *gateway) prepare(r *remote) error {
 	return g.sync(r, true)
 }
 
+// offersWaiting says whether the sandbox goes on seeing its waiting push on a
+// branch instead of the upstream: only while that push still builds on the
+// upstream. Once the upstream moved past it, a pull must show the new commits,
+// or the sandbox could never rebase. The waiting push stays for the human; the
+// gateway never collects garbage (gc.auto 0), so its commits stay readable.
+func (g *gateway) offersWaiting(dir, remote, branch, upstream string) bool {
+	p := g.pushes.openOn(remote, branch)
+	if p == nil {
+		return false
+	}
+	_, err := git(dir, "merge-base", "--is-ancestor", upstream, p.Tip)
+	return err == nil
+}
+
 // sync brings the upstream's branches into refs/upstream/*, and into
-// refs/heads/* wherever no push of the sandbox waits on that branch.
+// refs/heads/* wherever no push of the sandbox waits on that branch on top of them.
 func (g *gateway) sync(r *remote, force bool) error {
 	g.syncMu.Lock()
 	defer g.syncMu.Unlock()
@@ -221,7 +235,7 @@ func (g *gateway) sync(r *remote, force bool) error {
 		}
 	}
 	for b, sha := range upstream {
-		if local[b] != sha && g.pushes.openOn(r.Name, b) == nil {
+		if local[b] != sha && !g.offersWaiting(dir, r.Name, b, sha) {
 			if _, err := git(dir, "update-ref", "refs/heads/"+b, sha); err != nil {
 				return err
 			}
@@ -544,7 +558,7 @@ func (g *gateway) send(id int) {
 		status = "failed"
 		if strings.Contains(msg, "rejected") || strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "fetch first") {
 			status = "outdated"
-			msg = "the branch moved upstream meanwhile; pull with --rebase and push again"
+			msg = "the branch moved upstream meanwhile; run 'git fetch' and 'git rebase origin/" + p.Branch + "', then push again"
 		}
 	}
 	q, _ := g.pushes.update(id, func(p *push) error { p.Status, p.Error = status, msg; return nil })
@@ -587,7 +601,7 @@ func (g *gateway) tell(p *push) {
 	case "refused":
 		fmt.Fprintf(&b, "🔁 Push #%d to %s %s was refused by %s and is not upstream. Your branch in the gateway is back at the upstream state; your commits are still in your clone.", p.ID, p.Remote, p.Branch, p.DecidedBy)
 	case "outdated":
-		fmt.Fprintf(&b, "🔁 Push #%d to %s %s was approved, but the branch moved upstream meanwhile. Run 'git pull --rebase' and push again.", p.ID, p.Remote, p.Branch)
+		fmt.Fprintf(&b, "🔁 Push #%d to %s %s was approved, but the branch moved upstream meanwhile. Run 'git fetch' and 'git rebase origin/%s', then push again.", p.ID, p.Remote, p.Branch, p.Branch)
 	case "failed":
 		fmt.Fprintf(&b, "🔁 Push #%d to %s %s was approved, but sending it failed: %s", p.ID, p.Remote, p.Branch, p.Error)
 	default:

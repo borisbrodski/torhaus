@@ -201,13 +201,13 @@ func checkPush(dir string, r *remote, ups []update) []problem {
 		if !rules.Force {
 			if u.Old != zero {
 				if _, err := git(dir, "merge-base", "--is-ancestor", u.Old, u.New); err != nil {
-					ps = append(ps, problem(fmt.Sprintf("branch %s: the push rewrites history. Force pushes are refused; pull with --rebase and push again.", branch)))
+					ps = append(ps, problem(fmt.Sprintf("branch %s: the push rewrites history. Force pushes are refused; run 'git fetch' and 'git rebase origin/%s', then push again.", branch, branch)))
 					continue
 				}
 			}
 			if hasUpstream {
 				if _, err := git(dir, "merge-base", "--is-ancestor", upstream, u.New); err != nil {
-					ps = append(ps, problem(fmt.Sprintf("branch %s has new commits upstream. Run 'git pull --rebase' and push again.", branch)))
+					ps = append(ps, problem(fmt.Sprintf("branch %s has new commits upstream. Run 'git fetch' and 'git rebase origin/%s', then push again.", branch, branch)))
 					continue
 				}
 			}
@@ -238,7 +238,7 @@ func checkCommits(dir string, rules *pushRules, branch, tip string) []problem {
 		sha := c[0]
 		short := sha[:10]
 		if len(c) > 2 && !rules.Merges {
-			ps = append(ps, problem(fmt.Sprintf("commit %s is a merge. The history must stay a line: use 'git pull --rebase'.", short)))
+			ps = append(ps, problem(fmt.Sprintf("commit %s is a merge. The history must stay a line: use 'git fetch' and 'git rebase', not a merge.", short)))
 			continue
 		}
 		raw, err := git(dir, "diff-tree", "-r", "--root", "--no-commit-id", "--raw", "-z", "--no-renames", sha)
