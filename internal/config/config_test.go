@@ -292,3 +292,21 @@ func TestPreserveThinkingAndParallelToolCallsReachTheGateway(t *testing.T) {
 		t.Fatalf("%v", env)
 	}
 }
+
+// Hermes compresses its conversation at 75% of the context the model list
+// names, whatever its own threshold says, for every model under 512k. The
+// installation sets how much of the model's context the sandbox may fill.
+func TestTheContextTheSandboxMayFillReachesTheGateway(t *testing.T) {
+	c, problems := Check([]byte("model:\n  context_length: 88000\n"))
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	if env := c.Env(); env["TORHAUS_MODEL_CONTEXT_LENGTH"] != "88000" {
+		t.Fatalf("%v", env)
+	}
+	for _, bad := range []string{"0", "-5", "1000", "\"big\""} {
+		if _, problems := Check([]byte("model:\n  context_length: " + bad + "\n")); len(problems) == 0 {
+			t.Errorf("context_length %s was taken", bad)
+		}
+	}
+}
