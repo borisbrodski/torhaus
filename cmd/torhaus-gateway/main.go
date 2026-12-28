@@ -24,6 +24,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -36,6 +37,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -58,6 +60,14 @@ type gateway struct {
 	maxAnswer        int    // the longest answer in tokens; 0 sets no limit
 	caller           string // which sandbox this socket belongs to; set by the gateway, never by the caller
 	loopLimit        int    // ends a run whose last this-many steps made the same tool calls; 0 never
+	// the model's context in tokens, for /v1/models; 0 asks the upstream
+	contextLength int
+	known         *lengthCache // what the upstream said, shared by every socket's copy
+}
+
+type lengthCache struct {
+	mu sync.Mutex
+	n  int
 }
 
 var calls atomic.Uint64
@@ -80,6 +90,7 @@ func main() {
 	parallel := flag.String("parallel-tool-calls", "", "true or false: pin whether one answer may make several tool calls; empty leaves it to the caller")
 	thinkMost := flag.Int("thinking-budget", 0, "most tokens the model may think before one answer; 0 leaves it open")
 	maxAnswer := flag.Int("max-answer", 8192, "longest answer in tokens, whatever the caller asks for; 0 sets no limit")
+	ctxLen := flag.Int("context-length", 0, "the model's context in tokens, told to the sandbox in /v1/models; 0 asks the upstream")
 	loopLimit := flag.Int("loop-limit", 12, "end a run whose last N steps all made the same tool calls; 0 never")
 	record := flag.String("record", "", "directory for the last request and the usage of each caller, for the humans' view")
 	flag.Parse()
@@ -101,6 +112,8 @@ func main() {
 		maxAnswer:        *maxAnswer,
 		thinkMost:        *thinkMost,
 		loopLimit:        *loopLimit,
+		contextLength:    *ctxLen,
+		known:            &lengthCache{},
 		hc: &http.Client{
 			Timeout: *timeout,
 			// The streaming answer must arrive as it is produced, so no
@@ -194,13 +207,14 @@ func (g *gateway) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && (r.URL.Path == "/v1/models" || r.URL.Path == "/models"):
 		// Answered here, not forwarded: what else this machine runs is none of
 		// the sandbox's business.
+		// Only the length of the one model goes along: Hermes compresses the
+		// conversation by it, and guesses far too long without it.
+		m := map[string]any{"id": g.model, "object": "model", "owned_by": "torhaus"}
+		if n := g.contextLen(); n > 0 {
+			m["max_model_len"] = n
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"object": "list",
-			"data": []map[string]any{{
-				"id": g.model, "object": "model", "owned_by": "torhaus",
-			}},
-		})
+		json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": []map[string]any{m}})
 		logJSON("model_list", "n", fmt.Sprint(n), "answered_with", g.model)
 	case r.Method == "POST" && (strings.HasSuffix(r.URL.Path, "/chat/completions") || strings.HasSuffix(r.URL.Path, "/completions")):
 		g.completion(w, r, n, start)
@@ -476,3 +490,51 @@ func logJSON(event string, kv ...string) {
 }
 
 var logOut io.Writer = os.Stdout
+
+// contextLen is the model's context in tokens: the -context-length flag, or
+// max_model_len of this model in the upstream's /v1/models, asked once and
+// kept. 0 when neither is known; then nothing is said rather than a guess.
+func (g *gateway) contextLen() int {
+	if g.contextLength > 0 {
+		return g.contextLength
+	}
+	if g.known != nil {
+		g.known.mu.Lock()
+		defer g.known.mu.Unlock()
+		if g.known.n > 0 {
+			return g.known.n
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", g.upstream+"/models", nil)
+	if err != nil {
+		return 0
+	}
+	if g.auth != "" {
+		req.Header.Set("Authorization", g.auth)
+	}
+	resp, err := g.hc.Do(req)
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+	var list struct {
+		Data []struct {
+			ID          string `json:"id"`
+			MaxModelLen int    `json:"max_model_len"`
+		} `json:"data"`
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&list) != nil {
+		return 0
+	}
+	for _, m := range list.Data {
+		if m.ID == g.model && m.MaxModelLen > 0 {
+			if g.known != nil {
+				g.known.n = m.MaxModelLen
+			}
+			return m.MaxModelLen
+		}
+	}
+	return 0
+}
