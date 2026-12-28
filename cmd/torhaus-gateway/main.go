@@ -41,20 +41,23 @@ import (
 )
 
 type gateway struct {
-	upstream  string       // e.g. http://127.0.0.1:27010/v1
-	model     string       // the one model this installation serves
-	auth      string       // Authorization for the upstream, or ""
-	hc        *http.Client // to the upstream
-	maxBody   int64
-	rec       *recorder // what went to the model, for the humans' view; nil keeps none
-	thinking  string    // "off" or "on" pins whether the model thinks first; "" leaves it to the caller
-	temp      float64   // pins the temperature when it is not negative
-	topK      int       // pins top_k when above 0
-	topP      float64   // pins top_p when above 0
-	thinkMost int       // the most tokens one step may think; 0 leaves it open
-	maxAnswer int       // the longest answer in tokens; 0 sets no limit
-	caller    string    // which sandbox this socket belongs to; set by the gateway, never by the caller
-	loopLimit int       // ends a run whose last this-many steps made the same tool calls; 0 never
+	upstream string       // e.g. http://127.0.0.1:27010/v1
+	model    string       // the one model this installation serves
+	auth     string       // Authorization for the upstream, or ""
+	hc       *http.Client // to the upstream
+	maxBody  int64
+	rec      *recorder // what went to the model, for the humans' view; nil keeps none
+	thinking string    // "off" or "on" pins whether the model thinks first; "" leaves it to the caller
+	temp     float64   // pins the temperature when it is not negative
+	topK     int       // pins top_k when above 0
+	topP     float64   // pins top_p when above 0
+	// keeps the thinking of earlier steps in the prompt (chat_template_kwargs.preserve_thinking)
+	preserveThinking bool
+	parallelTools    string // "true" or "false" pins parallel_tool_calls; "" leaves it to the caller
+	thinkMost        int    // the most tokens one step may think; 0 leaves it open
+	maxAnswer        int    // the longest answer in tokens; 0 sets no limit
+	caller           string // which sandbox this socket belongs to; set by the gateway, never by the caller
+	loopLimit        int    // ends a run whose last this-many steps made the same tool calls; 0 never
 }
 
 var calls atomic.Uint64
@@ -73,6 +76,8 @@ func main() {
 	temp := flag.Float64("temperature", -1, "pin the temperature; negative leaves it to the caller")
 	topK := flag.Int("top-k", 0, "pin top_k; 0 leaves it to the caller")
 	topP := flag.Float64("top-p", 0, "pin top_p; 0 leaves it to the caller")
+	preserve := flag.Bool("preserve-thinking", false, "keep the thinking of earlier steps in the prompt (chat_template_kwargs.preserve_thinking)")
+	parallel := flag.String("parallel-tool-calls", "", "true or false: pin whether one answer may make several tool calls; empty leaves it to the caller")
 	thinkMost := flag.Int("thinking-budget", 0, "most tokens the model may think before one answer; 0 leaves it open")
 	maxAnswer := flag.Int("max-answer", 8192, "longest answer in tokens, whatever the caller asks for; 0 sets no limit")
 	loopLimit := flag.Int("loop-limit", 12, "end a run whose last N steps all made the same tool calls; 0 never")
@@ -84,16 +89,18 @@ func main() {
 		os.Exit(2)
 	}
 	g := &gateway{
-		upstream:  strings.TrimRight(*upstream, "/"),
-		model:     *model,
-		maxBody:   *maxBody,
-		thinking:  *thinking,
-		temp:      *temp,
-		topK:      *topK,
-		topP:      *topP,
-		maxAnswer: *maxAnswer,
-		thinkMost: *thinkMost,
-		loopLimit: *loopLimit,
+		upstream:         strings.TrimRight(*upstream, "/"),
+		model:            *model,
+		maxBody:          *maxBody,
+		thinking:         *thinking,
+		temp:             *temp,
+		topK:             *topK,
+		topP:             *topP,
+		preserveThinking: *preserve,
+		parallelTools:    *parallel,
+		maxAnswer:        *maxAnswer,
+		thinkMost:        *thinkMost,
+		loopLimit:        *loopLimit,
 		hc: &http.Client{
 			Timeout: *timeout,
 			// The streaming answer must arrive as it is produced, so no
@@ -358,6 +365,17 @@ func (g *gateway) pin(body map[string]any) {
 	}
 	if g.temp >= 0 {
 		body["temperature"] = g.temp
+	}
+	if g.preserveThinking {
+		kw, _ := body["chat_template_kwargs"].(map[string]any)
+		if kw == nil {
+			kw = map[string]any{}
+		}
+		kw["preserve_thinking"] = true
+		body["chat_template_kwargs"] = kw
+	}
+	if g.parallelTools == "true" || g.parallelTools == "false" {
+		body["parallel_tool_calls"] = g.parallelTools == "true"
 	}
 	if g.topK > 0 {
 		body["top_k"] = g.topK

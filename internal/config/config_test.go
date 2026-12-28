@@ -281,3 +281,14 @@ func TestTopKAndTopPReachTheGateway(t *testing.T) {
 		}
 	}
 }
+
+func TestPreserveThinkingAndParallelToolCallsReachTheGateway(t *testing.T) {
+	c, problems := Check([]byte("model:\n  preserve_thinking: true\n  parallel_tool_calls: false\n"))
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	env := c.Env()
+	if env["TORHAUS_MODEL_PRESERVE_THINKING"] != "true" || env["TORHAUS_MODEL_PARALLEL_TOOL_CALLS"] != "false" {
+		t.Fatalf("%v", env)
+	}
+}

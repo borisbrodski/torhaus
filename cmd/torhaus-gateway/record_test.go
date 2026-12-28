@@ -112,3 +112,21 @@ func TestThinkingMayBeLimited(t *testing.T) {
 		t.Errorf("no thinking needs no budget: %v", body)
 	}
 }
+
+// From the Greentech agents, which run Qwen well on the same server: the
+// thinking of earlier steps stays in the prompt, and one tool call per answer.
+// Without them the tester's thinking went empty after two answers, and each
+// answer repeated the same two calls.
+func TestThinkingIsKeptAndToolCallsComeOneByOne(t *testing.T) {
+	body := map[string]any{"parallel_tool_calls": true}
+	(&gateway{thinking: "on", temp: -1, preserveThinking: true, parallelTools: "false"}).pin(body)
+	kw := body["chat_template_kwargs"].(map[string]any)
+	if kw["preserve_thinking"] != true || kw["enable_thinking"] != true || body["parallel_tool_calls"] != false {
+		t.Fatalf("%+v", body)
+	}
+	left := map[string]any{"parallel_tool_calls": true}
+	(&gateway{temp: -1}).pin(left)
+	if len(left) != 1 || left["parallel_tool_calls"] != true {
+		t.Fatalf("unpinned values were changed: %+v", left)
+	}
+}

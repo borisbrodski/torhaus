@@ -72,6 +72,18 @@
           "x-env": "TORHAUS_MODEL_TOP_P",
           "x-applies": "apply"
         },
+        "preserve_thinking": {
+          "description": "Keep the thinking of earlier steps in the prompt. Qwen agents on long tasks: true; without it their thinking can go empty after a few steps.",
+          "type": "boolean",
+          "x-env": "TORHAUS_MODEL_PRESERVE_THINKING",
+          "x-applies": "apply"
+        },
+        "parallel_tool_calls": {
+          "description": "Whether one answer may make several tool calls. false makes the model take one step at a time, which avoids repeated calls. Empty: the caller's choice.",
+          "type": "boolean",
+          "x-env": "TORHAUS_MODEL_PARALLEL_TOOL_CALLS",
+          "x-applies": "apply"
+        },
         "max_answer": {
           "description": "The longest answer, in tokens, the gateway lets through in one call.",
           "type": "integer",
