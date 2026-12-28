@@ -84,3 +84,15 @@ func index(s []string, v string) int {
 	}
 	return -1
 }
+
+// Regression, 2026-12-28 on t1: "hermes chat -Q" printed one "⟳ compacting
+// context…" line per compression on stdout; a stopped run posted 80 of them.
+func TestHermesStatusLinesStayOutOfTheRoom(t *testing.T) {
+	f := &fakeProxy{}
+	h := harnessWith(t, f, `printf '⟳ compacting context…\n  ⟳ compacting context…\nThe report.\n'`, 5*time.Second)
+	h.maxTurns = 10
+	h.run("@boris:t", "task")
+	if got := f.all(); strings.Contains(got, "compacting") || !strings.Contains(got, "The report.") {
+		t.Fatalf("said: %q", got)
+	}
+}

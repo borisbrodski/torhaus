@@ -445,6 +445,20 @@ func (h *harness) forgetConversation() { _ = os.Remove(h.conversationFile()) }
 
 var sessionLine = regexp.MustCompile(`(?m)^session_id: ([A-Za-z0-9_.-]{1,80})\s*$`)
 
+// withoutStatus drops the status lines "hermes chat -Q" still prints on stdout
+// (one per context compression), so the room gets the answer only.
+func withoutStatus(s string) string {
+	lines := strings.Split(s, "\n")
+	kept := lines[:0]
+	for _, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), "⟳ ") {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	return strings.Join(kept, "\n")
+}
+
 // sessionID is the id "hermes chat -Q" prints on stderr when it ends.
 func sessionID(stderr string) string {
 	m := sessionLine.FindAllStringSubmatch(stderr, -1)
@@ -567,7 +581,7 @@ func (h *harness) run(sender, task string) {
 		h.run(sender, task)
 		return
 	}
-	text := strings.TrimSpace(out.String())
+	text := strings.TrimSpace(withoutStatus(out.String()))
 	logJSON("task_finished", "from", sender, "seconds", fmt.Sprint(int(time.Since(start).Seconds())),
 		"stdout_chars", fmt.Sprint(len(text)), "error", errString(err))
 	h.mu.Lock()
