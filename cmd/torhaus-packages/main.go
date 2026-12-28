@@ -10,6 +10,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -184,7 +185,7 @@ func (m *mirror) heldAnswer(w http.ResponseWriter, eco, name, version string, pu
 	switch m.decision(eco, name, version) {
 	case "refuse":
 		m.rec.log("package_refused", "ecosystem", eco, "name", name, "version", version, "why", "refused by a human")
-		http.Error(w, fmt.Sprintf("%s %s@%s was refused by a human. Use an older version.", eco, name, version), http.StatusForbidden)
+		refuse(w, eco, fmt.Sprintf("%s %s@%s was refused by a human. Use an older version.", eco, name, version))
 		return
 	}
 	age := ageDays(m.now(), published)
@@ -192,8 +193,20 @@ func (m *mirror) heldAnswer(w http.ResponseWriter, eco, name, version string, pu
 		log.Printf("hold: %v", err)
 	}
 	m.rec.log("package_held", "ecosystem", eco, "name", name, "version", version, "age_days", fmt.Sprint(age))
-	http.Error(w, fmt.Sprintf("%s %s@%s is %d days old, newer than the cooldown of %d days. It is held until a human allows it on the admin page. Use an older version, or ask in your room and try again later.",
-		eco, name, version, age, int(m.cooldown.Hours()/24)), http.StatusForbidden)
+	refuse(w, eco, fmt.Sprintf("%s %s@%s is %d days old, newer than the cooldown of %d days. It is held until a human allows it on the admin page. Use an older version, or ask in your room and try again later.",
+		eco, name, version, age, int(m.cooldown.Hours()/24)))
+}
+
+// refuse answers 403 with the reason where the client shows it: npm prints
+// the "error" field of a JSON body and ignores plain text.
+func refuse(w http.ResponseWriter, eco, why string) {
+	if eco == "npm" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": why})
+		return
+	}
+	http.Error(w, why, http.StatusForbidden)
 }
 
 func ageDays(now, t time.Time) int {

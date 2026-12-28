@@ -359,3 +359,19 @@ func TestTheMirrorNamesItself(t *testing.T) {
 		t.Errorf("User-Agent %q", ua)
 	}
 }
+
+// Regression, 2026-12-28 on t1: npm shows the body of a 403 only when it is
+// JSON with an "error" field. The tester saw npm's generic "forbidden by your
+// security policy" and not that the version was held by the cooldown.
+func TestNpmIsToldWhyAPackageIsHeld(t *testing.T) {
+	m, _, _ := newTestMirror(t)
+	rr := httptest.NewRecorder()
+	m.ServeHTTP(rr, httptest.NewRequest("GET", "/npm/lodash-ish/-/lodash-ish-1.1.0.tgz", nil))
+	var body struct{ Error string }
+	if rr.Code != http.StatusForbidden || !strings.HasPrefix(rr.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("%d %s", rr.Code, rr.Header().Get("Content-Type"))
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || !strings.Contains(body.Error, "cooldown") || !strings.Contains(body.Error, "3 days") {
+		t.Fatalf("npm would show %q (%v)", body.Error, err)
+	}
+}
