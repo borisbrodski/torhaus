@@ -93,7 +93,7 @@
           "x-applies": "apply"
         },
         "context_length": {
-          "description": "How much of the model's context, in tokens, the sandbox may fill: the length the model list tells it. Hermes compresses its conversation at 75% of this length for models under 512k, whatever its own threshold says. Set it lower than the model's context when the model gets worse before that point. Empty: the model's own context.",
+          "description": "How much of the model's context, in tokens, the sandbox may fill: the length the model list tells it. Hermes compresses its conversation at 75% of this length for models under 512k, whatever its own threshold says. Too small a length makes it worse: what Hermes cannot compress (its instructions, the latest steps, the summary) soon fills 75% again, and it then compresses on every turn without gain. With Qwen and 80000 it did so from the third compression on. Empty: the model's own context.",
           "type": "integer",
           "minimum": 4096,
           "maximum": 2097152,
