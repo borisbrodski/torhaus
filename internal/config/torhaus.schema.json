@@ -48,12 +48,28 @@
           "x-applies": "apply"
         },
         "temperature": {
-          "description": "How freely the model writes. 0 repeats itself most reliably; 0.3 is the recommended value for the agents.",
+          "description": "How freely the model writes. Take the model's own recommendation from its generation_config.json (Qwen: 1.0). Too low, and a model can repeat one answer word for word until it is stopped.",
           "type": "number",
           "minimum": 0,
           "maximum": 2,
           "default": 0.3,
           "x-env": "TORHAUS_MODEL_TEMPERATURE",
+          "x-applies": "apply"
+        },
+        "top_k": {
+          "description": "The model picks each word from this many likeliest ones. The model's generation_config.json recommends a value (Qwen: 20). Empty: the caller's or the server's.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "x-env": "TORHAUS_MODEL_TOP_K",
+          "x-applies": "apply"
+        },
+        "top_p": {
+          "description": "The model picks each word from the likeliest ones that together make this share. The model's generation_config.json recommends a value (Qwen: 0.95). Empty: the caller's or the server's.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "x-env": "TORHAUS_MODEL_TOP_P",
           "x-applies": "apply"
         },
         "max_answer": {

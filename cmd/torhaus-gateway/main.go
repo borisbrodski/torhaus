@@ -49,6 +49,8 @@ type gateway struct {
 	rec       *recorder // what went to the model, for the humans' view; nil keeps none
 	thinking  string    // "off" or "on" pins whether the model thinks first; "" leaves it to the caller
 	temp      float64   // pins the temperature when it is not negative
+	topK      int       // pins top_k when above 0
+	topP      float64   // pins top_p when above 0
 	thinkMost int       // the most tokens one step may think; 0 leaves it open
 	maxAnswer int       // the longest answer in tokens; 0 sets no limit
 	caller    string    // which sandbox this socket belongs to; set by the gateway, never by the caller
@@ -69,6 +71,8 @@ func main() {
 	maxBody := flag.Int64("max-body", 32<<20, "largest request body accepted from the sandbox")
 	thinking := flag.String("thinking", "", "off or on: pin whether the model thinks before it answers (chat_template_kwargs.enable_thinking)")
 	temp := flag.Float64("temperature", -1, "pin the temperature; negative leaves it to the caller")
+	topK := flag.Int("top-k", 0, "pin top_k; 0 leaves it to the caller")
+	topP := flag.Float64("top-p", 0, "pin top_p; 0 leaves it to the caller")
 	thinkMost := flag.Int("thinking-budget", 0, "most tokens the model may think before one answer; 0 leaves it open")
 	maxAnswer := flag.Int("max-answer", 8192, "longest answer in tokens, whatever the caller asks for; 0 sets no limit")
 	loopLimit := flag.Int("loop-limit", 12, "end a run whose last N steps all made the same tool calls; 0 never")
@@ -85,6 +89,8 @@ func main() {
 		maxBody:   *maxBody,
 		thinking:  *thinking,
 		temp:      *temp,
+		topK:      *topK,
+		topP:      *topP,
 		maxAnswer: *maxAnswer,
 		thinkMost: *thinkMost,
 		loopLimit: *loopLimit,
@@ -352,6 +358,12 @@ func (g *gateway) pin(body map[string]any) {
 	}
 	if g.temp >= 0 {
 		body["temperature"] = g.temp
+	}
+	if g.topK > 0 {
+		body["top_k"] = g.topK
+	}
+	if g.topP > 0 {
+		body["top_p"] = g.topP
 	}
 	// A model that falls into a loop writes until somebody stops it, and takes
 	// the graphics card from every other model on the machine meanwhile.

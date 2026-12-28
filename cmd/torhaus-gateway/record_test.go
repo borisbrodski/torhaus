@@ -55,6 +55,22 @@ func TestThinkingAndTemperatureAreTheInstallationsChoice(t *testing.T) {
 	}
 }
 
+// Seen 2026-12-28: at temperature 0.3 the tester's Qwen answered the same
+// two tool calls word for word until stopped. Its own generation config says
+// temperature 1.0, top_k 20, top_p 0.95; all three are the installation's.
+func TestTopKAndTopPAreTheInstallationsChoice(t *testing.T) {
+	body := map[string]any{"temperature": 0.1, "top_k": 1.0, "top_p": 0.1}
+	(&gateway{temp: 1.0, topK: 20, topP: 0.95}).pin(body)
+	if body["temperature"] != 1.0 || body["top_k"] != 20 || body["top_p"] != 0.95 {
+		t.Fatalf("%+v", body)
+	}
+	left := map[string]any{"top_k": 5.0, "top_p": 0.5}
+	(&gateway{temp: -1, topK: 0, topP: -1}).pin(left)
+	if left["top_k"] != 5.0 || left["top_p"] != 0.5 {
+		t.Fatalf("unpinned values were changed: %+v", left)
+	}
+}
+
 // Seen 2026-12-20: one answer ran for eight minutes in a loop and took the
 // graphics card from every other model on the machine.
 func TestNoAnswerIsLongerThanTheInstallationAllows(t *testing.T) {

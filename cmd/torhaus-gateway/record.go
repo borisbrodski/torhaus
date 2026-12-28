@@ -108,7 +108,7 @@ func digest(caller string, body map[string]any) callRecord {
 			rec.Tools = append(rec.Tools, n)
 		}
 	}
-	for _, k := range []string{"temperature", "top_p", "max_tokens", "max_completion_tokens", "stream"} {
+	for _, k := range []string{"temperature", "top_k", "top_p", "max_tokens", "max_completion_tokens", "stream"} {
 		if v, ok := body[k]; ok {
 			rec.Settings[k] = v
 		}

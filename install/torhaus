@@ -296,16 +296,22 @@ conf_set() { # conf_set NAME VALUE
   else printf '\n%s=%s\n' "$1" "$2" >> "$CONF/config.env"; fi
 }
 gateway_pins() {
-  local unit="$UNITS/torhaus-gateway.service" think temp look most budget
+  local unit="$UNITS/torhaus-gateway.service" think temp look most budget topk topp
   think="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_THINKING:-}")"
   temp="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_TEMPERATURE:-}")"
   budget="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_THINKING_BUDGET:-}")"
+  # The model's own recommendation is in its generation_config.json; Qwen at
+  # a low temperature repeats one answer word for word.
+  topk="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_TOP_K:-}")"
+  topp="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_TOP_P:-}")"
   most="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_MAX_ANSWER:-}")"
   [ -f "$unit" ] || return 0
-  sed -i -E '/^ExecStart=/s/ -(thinking|thinking-budget|temperature|max-answer) [^ ]+//g' "$unit"
+  sed -i -E '/^ExecStart=/s/ -(thinking|thinking-budget|temperature|top-k|top-p|max-answer) [^ ]+//g' "$unit"
   [ -n "$think" ] && sed -i "/^ExecStart=/s/\$/ -thinking $think/" "$unit"
   [ -n "$temp" ] && sed -i "/^ExecStart=/s/\$/ -temperature $temp/" "$unit"
   [ -n "$budget" ] && sed -i "/^ExecStart=/s/\$/ -thinking-budget $budget/" "$unit"
+  [ -n "$topk" ] && sed -i "/^ExecStart=/s/\$/ -top-k $topk/" "$unit"
+  [ -n "$topp" ] && sed -i "/^ExecStart=/s/\$/ -top-p $topp/" "$unit"
   [ -n "$most" ] && sed -i "/^ExecStart=/s/\$/ -max-answer $most/" "$unit"
   # How many questions to the research agent one task allows. The firewall counts.
   unit="$UNITS/torhaus-harness-proxy.service"

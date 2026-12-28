@@ -263,3 +263,21 @@ func TestGitRulesAreChecked(t *testing.T) {
 		}
 	}
 }
+
+// The model's own generation_config.json is the recommendation for its
+// sampling; an installation must be able to pin all three values.
+func TestTopKAndTopPReachTheGateway(t *testing.T) {
+	c, problems := Check([]byte("model:\n  temperature: 1.0\n  top_k: 20\n  top_p: 0.95\n"))
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	env := c.Env()
+	if env["TORHAUS_MODEL_TOP_K"] != "20" || env["TORHAUS_MODEL_TOP_P"] != "0.95" || env["TORHAUS_MODEL_TEMPERATURE"] != "1" {
+		t.Fatalf("%v", env)
+	}
+	for _, bad := range []string{"1.5", "0"} {
+		if _, problems := Check([]byte("model:\n  top_p: " + bad + "\n")); len(problems) == 0 {
+			t.Fatalf("top_p %s passed", bad)
+		}
+	}
+}
