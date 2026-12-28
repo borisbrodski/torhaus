@@ -34,6 +34,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -51,6 +52,7 @@ type gateway struct {
 	thinkMost int       // the most tokens one step may think; 0 leaves it open
 	maxAnswer int       // the longest answer in tokens; 0 sets no limit
 	caller    string    // which sandbox this socket belongs to; set by the gateway, never by the caller
+	loopLimit int       // ends a run whose last this-many steps made the same tool calls; 0 never
 }
 
 var calls atomic.Uint64
@@ -69,6 +71,7 @@ func main() {
 	temp := flag.Float64("temperature", -1, "pin the temperature; negative leaves it to the caller")
 	thinkMost := flag.Int("thinking-budget", 0, "most tokens the model may think before one answer; 0 leaves it open")
 	maxAnswer := flag.Int("max-answer", 8192, "longest answer in tokens, whatever the caller asks for; 0 sets no limit")
+	loopLimit := flag.Int("loop-limit", 12, "end a run whose last N steps all made the same tool calls; 0 never")
 	record := flag.String("record", "", "directory for the last request and the usage of each caller, for the humans' view")
 	flag.Parse()
 
@@ -84,6 +87,7 @@ func main() {
 		temp:      *temp,
 		maxAnswer: *maxAnswer,
 		thinkMost: *thinkMost,
+		loopLimit: *loopLimit,
 		hc: &http.Client{
 			Timeout: *timeout,
 			// The streaming answer must arrive as it is produced, so no
@@ -206,6 +210,13 @@ func (g *gateway) completion(w http.ResponseWriter, r *http.Request, n uint64, s
 		deny(w, 400, "bad_json", "the request body is not JSON")
 		return
 	}
+	if n, what := repeatedCalls(body); g.loopLimit > 0 && n >= g.loopLimit {
+		// Asking again would bring the same call again: the run has stopped
+		// moving. A 403 ends it; Hermes does not retry one.
+		logJSON("loop_stopped", "n", fmt.Sprint(n), "caller", g.caller, "call", what)
+		deny(w, 403, "loop", fmt.Sprintf("Torhaus ended this run: its last %d steps all made the same tool call (%s), so its result could not change.", n, what))
+		return
+	}
 	asked, _ := body["model"].(string)
 	stream, _ := body["stream"].(bool)
 	// The pin. Not a check that rejects a wrong model -- a rewrite, so there is
@@ -273,6 +284,54 @@ func (g *gateway) completion(w http.ResponseWriter, r *http.Request, n uint64, s
 	}
 	logJSON("model_call", fields...)
 	g.rec.used(g.caller, usage, time.Since(start).Milliseconds(), resp.StatusCode == 200)
+}
+
+// repeatedCalls counts how many of the last assistant turns, one after the
+// other, made exactly the same tool calls, and names that call. Tool results
+// between them do not count; a turn with other calls, or without any, ends it.
+func repeatedCalls(body map[string]any) (int, string) {
+	msgs, _ := body["messages"].([]any)
+	n, sig, first := 0, "", ""
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m, _ := msgs[i].(map[string]any)
+		switch m["role"] {
+		case "tool":
+			continue
+		case "assistant":
+		default:
+			return n, first
+		}
+		calls, _ := m["tool_calls"].([]any)
+		if len(calls) == 0 {
+			return n, first
+		}
+		seen := map[string]bool{}
+		var parts []string
+		for _, c := range calls {
+			cm, _ := c.(map[string]any)
+			f, _ := cm["function"].(map[string]any)
+			name, _ := f["name"].(string)
+			args, _ := f["arguments"].(string)
+			p := name + " " + args
+			if !seen[p] {
+				seen[p] = true
+				parts = append(parts, p)
+			}
+		}
+		sort.Strings(parts)
+		s := strings.Join(parts, "; ")
+		if n == 0 {
+			sig = s
+			first = s
+			if len(first) > 200 {
+				first = first[:200] + "…"
+			}
+		} else if s != sig {
+			return n, first
+		}
+		n++
+	}
+	return n, first
 }
 
 // pin sets what the installation decided about how the model answers. Like
