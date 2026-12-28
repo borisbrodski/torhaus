@@ -60,6 +60,9 @@ func TestTheFenceIsWrittenOverTheSettings(t *testing.T) {
 	}
 	// Regression, 2026-12-28 on t1: config.yaml said 400 but "--max-turns"
 	// passed the unit's 60. The setting is what each task gets.
+	if d := m["display"].(map[string]any); d["show_reasoning"] != false || d["inline_diffs"] != false {
+		t.Errorf("display = %v: stdout must be the answer only", d)
+	}
 	if h.maxTurns != 40 {
 		t.Errorf("the tasks get %d turns, the settings say 40", h.maxTurns)
 	}

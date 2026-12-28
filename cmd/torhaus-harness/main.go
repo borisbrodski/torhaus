@@ -950,8 +950,10 @@ func (h *harness) writeHarnessConfig(matrixListen string) error {
 	// reach them either.
 	cfg := map[string]any{"agent": map[string]any{"max_turns": h.maxTurns, "verbose": false},
 		// "hermes chat -Q" prints only the answer on stdout with these: the
-		// reasoning box and the warning about the missing tirith scanner go.
-		"display":  map[string]any{"show_reasoning": false},
+		// reasoning box, the diff of every file edit (13 000 characters in the
+		// room on t1, 2026-12-28) and the warning about the missing tirith
+		// scanner go.
+		"display":  map[string]any{"show_reasoning": false, "inline_diffs": false},
 		"security": map[string]any{"tirith_enabled": false}}
 	settings := map[string]any{}
 	config.Merge(settings, h.hermesConf)
