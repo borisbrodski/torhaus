@@ -32,7 +32,7 @@ func answers(t *testing.T, list ...string) (*reviewer, *[]string) {
 // missing, and the human was told so for a push that had been read.
 func TestTheServerIsToldTheFormOfTheAnswer(t *testing.T) {
 	rv, asked := answers(t, `{"comments":[]}`)
-	if cs, _ := rv.review("+x"); len(cs) != 0 {
+	if cs, _ := rv.review("+x a"); len(cs) != 0 {
 		t.Fatalf("%v", cs)
 	}
 	if !strings.Contains((*asked)[0], `"json_schema"`) || !strings.Contains((*asked)[0], `"required":["comments"]`) {
@@ -42,18 +42,18 @@ func TestTheServerIsToldTheFormOfTheAnswer(t *testing.T) {
 
 func TestAWrongFormIsAskedAgainOnce(t *testing.T) {
 	rv, asked := answers(t, `{"breaks":[]}`, `{"comments":[{"file":"a","line":2,"severity":"high","text":"bad"}]}`)
-	if cs, _ := rv.review("+x"); len(cs) != 1 || cs[0].Text != "bad" || len(*asked) != 2 {
+	if cs, _ := rv.review("+x a"); len(cs) != 1 || cs[0].Text != "bad" || len(*asked) != 2 {
 		t.Errorf("%v after %d", cs, len(*asked))
 	}
 	rv, asked = answers(t, `{"breaks":[]}`)
-	if cs, _ := rv.review("+x"); len(cs) != 1 || !strings.Contains(cs[0].Text, "review is missing") || len(*asked) != 2 {
+	if cs, _ := rv.review("+x a"); len(cs) != 1 || !strings.Contains(cs[0].Text, "review is missing") || len(*asked) != 2 {
 		t.Errorf("a form that stays wrong is no review: %v after %d", cs, len(*asked))
 	}
 }
 
 func TestAServerThatCannotEnforceTheFormIsAskedWithoutIt(t *testing.T) {
 	rv, asked := answers(t, "400", `{"comments":[]}`)
-	if cs, _ := rv.review("+x"); len(cs) != 0 || len(*asked) != 2 || strings.Contains((*asked)[1], "json_schema") {
+	if cs, _ := rv.review("+x a"); len(cs) != 0 || len(*asked) != 2 || strings.Contains((*asked)[1], "json_schema") {
 		t.Errorf("%v after %d", cs, len(*asked))
 	}
 }

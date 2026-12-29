@@ -71,7 +71,7 @@
         const r = await fetch(ADMIN + "/summary?" + query, { cache: "no-store" });
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.error ?? "HTTP " + r.status);
-        box.replaceChildren(...text(j.summary), el("small", "", "Summary by the trusted model. Advice, not a check."));
+        box.replaceChildren(...text(j.summary), el("small", "", "Files and numbers come from git, the sentences from the trusted model: advice, not a check."));
       } catch (e) {
         box.replaceChildren(el("p", "", "No summary: " + e.message));
       }

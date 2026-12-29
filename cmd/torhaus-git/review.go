@@ -40,32 +40,6 @@ type reviewer struct {
 	hc         *http.Client
 }
 
-// say asks the trusted model one question and returns its words.
-func (rv *reviewer) say(system, user string, most int) (string, error) {
-	body, _ := json.Marshal(map[string]any{"model": rv.model, "temperature": 0, "max_tokens": most,
-		"messages": []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}}})
-	res, err := rv.hc.Post(strings.TrimRight(rv.url, "/")+"/chat/completions", "application/json", bytes.NewReader(body))
-	if err != nil {
-		return "", fmt.Errorf("the trusted model did not answer: %v", err)
-	}
-	defer res.Body.Close()
-	var out struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&out) != nil || len(out.Choices) == 0 {
-		return "", fmt.Errorf("the trusted model answered %d", res.StatusCode)
-	}
-	s := out.Choices[0].Message.Content
-	if i := strings.LastIndex(s, "</think>"); i >= 0 {
-		s = s[i+len("</think>"):]
-	}
-	return strings.TrimSpace(s), nil
-}
-
 // review asks the trusted model about a diff. A failure is itself a comment:
 // a push that the model could not read is not a push without concerns.
 func (rv *reviewer) review(diff string) ([]comment, time.Duration) {
@@ -92,6 +66,13 @@ func (rv *reviewer) review(diff string) ([]comment, time.Duration) {
 		case cs == nil:
 			missing = "The trusted model did not answer in the asked form, so its review is missing."
 		default:
+			for i, c := range *cs {
+				if c.File != "" && !strings.Contains(diff, c.File) {
+					// The remark may still be right; the place is not.
+					(*cs)[i].File, (*cs)[i].Line = "", 0
+					(*cs)[i].Text = "(The model named a file that is not in this push.) " + c.Text
+				}
+			}
 			return append(pre, *cs...), time.Since(start)
 		}
 	}

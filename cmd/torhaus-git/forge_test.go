@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -174,35 +173,5 @@ func TestAMergeOfSomethingElseSendsNothing(t *testing.T) {
 	w.g.step()
 	if n := w.newest().ReviewNo; n != 2 {
 		t.Errorf("it is not shown again as it was checked: %d", n)
-	}
-}
-
-func TestASummaryIsAskedOnce(t *testing.T) {
-	asked := 0
-	var got string
-	m := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked++
-		var b struct{ Messages []struct{ Content string } }
-		json.NewDecoder(r.Body).Decode(&b)
-		got = b.Messages[1].Content
-		fmt.Fprint(w, `{"choices":[{"message":{"content":"<think>hm</think>Adds one finding."}}]}`)
-	}))
-	defer m.Close()
-	w := newWorld(t, findingsRules(), &reviewer{url: m.URL, model: "g", maxChars: 60000, hc: m.Client()})
-	w.commit("vault/findings/one.md", "x\n", "Finding: one")
-	w.push("candidate")
-	id := w.newest().ID
-	for i := 0; i < 2; i++ {
-		if s, err := w.g.summary("", "", id); err != nil || s != "Adds one finding." {
-			t.Fatalf("%q %v", s, err)
-		}
-	}
-	if asked != 1 || !strings.Contains(got, "vault/findings/one.md") {
-		t.Errorf("asked %d times: %s", asked, got)
-	}
-	for _, bad := range [][2]string{{"proj", "--output=/tmp/x"}, {"other", "abcdef1"}, {"proj", "HEAD"}} {
-		if _, err := w.g.summary(bad[0], bad[1], 0); err == nil {
-			t.Errorf("%v was answered", bad)
-		}
 	}
 }
