@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // config is the gateway's whole configuration, written by the installer from
@@ -41,10 +42,28 @@ type pushRules struct {
 }
 
 type reviewConfig struct {
-	TrustedModel bool `json:"trusted_model"` // the trusted model reads every push; its address comes from the installer
-	MaxChars     int  `json:"max_chars"`     // longest diff the model is shown; 0 = 60000
-	Server       bool `json:"server"`        // a review server is installed; the installer reads this
+	TrustedModel bool        `json:"trusted_model"` // the trusted model reads every push; its address comes from the installer
+	MaxChars     int         `json:"max_chars"`     // longest diff the model is shown; 0 = 60000
+	Server       bool        `json:"server"`        // a review server is installed; the installer reads this
+	Room         *bool       `json:"room"`          // tell the humans in a room of their own; nil = yes
+	Agent        agentConfig `json:"agent"`
 }
+
+// agentConfig says what the agent has of the conversation about its pushes.
+type agentConfig struct {
+	Notify string `json:"notify"`       // comments: every word, after a pause | decisions: words go along with a decision
+	Wait   *int   `json:"wait_minutes"` // how long a human has to be quiet; nil = 5
+	Reply  *bool  `json:"reply"`        // may it write there; nil = yes
+}
+
+func (a agentConfig) wait() time.Duration {
+	if a.Wait == nil {
+		return 5 * time.Minute
+	}
+	return time.Duration(*a.Wait) * time.Minute
+}
+
+func (a agentConfig) reply() bool { return a.Reply == nil || *a.Reply }
 
 func loadConfig(path string) (*config, error) {
 	b, err := os.ReadFile(path)

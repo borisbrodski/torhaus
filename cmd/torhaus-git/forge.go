@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -69,6 +70,12 @@ func (e *forgeError) Error() string {
 }
 
 func (f *forge) call(method, path string, in, out any) error {
+	return f.callAs("", method, path, in, out)
+}
+
+// callAs does it under another account's name: the gateway's own is an
+// administrator there, and may.
+func (f *forge) callAs(who, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, _ := json.Marshal(in)
@@ -80,6 +87,9 @@ func (f *forge) call(method, path string, in, out any) error {
 	}
 	req.Header.Set("Authorization", "token "+f.token)
 	req.Header.Set("Content-Type", "application/json")
+	if who != "" {
+		req.Header.Set("Sudo", who)
+	}
 	res, err := f.hc.Do(req)
 	if err != nil {
 		return err
@@ -126,6 +136,17 @@ func (f *forge) ensure(remote string) error {
 		return err
 	}
 	if err := f.call("PUT", f.repo(remote)+"/collaborators/"+url.PathEscape(f.human), map[string]string{"permission": "write"}, nil); err != nil {
+		return err
+	}
+	// The agent's words stand under a name of their own. The account can read
+	// and comment, nobody knows its password, and only this gateway uses it.
+	secret := make([]byte, 24)
+	_, _ = rand.Read(secret)
+	err = f.call("POST", "/admin/users", map[string]any{"username": agentAccount, "full_name": "Agent", "email": "agent@torhaus.invalid", "password": hex.EncodeToString(secret) + "-A1", "must_change_password": false}, nil)
+	if err != nil && !(errors.As(err, &fe) && fe.code == 422) { // 422: it is there
+		return err
+	}
+	if err := f.call("PUT", f.repo(remote)+"/collaborators/"+agentAccount, map[string]string{"permission": "read"}, nil); err != nil {
 		return err
 	}
 	f.mu.Lock()
@@ -206,16 +227,16 @@ type pull struct {
 
 // show puts a held push in front of the human. A branch has one open pull
 // request: a later push goes into it, so what was read stays read.
-func (f *forge) show(dir string, p *push) (int, string, error) {
+func (f *forge) show(dir string, p *push) (no int, again bool, at string, err error) {
 	if err := f.ensure(p.Remote); err != nil {
-		return 0, "", err
+		return 0, false, "", err
 	}
 	if err := f.mirror(dir, p.Remote); err != nil {
-		return 0, "", err
+		return 0, false, "", err
 	}
 	head := "agent/" + p.Branch
 	if err := f.push(dir, p.Remote, "+"+p.Tip+":refs/heads/"+head); err != nil {
-		return 0, "", err
+		return 0, false, "", err
 	}
 	title := fmt.Sprintf("Push %d for %s: %s", p.ID, p.Branch, count(len(p.Commits), "commit"))
 	if len(p.Commits) == 1 {
@@ -224,12 +245,12 @@ func (f *forge) show(dir string, p *push) (int, string, error) {
 	body := f.describe(p)
 	var open []pull
 	if err := soon(func() error { return f.call("GET", f.repo(p.Remote)+"/pulls?state=open&limit=50", nil, &open) }); err != nil {
-		return 0, "", err
+		return 0, false, "", err
 	}
 	n := 0
 	for _, o := range open {
 		if o.Head.Ref == head && o.Base.Ref == p.Branch {
-			n = o.Number
+			n, again = o.Number, true
 		}
 	}
 	if n == 0 {
@@ -237,26 +258,26 @@ func (f *forge) show(dir string, p *push) (int, string, error) {
 		if err := soon(func() error {
 			return f.call("POST", f.repo(p.Remote)+"/pulls", map[string]string{"title": title, "head": head, "base": p.Branch, "body": body}, &made)
 		}); err != nil {
-			return 0, "", err
+			return 0, false, "", err
 		}
 		n = made.Number
 	} else if err := f.call("PATCH", fmt.Sprintf("%s/pulls/%d", f.repo(p.Remote), n), map[string]string{"title": title, "body": body}, nil); err != nil {
-		return 0, "", err
+		return 0, false, "", err
 	}
 	// The model's remarks on lines stand at the lines. One that names a line
 	// the diff does not have is in the description all the same.
-	var at []map[string]any
+	var lines []map[string]any
 	for _, c := range p.Comments {
 		if c.By == "model" && c.File != "" && c.Line > 0 {
-			at = append(at, map[string]any{"path": c.File, "new_position": c.Line, "body": "**Trusted model, " + c.Severity + ":** " + c.Text})
+			lines = append(lines, map[string]any{"path": c.File, "new_position": c.Line, "body": "**Trusted model, " + c.Severity + ":** " + c.Text})
 		}
 	}
-	if len(at) > 0 {
-		if err := f.call("POST", fmt.Sprintf("%s/pulls/%d/reviews", f.repo(p.Remote), n), map[string]any{"event": "COMMENT", "commit_id": p.Tip, "comments": at}, nil); err != nil {
+	if len(lines) > 0 {
+		if err := f.call("POST", fmt.Sprintf("%s/pulls/%d/reviews", f.repo(p.Remote), n), map[string]any{"event": "COMMENT", "commit_id": p.Tip, "comments": lines}, nil); err != nil {
 			logJSON("forge_comments_failed", "id", fmt.Sprint(p.ID), "error", err.Error())
 		}
 	}
-	return n, fmt.Sprintf("/%s/%s/pulls/%d", f.owner, p.Remote, n), nil
+	return n, again, fmt.Sprintf("/%s/%s/pulls/%d", f.owner, p.Remote, n), nil
 }
 
 // soon asks again for a few seconds when the answer is "not found": the server
@@ -302,7 +323,7 @@ func (f *forge) describe(p *push) string {
 			fmt.Fprintf(&b, ": %s\n", strings.ReplaceAll(c.Text, "\n", " "))
 		}
 	}
-	b.WriteString("\n---\n**Merge** sends these commits upstream. **Request changes** (or close) sends nothing; the agent gets your comments and can push again.\n")
+	b.WriteString("\n---\n**Merge** sends these commits upstream. **Request changes** (or close) sends nothing; the agent gets your comments and can push again. A plain comment reaches the agent too, and decides nothing.\n")
 	return b.String()
 }
 
@@ -347,7 +368,7 @@ func (f *forge) verdictOn(p *push, since time.Time) (*verdict, error) {
 		decided = true
 	default:
 		for _, r := range reviews {
-			if r.State == "REQUEST_CHANGES" && r.SHA == p.Tip && r.User.Login != f.owner {
+			if r.State == "REQUEST_CHANGES" && r.SHA == p.Tip && !f.ours(r.User.Login) {
 				decided, v.by = true, r.User.Login
 			}
 		}
@@ -361,7 +382,7 @@ func (f *forge) verdictOn(p *push, since time.Time) (*verdict, error) {
 	}
 	var all []said
 	for _, r := range reviews {
-		if r.User.Login == f.owner || r.State == "PENDING" || !r.At.After(since) {
+		if f.ours(r.User.Login) || r.State == "PENDING" || !r.At.After(since) {
 			continue
 		}
 		if strings.TrimSpace(r.Body) != "" {
@@ -394,7 +415,7 @@ func (f *forge) verdictOn(p *push, since time.Time) (*verdict, error) {
 		return nil, err
 	}
 	for _, c := range talk {
-		if c.User.Login != f.owner && c.At.After(since) && strings.TrimSpace(c.Body) != "" {
+		if !f.ours(c.User.Login) && c.At.After(since) && strings.TrimSpace(c.Body) != "" {
 			all = append(all, said{c.At, comment{By: c.User.Login, Text: strings.TrimSpace(c.Body)}})
 		}
 	}
@@ -438,7 +459,9 @@ func (g *gateway) reviews(all []*push) {
 	look := time.Since(f.looked) >= g.lookEvery
 	if look {
 		f.looked = time.Now()
+		g.listen(all)
 	}
+	defer g.deliver()
 	for _, p := range all {
 		if p.Status != "held" {
 			continue
@@ -448,13 +471,14 @@ func (g *gateway) reviews(all []*push) {
 				continue
 			}
 			f.tried[p.ID] = time.Now()
-			n, at, err := f.show(g.repoDir(p.Remote), p)
+			n, again, at, err := f.show(g.repoDir(p.Remote), p)
 			if err != nil {
 				logJSON("forge_show_failed", "id", fmt.Sprint(p.ID), "error", err.Error())
 				continue
 			}
 			if _, err := g.pushes.update(p.ID, func(q *push) error { q.ReviewNo, q.ReviewURL = n, at; return nil }); err == nil {
 				logJSON("forge_review_opened", "id", fmt.Sprint(p.ID), "at", at)
+				g.tellHumans(shown(p, n, again))
 			}
 			continue
 		}
@@ -483,6 +507,32 @@ func (g *gateway) reviews(all []*push) {
 			logJSON("forge_decision_failed", "id", fmt.Sprint(p.ID), "error", err.Error())
 		}
 	}
+}
+
+// shown is the news that a push waits, or that a waiting one has changed.
+func shown(p *push, no int, again bool) news {
+	n := news{Remote: p.Remote, No: no}
+	n.Text = fmt.Sprintf("Push #%d waits for your review: %s for %s, branch %s.", p.ID, count(len(p.Commits), "commit"), p.Remote, p.Branch)
+	if again {
+		n.Text = fmt.Sprintf("The agent pushed again to a review that is open: push #%d, now %s for %s, branch %s.", p.ID, count(len(p.Commits), "commit"), p.Remote, p.Branch)
+	}
+	remarks := 0
+	for _, c := range p.Comments {
+		if c.By == "model" {
+			remarks++
+		}
+	}
+	if remarks > 0 {
+		n.Text += " The trusted model has " + count(remarks, "remark") + "."
+	}
+	for i, c := range p.Commits {
+		if i == 8 {
+			n.Quote = append(n.Quote, fmt.Sprintf("… and %d more", len(p.Commits)-i))
+			break
+		}
+		n.Quote = append(n.Quote, cut(c.Subject, 120))
+	}
+	return n
 }
 
 // lastDecision is when an earlier push of the same branch was decided: what was

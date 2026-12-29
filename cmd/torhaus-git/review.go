@@ -13,6 +13,7 @@ import (
 
 // comment is one remark on a push: from the trusted model, or from a human.
 type comment struct {
+	ID       int64  `json:"id,omitempty"`   // on the review server
 	By       string `json:"by"`             // "model", or the human's account
 	File     string `json:"file,omitempty"` // "" for the push as a whole
 	Line     int    `json:"line,omitempty"`

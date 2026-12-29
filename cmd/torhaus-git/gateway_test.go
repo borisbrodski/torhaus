@@ -111,7 +111,7 @@ func newWorld(t *testing.T, rules *pushRules, rv *reviewer) *world {
 		pushes: &store{dir: filepath.Join(root, "gw", "pushes")}, synced: map[string]time.Time{},
 		anyUpstream: true, maxPush: 50 << 20, rv: rv,
 	}
-	w.g.notify = func(s string) { w.mu.Lock(); w.told = append(w.told, s); w.mu.Unlock() }
+	w.g.notify = func(s string) error { w.mu.Lock(); defer w.mu.Unlock(); w.told = append(w.told, s); return nil }
 	if err := w.g.prepare(&conf.Remotes[0]); err != nil {
 		t.Fatal(err)
 	}

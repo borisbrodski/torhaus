@@ -319,3 +319,19 @@ func TestTheContextTheSandboxMayFillReachesTheGateway(t *testing.T) {
 		}
 	}
 }
+
+func TestTheConversationSettingsReachTheGateway(t *testing.T) {
+	c, ps := Check([]byte("git:\n  remotes: []\n  review:\n    room: false\n    agent:\n      notify: decisions\n      wait_minutes: 0\n      reply: false\n"))
+	if c == nil {
+		t.Fatal(ps)
+	}
+	b, _ := json.Marshal(c.Git())
+	for _, s := range []string{`"room":false`, `"notify":"decisions"`, `"wait_minutes":0`, `"reply":false`} {
+		if !strings.Contains(string(b), s) {
+			t.Errorf("git.json lacks %s: %s", s, b)
+		}
+	}
+	if c, _ := Check([]byte("git:\n  review:\n    agent:\n      notify: always\n")); c != nil {
+		t.Error("a word that means nothing was taken")
+	}
+}

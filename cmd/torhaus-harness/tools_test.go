@@ -7,14 +7,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestNoToolsNoFilesAndTheBriefingSaysSo(t *testing.T) {
@@ -211,5 +215,93 @@ func TestTaskEnvironmentNamesGradlesHome(t *testing.T) {
 	}
 	if (&harness{home: "/home/agent"}).toolEnv() != nil {
 		t.Error("tool variables without the mirror")
+	}
+}
+
+// The agent's way into the conversation about a push, against a gateway that
+// answers like the real one; and gone again when there is no review server.
+func TestTheReviewCommand(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	reviews := true
+	var last atomic.Value
+	last.Store("")
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/torhaus/remotes":
+			_ = json.NewEncoder(w).Encode(map[string]any{"reviews": reviews, "reply": reviews, "remotes": []map[string]any{{
+				"name": "proj", "url": "https://github.com/example/proj.git", "fetch": true, "push": map[string]any{"branches": []string{"candidate"}, "hold": "always"}}}})
+		case "/torhaus/reviews":
+			_, _ = w.Write([]byte(`{"reviews":[{"id":"proj#1","push":3,"branch":"candidate","status":"held"}]}`))
+		case "/torhaus/reviews/show":
+			_ = json.NewEncoder(w).Encode(map[string]string{"text": "shown " + r.URL.Query().Get("id") + "\n"})
+		case "/torhaus/reviews/reply":
+			b, _ := io.ReadAll(r.Body)
+			posted := string(b)
+			last.Store(posted)
+			if strings.Contains(posted, "secret") {
+				w.WriteHeader(403)
+				_, _ = w.Write([]byte(`{"error":"something like a credential"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer gw.Close()
+	h := &harness{home: t.TempDir(), workspace: "/workspace", gitListen: strings.TrimPrefix(gw.URL, "http://")}
+	h.refreshTools()
+	cmd := filepath.Join(h.home, "bin", "torhaus-review")
+	say := func(args ...string) string { out, _ := exec.Command(cmd, args...).CombinedOutput(); return string(out) }
+	if out := say(); !strings.Contains(out, "proj#1  push #3 for candidate: held") {
+		t.Error(out)
+	}
+	if out := say("show", "proj#1"); out != "shown proj#1\n" {
+		t.Error(out)
+	}
+	if out := say("reply", "proj#1", "--to", "c12", "A leftover."); out != "posted in proj#1\n" || !strings.Contains(last.Load().(string), `"to": 12`) || !strings.Contains(last.Load().(string), "A leftover.") {
+		t.Error(out, last.Load())
+	}
+	if out := say("reply", "proj#1", "my secret"); !strings.Contains(out, "something like a credential") {
+		t.Error(out)
+	}
+	if out := say("merge", "proj#1"); !strings.Contains(out, "usage") {
+		t.Error(out)
+	}
+	if b := h.briefing("x"); !strings.Contains(b, "torhaus-review reply") {
+		t.Error("the briefing does not name the command")
+	}
+	reviews = false
+	h.refreshTools()
+	if _, err := os.Stat(cmd); err == nil || strings.Contains(h.briefing("x"), "torhaus-review") {
+		t.Error("the command stays without a review server")
+	}
+}
+
+// Regression, 2026-12-29 on t3: the gateway was still copying a repository when
+// the sandbox started, and git stayed without its redirect until the next task.
+func TestRemotesArriveWithoutATask(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	h := &harness{home: t.TempDir(), workspace: "/workspace", gitListen: addr}
+	go h.awaitRemotes(10*time.Millisecond, 5*time.Second)
+	time.Sleep(50 * time.Millisecond)
+	if l, err = net.Listen("tcp", addr); err != nil {
+		t.Skip(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"remotes":[{"name":"proj","url":"https://github.com/example/proj.git","fetch":true}]}`))
+	})}
+	go srv.Serve(l)
+	defer srv.Close()
+	for i := 0; i < 200 && !h.knowsRemotes(); i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if gc, _ := os.ReadFile(filepath.Join(h.home, ".gitconfig")); !strings.Contains(string(gc), "insteadOf") {
+		t.Errorf(".gitconfig: %s", gc)
 	}
 }

@@ -82,6 +82,7 @@ func TestTheWholeReviewOnTheRealServer(t *testing.T) {
 	f := realForge(t)
 	w := newWorld(t, findingsRules(), nil)
 	w.g.forge = f
+	w.g.conf.Review.Agent.Wait = ptr(0)
 	boris := human(t, f)
 	w.commit("vault/findings/one.md", "first\nsecond\nthird\n", "Finding: one")
 	if out, err := w.push("candidate"); err != nil {
@@ -152,6 +153,7 @@ func TestAMergeOfSomethingElseSendsNothing(t *testing.T) {
 	f := realForge(t)
 	w := newWorld(t, findingsRules(), nil)
 	w.g.forge = f
+	w.g.conf.Review.Agent.Wait = ptr(0)
 	boris := human(t, f)
 	w.commit("vault/findings/one.md", "x\n", "Finding: one")
 	w.push("candidate")

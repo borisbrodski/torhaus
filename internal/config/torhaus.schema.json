@@ -22,12 +22,14 @@
         ],
         "properties": {
           "base_url": {
+            "x-links": [["vLLM: an OpenAI-compatible server", "https://docs.vllm.ai/en/latest/serving/openai_compatible_server/"]],
             "description": "Where it is reached: an OpenAI-compatible endpoint, for example `http://127.0.0.1:27010/v1`.",
             "type": "string",
             "pattern": "^https?://"
           },
           "model": {
             "description": "The model name the endpoint knows it by.",
+            "x-from": "models",
             "type": "string",
             "minLength": 1
           },
@@ -73,6 +75,7 @@
           "properties": {
             "inference": {
               "description": "Which model it uses: a name from the section `inference`.",
+              "x-from": "inference",
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9._-]*$"
             },
@@ -111,6 +114,7 @@
               }
             },
             "prompt": {
+              "x-links": [["YAML: a text over several lines", "https://yaml-multiline.info/"]],
               "description": "What this agent is told before every task, besides Torhaus' own briefing and the constitution. Several lines: `prompt: |` and the text below it. In force from the next task.",
               "type": "string",
               "maxLength": 8000
@@ -168,6 +172,7 @@
           "properties": {
             "inference": {
               "description": "Which model it uses: a name from the section `inference`.",
+              "x-from": "inference",
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9._-]*$"
             },
@@ -206,6 +211,7 @@
               }
             },
             "prompt": {
+              "x-links": [["YAML: a text over several lines", "https://yaml-multiline.info/"]],
               "description": "What this agent is told before every task, besides Torhaus' own briefing and the constitution. Several lines: `prompt: |` and the text below it. In force from the next task.",
               "type": "string",
               "maxLength": 8000
@@ -273,6 +279,7 @@
       "additionalProperties": false,
       "properties": {
         "inference": {
+          "x-from": "inference",
           "description": "A name from the section `inference`. Empty: no trusted model, so a typed reply is simply a rejection and nothing is checked against the constitution.",
           "type": "string",
           "pattern": "^([a-z0-9][a-z0-9._-]*)?$"
@@ -320,6 +327,7 @@
           "x-applies": "apply"
         },
         "cooldown_days": {
+          "x-links": [["npm: package-lock.json", "https://docs.npmjs.com/cli/configuring-npm/package-lock-json/"]],
           "description": "How many days back the mirror looks. Versions published since are not listed. Attacks on the supply chain arrive with new releases, and most are found within days.",
           "type": "integer",
           "minimum": 0,
@@ -358,6 +366,7 @@
           "x-applies": "apply"
         },
         "gradle_dist": {
+          "x-links": [["The Gradle wrapper", "https://docs.gradle.org/current/userguide/gradle_wrapper.html"]],
           "description": "Where Gradle distributions come from, for ./gradlew. Empty: switched off.",
           "type": "string",
           "pattern": "^(https://[^\\s,]+/)?$",
@@ -397,6 +406,8 @@
                 "type": "boolean"
               },
               "secret": {
+                "x-from": "secrets",
+                "x-links": [["Open the password store", "/admin/api/keystore/open"], ["GitHub: fine-grained tokens", "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens"]],
                 "description": "The name of the login in the keystore, never the login itself. Store it on the keystore's page (`torhaus keystore login` prints its address) or with `torhaus secret put NAME`. Empty for a public repository that is only read.",
                 "type": "string",
                 "pattern": "^([a-z0-9][a-z0-9/_-]*)?$"
@@ -418,6 +429,7 @@
                     },
                     "uniqueItems": true,
                     "description": "Branches a push may go to; patterns with * and **.",
+                    "x-from": "branches",
                     "minItems": 1
                   },
                   "paths": {
@@ -495,17 +507,52 @@
               "maximum": 1000000
             },
             "server": {
+              "x-links": [["Open the review server", "/admin/api/reviews/open"], ["Forgejo: reviewing a pull request", "https://forgejo.org/docs/latest/user/collaboration/pull-requests-and-git-flow/"]],
               "description": "A review server (Forgejo) of the installation's own: held pushes as pull requests, with the commit graph, side-by-side changes and comments on lines. What you write there reaches the agent; a merge there sends the push. Off: pushes are decided on the admin page.",
               "type": "boolean",
               "default": true,
               "x-env": "TORHAUS_REVIEW_SERVER",
               "x-applies": "apply"
+            },
+            "room": {
+              "description": "A room in Matrix, *Reviews*, with what the review server would send by mail: a push waits, the agent answered, a push went out or did not, each with its address. Only the humans are in it, and only Torhaus writes there.",
+              "type": "boolean",
+              "default": true
+            },
+            "agent": {
+              "description": "What the agent has of the conversation about its pushes. It has no login on the review server; the git gateway passes the words on, both ways.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "notify": {
+                  "description": "When your comments reach the agent. comments: also without a decision, so it can answer or push a better version while the push is still held. decisions: only together with a merge, *request changes* or close.",
+                  "type": "string",
+                  "enum": [
+                    "comments",
+                    "decisions"
+                  ],
+                  "default": "comments"
+                },
+                "wait_minutes": {
+                  "description": "How long you have to be quiet on a review before the agent is told, so it gets everything you have to say in one message. Merging and refusing take effect at once; only the message waits. 0: no pause.",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1440,
+                  "default": 5
+                },
+                "reply": {
+                  "description": "Whether the agent may write in a review, under the name *torhaus-agent*. It can answer comments and nothing else; a text with something like a credential in it is refused.",
+                  "type": "boolean",
+                  "default": true
+                }
+              }
             }
           }
         }
       }
     },
     "keystore": {
+      "x-links": [["Open the password store", "/admin/api/keystore/open"], ["OpenBao: documentation", "https://openbao.org/docs/"]],
       "description": "Where logins for the outside are kept: OpenBao. Only gateways read from it, each only its own secrets; no sandbox can reach it.",
       "type": "object",
       "additionalProperties": false,
@@ -559,6 +606,7 @@
       "properties": {
         "thinking": {
           "description": "Whether the model thinks before it answers.",
+          "x-links": [["vLLM: models that reason", "https://docs.vllm.ai/en/latest/features/reasoning_outputs/"]],
           "type": "string",
           "enum": [
             "on",
@@ -574,6 +622,7 @@
           "x-pin": "THINKING_BUDGET"
         },
         "temperature": {
+          "x-links": [["What temperature, top_k and top_p do", "https://huggingface.co/docs/transformers/main_classes/text_generation"]],
           "description": "How freely the model writes. The model's own recommendation stands in its generation_config.json (Qwen: 1.0). Too low, and a model can repeat one answer word for word until it is stopped. Empty: the caller's.",
           "type": "number",
           "minimum": 0,
@@ -581,6 +630,7 @@
           "x-pin": "TEMPERATURE"
         },
         "top_k": {
+          "x-links": [["What temperature, top_k and top_p do", "https://huggingface.co/docs/transformers/main_classes/text_generation"]],
           "description": "The model picks each word from this many likeliest ones. The model's generation_config.json recommends a value (Qwen: 20). Empty: the caller's or the server's.",
           "type": "integer",
           "minimum": 1,
@@ -588,6 +638,7 @@
           "x-pin": "TOP_K"
         },
         "top_p": {
+          "x-links": [["What temperature, top_k and top_p do", "https://huggingface.co/docs/transformers/main_classes/text_generation"]],
           "description": "The model picks each word from the likeliest ones that together make this share. The model's generation_config.json recommends a value (Qwen: 0.95). Empty: the caller's or the server's.",
           "type": "number",
           "exclusiveMinimum": 0,
@@ -621,6 +672,7 @@
       }
     },
     "harness": {
+      "x-links": [["Hermes: configuration", "https://hermes-agent.nousresearch.com/docs/user-guide/configuration"]],
       "description": "Settings for Hermes, the agent harness (version pinned by Torhaus). Written into Hermes' own `config.yaml` when the agent starts.\n\nThe fence comes last: the model, its address, the providers, the toolsets and telemetry are always Torhaus', whatever stands here.",
       "type": "object",
       "additionalProperties": false,

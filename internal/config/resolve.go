@@ -565,3 +565,20 @@ func Known(dotted string) bool {
 	}
 	return true
 }
+
+// Endpoints is every address under inference, each once.
+func (c *Config) Endpoints() []string {
+	v, _ := c.at("inference")
+	m, _ := v.(map[string]any)
+	seen := map[string]bool{}
+	var out []string
+	for _, x := range m {
+		one, _ := x.(map[string]any)
+		if u, _ := one["base_url"].(string); u != "" && !seen[u] {
+			seen[u] = true
+			out = append(out, u)
+		}
+	}
+	sort.Strings(out)
+	return out
+}

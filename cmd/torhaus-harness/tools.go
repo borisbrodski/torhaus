@@ -49,10 +49,13 @@ func (h *harness) remotes() []gitRemote {
 	defer res.Body.Close()
 	var out struct {
 		Remotes []gitRemote `json:"remotes"`
+		Reviews bool        `json:"reviews"`
+		Reply   bool        `json:"reply"`
 	}
 	if json.NewDecoder(res.Body).Decode(&out) != nil {
 		return nil
 	}
+	h.reviews, h.reviewReply = out.Reviews, out.Reply
 	return out.Remotes
 }
 
@@ -79,15 +82,38 @@ func (h *harness) writeToolConfig() error {
 		}
 	}
 	h.refreshTools()
+	if h.gitListen != "" && !h.knowsRemotes() {
+		go h.awaitRemotes(2*time.Second, 5*time.Minute)
+	}
 	return nil
 }
 
-// refreshTools asks the git gateway for its remotes when they are not known
-// yet: at start, the gateway may still be starting. Called again at each task.
+func (h *harness) knowsRemotes() bool {
+	h.toolsMu.Lock()
+	defer h.toolsMu.Unlock()
+	return len(h.gitRemotes) > 0
+}
+
+// awaitRemotes goes on asking: both start together, and the gateway first
+// copies its repositories, which can take minutes.
+func (h *harness) awaitRemotes(every, limit time.Duration) {
+	for end := time.Now().Add(limit); time.Now().Before(end); {
+		time.Sleep(every)
+		if h.refreshTools(); h.knowsRemotes() {
+			return
+		}
+	}
+}
+
+// refreshTools asks the git gateway for its remotes and rules. At start the
+// gateway may still be starting, and later a human may change the rules; so it
+// is asked again at each task. Without an answer, what was known stays.
 func (h *harness) refreshTools() {
-	if h.gitListen == "" || len(h.gitRemotes) > 0 {
+	if h.gitListen == "" {
 		return
 	}
+	h.toolsMu.Lock()
+	defer h.toolsMu.Unlock()
 	if rs := h.remotes(); len(rs) > 0 {
 		var b strings.Builder
 		b.WriteString("# Written by Torhaus: the repositories outside are reached through the git gateway.\n")
@@ -102,6 +128,15 @@ func (h *harness) refreshTools() {
 		if err := writeFile(filepath.Join(h.home, ".gitconfig"), b.String(), 0o644); err != nil {
 			logJSON("gitconfig_failed", "error", err.Error())
 			return
+		}
+		cmd := filepath.Join(h.home, "bin", "torhaus-review")
+		if h.reviews {
+			if err := writeFile(cmd, strings.ReplaceAll(reviewPy, "{{LISTEN}}", h.gitListen), 0o700); err != nil {
+				logJSON("review_command_failed", "error", err.Error())
+				h.reviews = false
+			}
+		} else {
+			_ = os.Remove(cmd)
 		}
 		h.gitRemotes = rs
 		logJSON("git_remotes", "count", fmt.Sprint(len(rs)))
@@ -230,6 +265,8 @@ func (h *harness) toolEnv() []string {
 // toolLines is the briefing's part about the mirror and the git gateway: only
 // what this sandbox has, and the rules as they are.
 func (h *harness) toolLines() []string {
+	h.toolsMu.Lock()
+	defer h.toolsMu.Unlock()
 	var lines []string
 	if h.packagesListen != "" {
 		seed := filepath.Join(h.home, "bin", "torhaus-gradle-seed")
@@ -266,6 +303,66 @@ func (h *harness) toolLines() []string {
 			"  A refused push tells you why at once. A held push is not upstream yet: go on working. The result comes into the room as a message starting with "+strings.TrimSpace(systemMark)+",",
 			"  and a refusal carries the reviewer's comments: act on them, then push again.",
 		)
+		if h.reviews {
+			lines = append(lines,
+				"  A held push is a review, and the reviewer can also write without deciding. Such comments come into the room the same way, some minutes after the reviewer's last word.",
+				"  torhaus-review lists your reviews, torhaus-review show '<id>' prints what was said in one.")
+			if h.reviewReply {
+				lines = append(lines,
+					"  torhaus-review reply '<id>' [--to c<number>] \"text\" answers there, in public view of the reviewers: short, and only what a comment asks for. Changes you make by pushing again; they come into the same review.")
+			}
+		}
 	}
 	return lines
 }
+
+// reviewPy is the agent's way to the conversation about its pushes. It speaks
+// to the git gateway only, which passes on words and nothing else.
+const reviewPy = `#!/usr/bin/env python3
+# torhaus-review                                  your reviews
+# torhaus-review show ID                          what was said in one
+# torhaus-review reply ID [--to c12] "text"       answer there
+import json, re, sys, urllib.error, urllib.parse, urllib.request
+BASE = "http://{{LISTEN}}/torhaus/reviews"
+
+def ask(path, body=None):
+    req = urllib.request.Request(BASE + path, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.load(e)["error"]
+        except (ValueError, KeyError):
+            why = str(e)
+        print("not done:", why)
+    except Exception as e:
+        print("the git gateway does not answer:", e)
+    sys.exit(1)
+
+def usage():
+    print("usage: torhaus-review  |  torhaus-review show ID  |  torhaus-review reply ID [--to c12] \"text\"")
+    sys.exit(2)
+
+args = sys.argv[1:]
+if not args or args == ["list"]:
+    reviews = ask("")["reviews"]
+    for r in reviews:
+        print("%s  push #%d for %s: %s" % (r["id"], r["push"], r["branch"], r["status"]))
+    if not reviews:
+        print("No push of yours was reviewed or waits for a review.")
+elif args[0] == "show" and len(args) == 2:
+    print(ask("/show?id=" + urllib.parse.quote(args[1], safe=""))["text"], end="")
+elif args[0] == "reply" and len(args) >= 3:
+    what, to = args[2:], 0
+    if what[0] == "--to" and len(what) > 2:
+        m = re.fullmatch(r"\[?c?(\d+)\]?", what[1])
+        if not m:
+            usage()
+        to, what = int(m.group(1)), what[2:]
+    ask("/reply", {"id": args[1], "to": to, "text": " ".join(what)})
+    print("posted in", args[1])
+else:
+    usage()
+`

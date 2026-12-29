@@ -2348,7 +2348,7 @@ git_unit() {
     after="$after torhaus-keystore.service"
   fi
   if [ -f "$UNITS/torhaus-review.service" ]; then
-    args="$args -forge $FJ_DIR/run/forgejo.sock -forge-token $GIT_DIR/forge-token -forge-human $(cat "$FJ_DIR/ui-user")"
+    args="$args -forge $FJ_DIR/run/forgejo.sock -forge-token $GIT_DIR/forge-token -forge-human $(cat "$FJ_DIR/ui-user") -public-url $(sed -n 's|^ROOT_URL = \(https://[^/]*\)/.*|\1|p' "$FJ_DIR/app.ini")"
     after="$after torhaus-review.service"
   fi
   install -d -m 0700 "$GIT_DIR" "$GIT_DIR/run"

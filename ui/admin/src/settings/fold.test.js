@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EditorState } from "@codemirror/state";
 import { yaml } from "@codemirror/lang-yaml";
-import { sections, sectionsAt, wayTo } from "./fold.js";
+import { closedNow, wayTo } from "./fold.js";
 
 const text = `# The settings.
 model:
@@ -18,30 +18,44 @@ keystore:
 note: one line
 `;
 const state = EditorState.create({ doc: text, extensions: [yaml()] });
-const shown = (st) => {
+const shown = (st, view) => {
   let out = "";
-  let at = 0;
-  for (const r of sections(st)) {
-    out += st.sliceDoc(at, r.from) + "…";
-    at = r.to;
+  let pos = 0;
+  for (const r of closedNow(st, view)) {
+    if (r.from < pos) continue; // inside one that is closed
+    out += st.sliceDoc(pos, r.from) + "…";
+    pos = r.to;
   }
-  return out + st.sliceDoc(at);
+  return out + st.sliceDoc(pos);
 };
 
-test("closed, the file shows its top sections and nothing below them", () => {
-  assert.equal(shown(state), "# The settings.\nmodel:…\ngit:…\nkeystore:…\nnote: one line\n");
+test("at first the file shows its sections and what is in them, and no more", () => {
+  assert.equal(shown(state), `# The settings.
+model:
+  name: general
+  thinking: "on"
+git:
+  remotes:…
+keystore:
+  enabled: true
+note: one line
+`);
 });
 
-test("a problem opens the section it is in, and no other", () => {
-  const at = text.indexOf("branches");
-  const open = sectionsAt(state, [at]);
-  assert.equal(open.length, 1);
-  assert.ok(state.sliceDoc(open[0].from, open[0].to).includes("migace"));
-  assert.deepEqual(sectionsAt(state, [text.indexOf("note")]), []);
+test("a long text is closed wherever it stands, a short one is not", () => {
+  const st = EditorState.create({ doc: "constitution: |\n  1\n  2\n  3\nagents:\n  worker:\n    prompt: |\n      a\n      b\n      c\n    note: |\n      a\n", extensions: [yaml()] });
+  assert.deepEqual(closedNow(st).map((r) => r.id), ["constitution", "agents.worker", "agents.worker.prompt"]);
 });
 
-test("an empty or broken file has no sections and does not fail", () => {
-  for (const doc of ["", ": : [\n", "- a\n- b\n"]) assert.deepEqual(sections(EditorState.create({ doc, extensions: [yaml()] })), []);
+test("what was open stays open, and a new setting comes as at first", () => {
+  const seen = { known: ["model", "git", "git.remotes", "git.remotes.0", "git.remotes.0.push", "keystore"], closed: ["keystore", "git.remotes.0.push"] };
+  assert.deepEqual(closedNow(state, seen).map((r) => r.id), ["git.remotes.0.push", "keystore"]);
+  const more = EditorState.create({ doc: "extra: 1\n" + text + "agents:\n  worker:\n    task_hours: 1\n", extensions: [yaml()] });
+  assert.deepEqual(closedNow(more, seen).map((r) => r.id), ["git.remotes.0.push", "keystore", "agents.worker"]);
+});
+
+test("an empty or broken file has nothing to close and does not fail", () => {
+  for (const doc of ["", ": : [\n", "- a\n- b\n"]) assert.deepEqual(closedNow(EditorState.create({ doc, extensions: [yaml()] })), []);
 });
 
 const at = (doc, path) => {

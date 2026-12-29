@@ -217,6 +217,14 @@ func main() {
 	log.Fatal(<-fail)
 }
 
+// ownThingsOnly tells the browser to load nothing from anywhere else. The
+// review server shows Markdown that agents wrote, and a picture in it with an
+// address outside would carry a word out of the house as soon as a human looks.
+func ownThingsOnly(res *http.Response) error {
+	res.Header.Add("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; form-action 'self'; base-uri 'self'; frame-ancestors 'self'")
+	return nil
+}
+
 // door builds the way in: the routes, the web client, and nothing else.
 func door(routes routeList, transport http.RoundTripper, web http.Handler) http.Handler {
 	for i := range routes {
@@ -259,6 +267,9 @@ func door(routes routeList, transport http.RoundTripper, web http.Handler) http.
 				http.Error(w, "the service behind the door did not answer", http.StatusBadGateway)
 			},
 			FlushInterval: -1,
+		}
+		if target.Scheme == "unix" {
+			r.proxy.ModifyResponse = ownThingsOnly
 		}
 	}
 

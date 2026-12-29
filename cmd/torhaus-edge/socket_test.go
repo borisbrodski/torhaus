@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -62,5 +63,20 @@ func TestPlainHTTPToTheInsideIsStillRefused(t *testing.T) {
 		if rs.Set(bad) == nil {
 			t.Errorf("%s was taken", bad)
 		}
+	}
+}
+
+// Markdown that an agent wrote may name a picture outside: the browser of the
+// human who reads it must not fetch it.
+func TestPagesBehindASocketLoadNothingFromOutside(t *testing.T) {
+	var rs routeList
+	if err := rs.Set("/git=unix:" + behind(t)); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	door(rs, http.DefaultTransport, nil).ServeHTTP(w, httptest.NewRequest("GET", "https://spark:18443/git/x", nil))
+	csp := w.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "default-src 'self'") || !strings.Contains(csp, "img-src 'self' data:") || strings.Contains(csp, "http") || strings.Contains(csp, "*") {
+		t.Errorf("policy: %q", csp)
 	}
 }

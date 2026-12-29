@@ -88,7 +88,10 @@ type harness struct {
 
 	packagesListen string      // set when this sandbox has the package mirror
 	gitListen      string      // set when this sandbox has the git gateway
+	toolsMu        sync.Mutex  // the next three
 	gitRemotes     []gitRemote // what the git gateway said about its remotes
+	reviews        bool        // pushes are discussed on a review server
+	reviewReply    bool        // and this agent may write there
 
 	unfinished string     // the few words a task ended in, until the closing turn is through
 	lookups    int        // how many searches and pages one task may ask for

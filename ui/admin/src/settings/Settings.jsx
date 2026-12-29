@@ -1,9 +1,30 @@
 import { useEffect, useRef, useState } from "react";
 import { t, locale } from "../i18n.js";
 import { createEditor } from "./editor.js";
+import { Help, Outline } from "./Side.jsx";
 
 const API = "/admin/api/config";
 const WHO = "torhaus.admin.who";
+const VIEW = "torhaus.admin.settings.view"; // what was open, and how far down
+
+const readView = () => {
+  try {
+    return JSON.parse(localStorage.getItem(VIEW)) ?? null;
+  } catch {
+    return null;
+  }
+};
+const keepView = (v) => {
+  try {
+    localStorage.setItem(VIEW, JSON.stringify(v));
+  } catch {
+    /* no storage: the next visit starts as at first */
+  }
+};
+
+// Changes that were not saved outlive a look at another view. They stay in
+// this page's memory only.
+let draft = null; // { base, text }
 
 // The advanced view: the installation's settings as one YAML file. The editor
 // helps (problems, hover help and completion from the schema); the admin
@@ -20,6 +41,12 @@ export default function Settings({ close, at }) {
   const [result, setResult] = useState(null);
   const [shown, setShown] = useState(null); // an old version loaded into the editor
 
+  const [look, setLook] = useState(null); // where the cursor is
+  const [bad, setBad] = useState([]); // lines with a problem
+  const [back, setBack] = useState(false); // unsaved changes were brought back
+  const known = useRef(null);
+  const clean = useRef(""); // the text without changes
+
   const load = () =>
     fetch(API, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
@@ -27,13 +54,26 @@ export default function Settings({ close, at }) {
       .catch((e) => setError(e.message));
   useEffect(() => {
     load();
+    fetch(API + "/known", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((k) => (known.current = k))
+      .catch(() => {}); // completion then offers what the file and the schema know
   }, []);
 
   useEffect(() => {
     if (!info || !box.current || ed.current) return;
+    const view = readView();
+    const mine = draft && draft.base === info.text ? draft.text : null;
+    draft = null;
+    clean.current = info.text;
     ed.current = createEditor(box.current, {
-      text: info.text,
+      text: mine ?? info.text,
       schema: info.schema,
+      remembered: view,
+      known: () => known.current,
+      onFold: (f) => keepView({ ...f, top: ed.current?.top() ?? view?.top ?? 0 }),
+      onLook: setLook,
+      onProblems: setBad,
       onChange: () => {
         setDirty(true);
         server.current = [];
@@ -41,13 +81,21 @@ export default function Settings({ close, at }) {
       },
       serverProblems: () => server.current,
     });
+    if (mine != null) {
+      setDirty(true);
+      setBack(true);
+    }
     server.current = info.problems ?? [];
     if (at) ed.current.go(at);
+    else if (view?.top) ed.current.scrollTo(view.top);
     return () => {
-      ed.current?.destroy();
+      const e = ed.current;
+      keepView({ ...e.folds(), top: e.top() });
+      if (e.text() !== clean.current) draft = { base: clean.current, text: e.text() };
+      e.destroy();
       ed.current = null;
     };
-  }, [info]);
+  }, [info !== null]);
 
   const check = () =>
     fetch(API + "/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: ed.current.text() }) })
@@ -83,6 +131,14 @@ export default function Settings({ close, at }) {
             <span className="bad">{t("{n} problems", { n: problems.length })}</span>
           )}
         </span>
+        <span className="folds">
+          <button onClick={() => ed.current.foldAsAtFirst()} disabled={!info} title={t("Close everything below the second layer")}>
+            {t("Fold")}
+          </button>
+          <button onClick={() => ed.current.unfoldAll()} disabled={!info} title={t("Open every section and every text")}>
+            {t("Unfold all")}
+          </button>
+        </span>
         <button onClick={check} disabled={!info}>
           {t("Check")}
         </button>
@@ -99,15 +155,38 @@ export default function Settings({ close, at }) {
           {t("Changed outside this page since the last save: {list}. Saving writes the values shown here.", { list: drift.join(", ") })}
         </p>
       )}
+      {back && dirty && (
+        <p className="settings-note">
+          {t("These are your changes from before; they are not saved.")}{" "}
+          <button
+            className="way"
+            onClick={() => {
+              ed.current.set(clean.current);
+              setDirty(false);
+              setBack(false);
+            }}
+          >
+            {t("Discard them")}
+          </button>
+        </p>
+      )}
       {shown && <p className="settings-note">{t("Showing the earlier version {name}. Save it to go back to it.", { name: shown })}</p>}
       <div className="settings-body">
         <div className="settings-editor" ref={box} />
         <aside className="settings-side">
-          <h3>{t("How a change takes effect")}</h3>
-          <p>{t("Save and apply: parts that are switched on appear, parts that are switched off disappear, and only what changed restarts. The constitution and the prompts count from the next message and the next task.")}</p>
-          <p>{t("Models stand under inference. An agent names one of them, and what it writes under model is its own.")}</p>
-          <p className="muted">{t("Hover a setting for what it does. Ctrl+Space lists what can stand where the cursor is.")}</p>
-          <h3>{t("Earlier versions")}</h3>
+          {look && info && (
+            <>
+              <Outline look={look} schema={info.schema} bad={bad} go={(p) => ed.current.visit(p)} add={(p, k) => ed.current.add(p, k)} />
+              <Help look={look} schema={info.schema} go={(p) => ed.current.visit(p)} add={(p, k) => ed.current.add(p, k)} />
+            </>
+          )}
+          <details>
+            <summary>{t("How a change takes effect")}</summary>
+            <p>{t("Save and apply: parts that are switched on appear, parts that are switched off disappear, and only what changed restarts. The constitution and the prompts count from the next message and the next task.")}</p>
+            <p className="muted">{t("Ctrl+Space lists what can stand where the cursor is.")}</p>
+          </details>
+          <details>
+            <summary>{t("Earlier versions")}</summary>
           {(info?.versions ?? []).length === 0 && <p className="muted">{t("none yet")}</p>}
           <ul className="versions">
             {(info?.versions ?? []).map((v) => (
@@ -118,6 +197,7 @@ export default function Settings({ close, at }) {
               </li>
             ))}
           </ul>
+          </details>
         </aside>
       </div>
       {saving && (
@@ -128,7 +208,9 @@ export default function Settings({ close, at }) {
           close={() => setSaving(false)}
           done={(j) => {
             setResult(j);
+            clean.current = ed.current.text();
             setDirty(false);
+            setBack(false);
             setShown(null);
             setSaving(false);
             fetch(API, { cache: "no-store" })

@@ -12,7 +12,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -24,7 +23,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/cgi"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,8 +41,12 @@ type gateway struct {
 	pushes      *store
 	rv          *reviewer
 	secrets     secretSource
-	notify      func(text string)
-	anyUpstream bool // tests only: file:// upstreams
+	notify      func(text string) error // into the agent's room
+	room        *reviewRoom             // the humans' room about reviews; nil: none
+	newsMu      sync.Mutex
+	talkMu      sync.Mutex  // threads.json, and:
+	replied     []time.Time // the agent's replies of the last hour
+	anyUpstream bool        // tests only: file:// upstreams
 	syncMu      sync.Mutex
 	sendMu      sync.Mutex // one push goes out at a time, and each only once
 	forge       *forge     // where a human reads pushes; nil: only the admin page
@@ -72,6 +74,7 @@ func main() {
 	reviewModel := flag.String("review-model", "", "the trusted model's name")
 	forgeSock := flag.String("forge", "", "socket of the review server (Forgejo), where a human reads held pushes")
 	forgeToken := flag.String("forge-token", "", "file with the gateway's token there")
+	publicURL := flag.String("public-url", "", "the installation's address for a browser, https://host:port, for links to the review server")
 	forgeHuman := flag.String("forge-human", "", "the reader's account there")
 	flag.Parse()
 	if *socket == "" || *control == "" || *confPath == "" || *dir == "" {
@@ -90,7 +93,7 @@ func main() {
 		syncEvery: 20 * time.Second,
 		lookEvery: 3 * time.Second,
 		maxPush:   500 << 20,
-		notify:    func(string) {},
+		notify:    func(string) error { return nil },
 	}
 	if conf.Review.TrustedModel {
 		if *reviewURL == "" {
@@ -118,7 +121,13 @@ func main() {
 		g.forge = f
 	}
 	if *matrixSock != "" && *setupFile != "" && *room != "" {
-		g.notify = roomNotifier(*matrixSock, *setupFile, *room)
+		m := newMatrix(*matrixSock, *setupFile)
+		g.notify = func(text string) error {
+			return m.send(*room, map[string]string{"msgtype": "m.text", "body": text})
+		}
+		if g.forge != nil && (conf.Review.Room == nil || *conf.Review.Room) {
+			g.room = &reviewRoom{m: m, file: reviewRoomFile(*dir), base: strings.TrimRight(*publicURL, "/")}
+		}
 	}
 	for _, r := range conf.Remotes {
 		if err := g.prepare(&r); err != nil {
@@ -196,7 +205,22 @@ func (g *gateway) prepare(r *remote) error {
 			return err
 		}
 	}
+	g.keepPushes(r.Name)
 	return g.sync(r, true)
+}
+
+// keptRef is where a push stays readable for the sandbox, whatever becomes of
+// it: an agent that is told to change its work must be able to get it back,
+// also after its workspace was made new.
+func keptRef(id int) string { return "refs/pushes/" + strconv.Itoa(id) }
+
+func (g *gateway) keepPushes(name string) {
+	all, _ := g.pushes.list()
+	for _, p := range all {
+		if p.Remote == name {
+			_, _ = git(g.repoDir(name), "update-ref", keptRef(p.ID), p.Tip)
+		}
+	}
 }
 
 // offersWaiting says whether the sandbox goes on seeing its waiting push on a
@@ -302,7 +326,11 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, rm := range g.conf.Remotes {
 			out = append(out, view{rm.Name, rm.URL, rm.Fetch, rm.Push})
 		}
-		writeJSON(w, map[string]any{"remotes": out})
+		writeJSON(w, map[string]any{"remotes": out, "reviews": g.forge != nil, "reply": g.forge != nil && g.conf.Review.Agent.reply()})
+		return
+	}
+	if r.URL.Path == "/torhaus/reviews" || strings.HasPrefix(r.URL.Path, "/torhaus/reviews/") {
+		g.agentReviews(w, r)
 		return
 	}
 	parts := strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)
@@ -416,6 +444,7 @@ func runHook(which string, args []string) int {
 				fmt.Fprintln(os.Stderr, "torhaus: the push arrived, but could not be recorded: "+err.Error())
 				continue
 			}
+			_, _ = git(cwd, "update-ref", keptRef(p.ID), p.Tip)
 			switch rm.Push.Hold {
 			case "never":
 				fmt.Fprintf(os.Stderr, "torhaus: push #%d passed the rules. It goes upstream after the model's review.\n", p.ID)
@@ -475,6 +504,7 @@ func (g *gateway) step() {
 		}
 	}
 	g.reviews(all)
+	g.sendNews()
 }
 
 func (g *gateway) diff(p *push) (string, error) {
@@ -542,6 +572,9 @@ func (g *gateway) decide(id int, allow bool, by, text string) (*push, error) {
 		return p, err
 	}
 	logJSON("git_push_decided", "id", strconv.Itoa(id), "by", by, "allow", strconv.FormatBool(allow))
+	if text = strings.TrimSpace(text); text != "" && p.ReviewNo > 0 {
+		g.addWords(p, comment{By: by, Text: text})
+	}
 	if !allow {
 		g.resetBranch(p)
 		g.tell(p)
@@ -601,6 +634,14 @@ func (g *gateway) send(id int) {
 			logJSON("forge_mirror_failed", "remote", rm.Name, "error", err.Error())
 		}
 		g.forge.after(q)
+		if q.ReviewNo > 0 {
+			what := map[string]string{
+				"pushed":   fmt.Sprintf("Push #%d is upstream now, on %s %s.", q.ID, q.Remote, q.Branch),
+				"outdated": fmt.Sprintf("Push #%d was not sent: %s %s moved upstream meanwhile. The agent is told to rebase and push again.", q.ID, q.Remote, q.Branch),
+				"failed":   fmt.Sprintf("Push #%d was not sent: %s", q.ID, q.Error),
+			}[q.Status]
+			g.tellHumans(news{Text: what, Remote: q.Remote, No: q.ReviewNo})
+		}
 	}
 	g.tell(q)
 }
@@ -634,7 +675,7 @@ func (g *gateway) tell(p *push) {
 	case "pushed":
 		fmt.Fprintf(&b, "🔁 Push #%d to %s %s is upstream now (approved by %s).", p.ID, p.Remote, p.Branch, p.DecidedBy)
 	case "refused":
-		fmt.Fprintf(&b, "🔁 Push #%d to %s %s was refused by %s and is not upstream. Your branch in the gateway is back at the upstream state; your commits are still in your clone.", p.ID, p.Remote, p.Branch, p.DecidedBy)
+		fmt.Fprintf(&b, "🔁 Push #%d to %s %s was refused by %s and is not upstream. Your branch in the gateway is back at the upstream state. Your commits are kept: git fetch origin %s", p.ID, p.Remote, p.Branch, p.DecidedBy, keptRef(p.ID))
 	case "outdated":
 		fmt.Fprintf(&b, "🔁 Push #%d to %s %s was approved, but the branch moved upstream meanwhile. Run 'git fetch' and 'git rebase origin/%s', then push again.", p.ID, p.Remote, p.Branch, p.Branch)
 	case "failed":
@@ -642,21 +683,20 @@ func (g *gateway) tell(p *push) {
 	default:
 		return
 	}
+	if g.forge != nil && p.ReviewNo > 0 {
+		// The words are in the conversation there; both are told together.
+		g.outcome(p, strings.TrimPrefix(b.String(), "🔁 "))
+		return
+	}
 	for _, c := range p.Comments {
 		if c.By == "model" {
 			continue // the model's comments are for the human; the human passes on what matters
 		}
-		where := ""
-		if c.File != "" {
-			where = " (" + c.File
-			if c.Line > 0 {
-				where += ":" + strconv.Itoa(c.Line)
-			}
-			where += ")"
-		}
-		fmt.Fprintf(&b, "\n%s%s: %s", c.By, where, c.Text)
+		b.WriteString("\n" + c.said())
 	}
-	g.notify(b.String())
+	if err := g.notify(b.String()); err != nil {
+		logJSON("git_notify_failed", "error", err.Error())
+	}
 }
 
 // ---- the admin page's side -------------------------------------------------
@@ -673,6 +713,14 @@ func (g *gateway) controlHandler() http.Handler {
 			all = all[:200]
 		}
 		writeJSON(w, map[string]any{"pushes": all, "remotes": g.conf.Remotes})
+	})
+	mux.HandleFunc("/branches", func(w http.ResponseWriter, r *http.Request) {
+		out := map[string][]string{}
+		for _, rm := range g.conf.Remotes {
+			names, _ := git(g.repoDir(rm.Name), "for-each-ref", "--format=%(refname:strip=2)", "refs/upstream/")
+			out[rm.Name] = strings.Fields(names)
+		}
+		writeJSON(w, out)
 	})
 	mux.HandleFunc("/push", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.Atoi(r.URL.Query().Get("id"))
@@ -767,40 +815,4 @@ func scrub(s string) string {
 		s = s[:2000]
 	}
 	return strings.TrimSpace(s)
-}
-
-// ---- the room ------------------------------------------------------------
-
-func roomNotifier(sock, setupFile, room string) func(string) {
-	hc := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-		},
-	}}
-	return func(text string) {
-		var setup struct {
-			Torhaus struct {
-				Token string `json:"token"`
-			} `json:"torhaus"`
-		}
-		b, err := os.ReadFile(setupFile)
-		if err != nil || json.Unmarshal(b, &setup) != nil || setup.Torhaus.Token == "" {
-			logJSON("git_notify_failed", "error", "no Torhaus account in setup.json")
-			return
-		}
-		body, _ := json.Marshal(map[string]string{"msgtype": "m.text", "body": text})
-		req, _ := http.NewRequest("PUT", "http://unix/_matrix/client/v3/rooms/"+url.PathEscape(room)+"/send/m.room.message/g"+strconv.FormatInt(time.Now().UnixNano(), 36), bytes.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+setup.Torhaus.Token)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Forwarded-For", "127.0.0.1")
-		res, err := hc.Do(req)
-		if err != nil {
-			logJSON("git_notify_failed", "error", err.Error())
-			return
-		}
-		res.Body.Close()
-		if res.StatusCode != 200 {
-			logJSON("git_notify_failed", "status", res.Status)
-		}
-	}
 }

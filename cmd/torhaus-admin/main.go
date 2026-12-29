@@ -212,7 +212,9 @@ func main() {
 		}
 	}
 	set.routes(mux, prefix)
-	mux.HandleFunc(prefix+"/api/keystore/open", (&keystore{dir: filepath.Join(dataDir, "keystore"), open: *openActions}).enter)
+	ks := &keystore{dir: filepath.Join(dataDir, "keystore"), open: *openActions}
+	mux.HandleFunc(prefix+"/api/keystore/open", ks.enter)
+	mux.HandleFunc(prefix+"/api/config/known", (&known{conf: conf, ks: ks, gitControl: *gitControl}).get)
 	rv := &reviews{open: *openActions, who: in.who, forge: &forgeDoor{dir: filepath.Join(dataDir, "review"), open: *openActions}, gitControl: *gitControl, packages: *packagesDir, verify: act.verify, approvers: act.approvers}
 	rv.routes(mux, prefix)
 	mux.HandleFunc(prefix+"/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
