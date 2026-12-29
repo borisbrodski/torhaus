@@ -123,7 +123,9 @@ func main() {
 	if *matrixSock != "" && *setupFile != "" && *room != "" {
 		m := newMatrix(*matrixSock, *setupFile)
 		g.notify = func(text string) error {
-			return m.send(*room, map[string]string{"msgtype": "m.text", "body": text})
+			// The mark lets the hold proxy pass it on; everything else this
+			// account says in that room is for the humans.
+			return m.send(*room, map[string]any{"msgtype": "m.text", "body": text, "org.torhaus.for_agent": true})
 		}
 		// Without the address there would be news without a way there.
 		if g.forge != nil && *publicURL != "" && (conf.Review.Room == nil || *conf.Review.Room) {

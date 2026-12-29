@@ -629,10 +629,27 @@ cmd_build() {
     ( cd "$REPO" && CGO_ENABLED=0 GOFLAGS=-mod=mod GOCACHE="$CACHE/go-build" \
         "$go" build -trimpath -o "$BIN/$what.new" "./cmd/$what" ) || die "building $what failed"
     # Replaced only if it differs: what runs a new file is started again.
-    if cmp -s "$BIN/$what.new" "$BIN/$what"; then rm -f "$BIN/$what.new"; else mv "$BIN/$what.new" "$BIN/$what"; fi
+    replace_if_new "$BIN/$what.new" "$BIN/$what"
     ok "$BIN/$what"
   done
+  # The hold proxy has a copy next to each set of rooms.
+  local at built=""
+  for at in "$MDIR" "$HDIR" "$EDIR"; do
+    [ -f "$at/bin/torhaus-demo" ] || continue
+    if [ -z "$built" ]; then
+      step "building the hold proxy"
+      built="$at/bin/torhaus-demo.built"
+      ( cd "$REPO/poc/matrix-hold" && CGO_ENABLED=0 GOFLAGS=-mod=mod GOCACHE="$CACHE/go-build" \
+          "$go" build -trimpath -o "$built" . ) || die "building the hold proxy failed"
+    fi
+    cp "$built" "$at/bin/torhaus-demo.new"
+    replace_if_new "$at/bin/torhaus-demo.new" "$at/bin/torhaus-demo"
+    ok "$at/bin/torhaus-demo"
+  done
+  [ -z "$built" ] || rm -f "$built"
 }
+
+replace_if_new() { if cmp -s "$1" "$2"; then rm -f "$1"; else mv "$1" "$2"; fi; }
 
 # A running part keeps the program it was started with, and the settings schema
 # is built into the program: after an update an old admin page calls new settings
@@ -643,7 +660,7 @@ restart_replaced() {
     pid="$(sysd show "$u" -p MainPID --value)"
     exe="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
     case "$exe" in
-      "$BIN"/*" (deleted)") sysd restart "$u" && ok "restarted ${u%.service}: its program is new"; continue ;;
+      "$BIN"/*" (deleted)"|"$MDIR/bin"/*" (deleted)"|"$HDIR/bin"/*" (deleted)"|"$EDIR/bin"/*" (deleted)") sysd restart "$u" && ok "restarted ${u%.service}: its program is new"; continue ;;
     esac
     # A sandbox runs a program of ours that is mounted into it; the process
     # that systemd knows is podman's. A build leaves an unchanged file alone.
@@ -673,6 +690,72 @@ CA_SERIAL="$CA_DIR/serial"
 CA_REVOKED="$CA_DIR/revoked"          # one serial per line; the proxies read it
 
 ca_require() { [ -f "$CA_CRT" ] || die "no CA yet — run: $0 ca init"; }
+
+# ---- the CA that people's devices trust ----------------------------------------
+#
+# A phone or a browser trusts one certificate, imported once by hand. So that it
+# stays the same, it lives outside $DATA: wiping an installation leaves it, and
+# a new one uses it again. It signs the certificate of the front door and
+# nothing else; the inside goes on with the installation's own CA above, so a
+# device CA that several installations share opens nothing in any of them.
+#
+# Whoever holds a CA's key can pass for every site its certificate covers. This
+# one covers names and addresses of a home network only.
+
+DEVICE_CA="${TORHAUS_DEVICE_CA:-$HOME/.local/share/torhaus-ca}"
+
+device_ca_names() {
+  local n out=""
+  for n in localhost "$(hostname -s)" torhaus.test local lan home internal home.arpa fritz.box ${TORHAUS_DEVICE_CA_NAMES:-}; do
+    out="${out}permitted;DNS:$n,"
+  done
+  for n in 127.0.0.0/255.0.0.0 10.0.0.0/255.0.0.0 172.16.0.0/255.240.0.0 192.168.0.0/255.255.0.0 100.64.0.0/255.192.0.0 \
+           ::1/ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff fc00::/fe00::; do
+    out="${out}permitted;IP:$n,"
+  done
+  printf '%s' "${out%,}"
+}
+
+# cmd_ca_device [--from DIR]: makes the device CA, or takes over the one in DIR.
+cmd_ca_device() {
+  local from=""
+  [ "${1:-}" = "--from" ] && from="${2:?--from needs a directory with ca.crt and ca.key}"
+  if [ -f "$DEVICE_CA/ca.crt" ] && [ -f "$DEVICE_CA/ca.key" ]; then
+    ok "device CA: $DEVICE_CA/ca.crt ($(openssl x509 -in "$DEVICE_CA/ca.crt" -noout -subject | sed 's/^subject=//'))"
+    return 0
+  fi
+  install -d -m 0700 "$DEVICE_CA"
+  local subj="/CN=Torhaus $(id -un)@$(hostname -s) devices CA"
+  if [ -n "$from" ]; then
+    [ -f "$from/ca.crt" ] && [ -f "$from/ca.key" ] || die "$from has no ca.crt and ca.key"
+    install -m 0600 "$from/ca.key" "$DEVICE_CA/ca.key"
+    if openssl x509 -in "$from/ca.crt" -noout -text | grep -q "Name Constraints"; then
+      install -m 0644 "$from/ca.crt" "$DEVICE_CA/ca.crt"
+      ok "device CA taken over: $DEVICE_CA/ca.crt"
+      return 0
+    fi
+    # The same key and the same name with a narrower certificate: what trusts
+    # the old one goes on working.
+    subj="/CN=$(openssl x509 -in "$from/ca.crt" -noout -subject -nameopt multiline | sed -n 's/^ *commonName *= //p')"
+  else
+    ( umask 077; openssl ecparam -name prime256v1 -genkey -noout -out "$DEVICE_CA/ca.key" )
+  fi
+  openssl req -x509 -new -key "$DEVICE_CA/ca.key" -sha256 -days 3650 -subj "$subj" -out "$DEVICE_CA/ca.crt" \
+    -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -addext "nameConstraints=critical,$(device_ca_names)" 2>/dev/null || { rm -f "$DEVICE_CA/ca.crt"; die "openssl could not create the device CA"; }
+  chmod 0600 "$DEVICE_CA/ca.key"; chmod 0644 "$DEVICE_CA/ca.crt"
+  ok "device CA: $DEVICE_CA/ca.crt (10 years, home networks only). Import this one into phones and browsers"
+}
+
+# door_cert NAMES IPS: the front door's certificate, from the device CA.
+door_cert() {
+  cmd_ca_device >/dev/null
+  ( CA_CRT="$DEVICE_CA/ca.crt" CA_KEY="$DEVICE_CA/ca.key"
+    ca_next_serial() { printf '%d' "$((0x$(openssl rand -hex 7)))"; } # shared with other installations: no counting
+    cmd_ca_server edge-outside "$1" "$2" ) >/dev/null
+  openssl verify -CAfile "$DEVICE_CA/ca.crt" "$CA_DIR/servers/edge-outside/cert.pem" >/dev/null 2>&1 \
+    || die "the device CA does not cover one of these names or addresses: $1 $2. Set TORHAUS_DEVICE_CA_NAMES and make a new one (every device must import it again)"
+}
 
 ca_next_serial() {
   local n
@@ -1025,7 +1108,7 @@ cmd_matrix_install() {
   step "certificates"
   cmd_ca_server matrix "localhost,$(hostname -f 2>/dev/null || hostname)" "127.0.0.1${ip:+,$ip}" >/dev/null
   cmd_ca_server admin "localhost" "127.0.0.1" >/dev/null
-  cmd_ca_server edge-outside "localhost,$(hostname -f 2>/dev/null || hostname),$server_name" "127.0.0.1${ip:+,$ip}" >/dev/null
+  door_cert "localhost,$(hostname -f 2>/dev/null || hostname),$server_name" "127.0.0.1${ip:+,$ip}"
   cmd_ca_client edge-from-outside >/dev/null
   cmd_ca_client selftest >/dev/null
   ok "server: matrix, admin, edge-outside — client: edge-from-outside, selftest"
@@ -1737,7 +1820,7 @@ cmd_matrix_status() {
   step "the way in"
   local ip; ip="$(lan_ip)"
   say "  Matrix and the admin UI:  https://${ip:-127.0.0.1}:$PORT_EDGE_TLS"
-  say "  trust once on the device: $CA_CRT"
+  say "  trust once on the device: $DEVICE_CA/ca.crt"
   if [ -f "$MDIR/state/setup.json" ]; then
     human="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["approvers"][0])' "$MDIR/state/setup.json" 2>/dev/null || true)"
     say "  user:                     $human"
@@ -2627,6 +2710,7 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
             [--mode shell|selftest|agent] [--mem MB] [--vcpus N]
   torhaus vm list | vm rm NAME
   torhaus ca init                the installation's own certificate authority
+  torhaus ca device [--from DIR] the CA that phones and browsers trust; survives a wipe
   torhaus ca server NAME [dns,..] [ip,..]
   torhaus ca client NAME         a certificate for one device or agent (+ .p12)
   torhaus ca list | ca revoke NAME
@@ -2689,6 +2773,7 @@ case "${1:-}" in
   toolchain)   shift; cmd_toolchain "$@" ;;
   ca)          shift; case "${1:-}" in
                  init)   shift; cmd_ca_init "$@" ;;
+                 device) shift; cmd_ca_device "$@" ;;
                  server) shift; cmd_ca_server "$@" ;;
                  client) shift; cmd_ca_client "$@" ;;
                  list)   shift; cmd_ca_list "$@" ;;

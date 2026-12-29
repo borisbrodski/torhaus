@@ -9,7 +9,7 @@
 CA="/home/$TEST_USER/.local/share/torhaus/ca"
 eval "$(as_user "grep -E '^PORT_EDGE_TLS' ~/.config/torhaus/ports.env | sed 's/ *#.*//'")"
 DOOR="https://127.0.0.1:$PORT_EDGE_TLS"
-C="curl -sS --cacert $CA/ca.crt"
+C="curl -sS --cacert /home/$TEST_USER/.local/share/torhaus-ca/ca.crt"
 
 head1 "without a keystore the door knows nothing about one"
 assert_contains "no page" "$(as_user "$C -o /dev/null -w 'http=%{http_code}' $DOOR/ui/")" "http=404"

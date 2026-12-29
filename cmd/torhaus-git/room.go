@@ -85,7 +85,7 @@ func (m *matrix) call(method, path string, in, out any) error {
 	return nil
 }
 
-func (m *matrix) send(room string, content map[string]string) error {
+func (m *matrix) send(room string, content map[string]any) error {
 	return m.call("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(room)+"/send/m.room.message/g"+strconv.FormatInt(time.Now().UnixNano(), 36), content, nil)
 }
 
@@ -162,7 +162,7 @@ func (r *reviewRoom) link(owner, remote string, no int) string {
 	return r.base + "/admin/api/reviews/open?at=" + fmt.Sprintf("/%s/%s/pulls/%d", owner, remote, no)
 }
 
-func (r *reviewRoom) content(n news, owner string) map[string]string {
+func (r *reviewRoom) content(n news, owner string) map[string]any {
 	kind := "m.text"
 	if n.Quiet {
 		kind = "m.notice"
@@ -186,7 +186,7 @@ func (r *reviewRoom) content(n news, owner string) map[string]string {
 		}
 		rich += `<a href="` + html.EscapeString(at) + `">Open it in Forgejo</a>`
 	}
-	return map[string]string{"msgtype": kind, "body": plain, "format": "org.matrix.custom.html", "formatted_body": rich}
+	return map[string]any{"msgtype": kind, "body": plain, "format": "org.matrix.custom.html", "formatted_body": rich}
 }
 
 // tellHumans puts news in the line; the worker sends it.

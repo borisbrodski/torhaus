@@ -35,6 +35,19 @@ The CA is a P-256 key, valid ten years, `CA:TRUE, pathlen:0` — it can sign lea
 certificates and nothing else. Leaves are valid 825 days, with `serverAuth` or
 `clientAuth` and nothing more.
 
+## The CA that phones and browsers trust
+
+Devices trust a second CA, which signs only the certificate of the front door:
+`~/.local/share/torhaus-ca/ca.crt`. Import that one, once.
+
+- It lies outside `~/.local/share/torhaus`, so wiping an installation leaves it
+  and the next one uses it again.
+- `torhaus ca device --from DIR` takes over the one of another installation, so
+  several can share it. It opens nothing inside: the inner services accept only
+  certificates of the installation's own CA.
+- It carries name constraints: private addresses and names of a home network.
+  Even with its key, nobody can pass for a site on the internet.
+
 ## Enforcing them
 
 A listener is given the server certificate, the CA and the revocation list:

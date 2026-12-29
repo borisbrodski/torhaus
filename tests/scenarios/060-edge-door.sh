@@ -21,13 +21,13 @@ head1 "an inside service that demands a certificate"
 # told about the caller, instead of assuming.
 as_user "nohup python3 tests/helpers/inside-service.py \
   $CA/servers/testsrv/cert.pem $CA/servers/testsrv/key.pem $CA/ca.crt 127.0.0.1 24444 \
-  >/tmp/inside.log 2>&1 & echo \$! > /tmp/inside.pid; sleep 1" >/dev/null
+  >/tmp/$TEST_USER-inside.log 2>&1 & echo \$! > /tmp/$TEST_USER-inside.pid; sleep 1" >/dev/null
 as_user "nohup $BIN/torhaus-edge -listen 127.0.0.1:24080 -listen-tls 127.0.0.1:24443 \
   -tls-cert $CA/servers/edge-outside/cert.pem -tls-key $CA/servers/edge-outside/key.pem \
   -ca $CA/ca.crt \
   -client-cert $CA/clients/edge-from-outside/cert.pem \
   -client-key $CA/clients/edge-from-outside/key.pem \
-  -route /_matrix=https://127.0.0.1:24444 >/tmp/edge.log 2>&1 & echo \$! > /tmp/edge.pid; sleep 1" >/dev/null
+  -route /_matrix=https://127.0.0.1:24444 >/tmp/$TEST_USER-edge.log 2>&1 & echo \$! > /tmp/$TEST_USER-edge.pid; sleep 1" >/dev/null
 
 out="$(as_user "curl -sS -o /dev/null -w 'http=%{http_code}' https://127.0.0.1:24444/_matrix/x --cacert $CA/ca.crt 2>&1 | tail -1")"
 assert_contains "the inside refuses a caller with no certificate" "$out" "http=000"
@@ -63,14 +63,14 @@ assert_contains "the path survives the crossing"                 "$body" '"path"
 head1 "it is a door, not a proxy"
 out="$(as_user "curl -sS -o /dev/null -w 'http=%{http_code}' http://127.0.0.1:24080/_synapse/admin/v1/users 2>&1 | tail -1")"
 assert_contains "a path with no route is refused" "$out" "http=404"
-log_out="$(as_user "grep edge_refused /tmp/edge.log | tail -1")"
+log_out="$(as_user "grep edge_refused /tmp/$TEST_USER-edge.log | tail -1")"
 assert_contains "and the refusal is logged" "$log_out" "this is a door, not a proxy"
 
 head1 "the door's own identity"
-log_out="$(as_user "grep edge_started /tmp/edge.log | tail -1")"
+log_out="$(as_user "grep edge_started /tmp/$TEST_USER-edge.log | tail -1")"
 assert_contains "it says which certificate it presents" "$log_out" "edge-from-outside"
 assert_contains "and that it demands none from outside"  "$log_out" '"asks_outside_for_a_certificate":"no"'
 assert_contains "and names both listeners"               "$log_out" '"https":"127.0.0.1:24443"' 
 
-as_user "kill \$(cat /tmp/edge.pid) \$(cat /tmp/inside.pid) 2>/dev/null; rm -f /tmp/edge.pid /tmp/inside.pid; true" >/dev/null
+as_user "kill \$(cat /tmp/$TEST_USER-edge.pid) \$(cat /tmp/$TEST_USER-inside.pid) 2>/dev/null; rm -f /tmp/$TEST_USER-edge.pid /tmp/$TEST_USER-inside.pid; true" >/dev/null
 scenario_result

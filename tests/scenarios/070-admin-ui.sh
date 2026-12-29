@@ -15,7 +15,7 @@ assert_contains "it gets a server certificate" "$out" "servers/admintest"
 head1 "it demands a certificate like everything inside"
 as_user "nohup $BIN/torhaus-admin -listen 127.0.0.1:24543 -base-path /admin \
   -tls-cert $CA/servers/admintest/cert.pem -tls-key $CA/servers/admintest/key.pem \
-  -tls-ca $CA/ca.crt -tls-revoked $CA/revoked >/tmp/admin.log 2>&1 & echo \$! > /tmp/admin.pid; sleep 1" >/dev/null
+  -tls-ca $CA/ca.crt -tls-revoked $CA/revoked >/tmp/$TEST_USER-admin.log 2>&1 & echo \$! > /tmp/$TEST_USER-admin.pid; sleep 1" >/dev/null
 
 out="$(as_user "curl -sS -o /dev/null -w 'http=%{http_code}' --cacert $CA/ca.crt https://127.0.0.1:24543/admin/api/snapshot 2>&1 | tail -1")"
 assert_contains "no certificate, no view" "$out" "http=000"
@@ -41,7 +41,7 @@ out="$(printf '%s' "$snap" | python3 -c 'import sys,json;d=json.load(sys.stdin);
 assert_contains "and every node says which zone it is in" "$out" "every node says where it stands"
 
 head1 "who looked at it is written down"
-log="$(as_user "grep admin_client /tmp/admin.log | tail -1")"
+log="$(as_user "grep admin_client /tmp/$TEST_USER-admin.log | tail -1")"
 assert_contains "the certificate that looked is named" "$log" "edge-from-outside"
 
 head1 "it reads, it does not act"
@@ -52,5 +52,5 @@ for path in /admin/api/approve /admin/api/restart /admin/api/vm/start; do
   assert_contains "there is no $path" "$out" "http=404"
 done
 
-as_user "kill \$(cat /tmp/admin.pid) 2>/dev/null; rm -f /tmp/admin.pid; true" >/dev/null
+as_user "kill \$(cat /tmp/$TEST_USER-admin.pid) 2>/dev/null; rm -f /tmp/$TEST_USER-admin.pid; true" >/dev/null
 scenario_result

@@ -33,3 +33,25 @@ func TestAReplyToAHeldMessageNeverReachesAnAgent(t *testing.T) {
 		t.Fatal("a reply to an ordinary message must still be delivered")
 	}
 }
+
+// Regression, 2026-12-29 on t1: the result of a review stood in the agent's
+// room, and the proxy kept it from the agent like a hold notice.
+func TestOnlyMarkedMessagesOfTheInstallationReachAnAgent(t *testing.T) {
+	p := &proxy{setup: Setup{Torhaus: Account{UserID: "@torhaus:test"}}}
+	say := func(sender string, content map[string]any) map[string]any {
+		content["msgtype"] = "m.text"
+		return map[string]any{"type": "m.room.message", "sender": sender, "event_id": "$x", "content": content}
+	}
+	if !p.visibleToAgent(say("@torhaus:test", map[string]any{"body": "🔁 Push #2 was refused", "org.torhaus.for_agent": true}), "@agent:test") {
+		t.Error("the result of a review does not reach the agent")
+	}
+	for _, c := range []map[string]any{
+		{"body": "⚠️ Held, not delivered"},
+		{"body": "🔁 Push #2 was refused"},
+		{"body": "x", "org.torhaus.for_agent": "true"},
+	} {
+		if p.visibleToAgent(say("@torhaus:test", c), "@agent:test") {
+			t.Errorf("%v reached the agent", c)
+		}
+	}
+}

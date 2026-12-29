@@ -8,7 +8,7 @@
 CA="/home/$TEST_USER/.local/share/torhaus/ca"
 eval "$(as_user "grep -E '^PORT_EDGE_TLS' ~/.config/torhaus/ports.env | sed 's/ *#.*//'")"
 DOOR="https://127.0.0.1:$PORT_EDGE_TLS"
-C="curl -sS --cacert $CA/ca.crt"
+C="curl -sS --cacert /home/$TEST_USER/.local/share/torhaus-ca/ca.crt"
 
 head1 "the door serves no web client until one is installed"
 out="$(as_user "$C -o /dev/null -w 'http=%{http_code}' $DOOR/element/")"

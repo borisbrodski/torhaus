@@ -10,7 +10,7 @@ C="/home/$TEST_USER/.config/torhaus"
 D="/home/$TEST_USER/.local/share/torhaus"
 eval "$(as_user "grep -E '^PORT_EDGE_TLS' ~/.config/torhaus/ports.env | sed 's/ *#.*//'")"
 DOOR="https://127.0.0.1:$PORT_EDGE_TLS"
-CURL="curl -sS --cacert $D/ca/ca.crt"
+CURL="curl -sS --cacert /home/$TEST_USER/.local/share/torhaus-ca/ca.crt"
 unit() { as_user "cat ~/.config/systemd/user/torhaus-$1.service 2>/dev/null"; }
 apply() { as_user "$X ./install/torhaus config apply 2>&1"; }
 api() { as_user "curl -sS --unix-socket $D/review/run/forgejo.sock -H \"Authorization: token \$(cat $D/git/forge-token)\" 'http://f/api/v1/repos/torhaus/self$1'"; }
@@ -63,6 +63,8 @@ hpost /issues/1/comments '{"body":"Why two lines? Answer in one sentence, change
 HROOM="$(as_user "python3 -c 'import json,urllib.parse;print(urllib.parse.quote(json.load(open(\"/home/$TEST_USER/torhaus-harness/state/harness.json\"))[\"room_id\"],safe=\"\"))'")"
 for i in $(seq 1 20); do said="$(mx "/rooms/$HROOM/messages?dir=b&limit=20")"; case "$said" in *"Why two lines"*) break;; esac; sleep 2; done
 assert_contains "it is told in its room"         "$said" "It is still held; nothing is decided"
+for i in $(seq 1 20); do heard="$(as_user "$X journalctl --user -u torhaus-harness --since '-5min' --no-pager -o cat | grep -A3 review_result")"; case "$heard" in *task_started*) break;; esac; sleep 2; done
+assert_contains "the agent itself hears it, as a task" "$heard" "task_started"
 assert_contains "the push stays held"            "$(status)" "held /torhaus/self/pulls/1"
 R="podman exec torhaus-harness /home/agent/bin/torhaus-review"
 for i in $(seq 1 20); do out="$(as_user "$R 2>&1")"; case "$out" in *self#1*) break;; esac; sleep 2; done

@@ -874,6 +874,9 @@ func (p *proxy) agentSync(w http.ResponseWriter, r *http.Request, agent, tok str
 	json.NewEncoder(w).Encode(doc)
 }
 
+// forAgent marks a message of the installation's account that an agent reads.
+const forAgent = "org.torhaus.for_agent"
+
 // visibleToAgent decides for one timeline event. Caller holds p.mu.
 func (p *proxy) visibleToAgent(e any, agent string) bool {
 	ev, _ := e.(map[string]any)
@@ -890,7 +893,11 @@ func (p *proxy) visibleToAgent(e any, agent string) bool {
 		return false // reactions, redactions and anything else: not for agents
 	}
 	if sender == p.setup.Torhaus.UserID {
-		return false // hold notices are for humans
+		// Hold notices are for humans. What the git gateway writes for the agent,
+		// the outcome of a review, says so in a field of its own: no text in a
+		// notice, quoted from an agent or not, can pass for it.
+		content, _ := ev["content"].(map[string]any)
+		return content[forAgent] == true
 	}
 	if h := p.st.Held[id]; h != nil && sender != agent {
 		// held and rejected: never. approved: delivered through Pending, once.
