@@ -623,6 +623,20 @@ cmd_build() {
   done
 }
 
+# A running part keeps the program it was started with, and the settings schema
+# is built into the program: after an update an old admin page calls new settings
+# wrong. So whatever runs a program that was replaced is started again.
+restart_replaced() {
+  local u pid exe
+  for u in $(sysd list-units 'torhaus-*.service' --state=running --no-legend --plain | awk '{print $1}'); do
+    pid="$(sysd show "$u" -p MainPID --value)"
+    exe="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
+    case "$exe" in
+      "$BIN"/*" (deleted)") sysd restart "$u" && ok "restarted ${u%.service}: its program is new" ;;
+    esac
+  done
+}
+
 # ---- the installation's own certificate authority ----------------------------
 #
 # Every installation has its own CA, and every HTTPS client has to present a
@@ -1173,7 +1187,7 @@ Description=Torhaus edge: the one door from outside into the installation
 After=torhaus-demo-proxy.service
 
 [Service]
-ExecStart=$BIN/torhaus-edge -listen-tls 0.0.0.0:$PORT_EDGE_TLS -tls-cert $CA_DIR/servers/edge-outside/cert.pem -tls-key $CA_DIR/servers/edge-outside/key.pem -ca $CA_CRT -client-cert $CA_DIR/clients/edge-from-outside/cert.pem -client-key $CA_DIR/clients/edge-from-outside/key.pem -route /_matrix=https://127.0.0.1:$PORT_MATRIX -route /.well-known/matrix=https://127.0.0.1:$PORT_MATRIX -route /admin=https://127.0.0.1:$PORT_ADMIN$( [ -f "$DATA/element/web/index.html" ] && echo " -element $DATA/element/web")
+ExecStart=$BIN/torhaus-edge -listen-tls 0.0.0.0:$PORT_EDGE_TLS -tls-cert $CA_DIR/servers/edge-outside/cert.pem -tls-key $CA_DIR/servers/edge-outside/key.pem -ca $CA_CRT -client-cert $CA_DIR/clients/edge-from-outside/cert.pem -client-key $CA_DIR/clients/edge-from-outside/key.pem -route /_matrix=https://127.0.0.1:$PORT_MATRIX -route /.well-known/matrix=https://127.0.0.1:$PORT_MATRIX -route /admin=https://127.0.0.1:$PORT_ADMIN$( [ -f "$DATA/element/web/index.html" ] && echo " -element $DATA/element/web")$(keystore_route_args)
 Restart=always
 RestartSec=5
 
@@ -1902,14 +1916,15 @@ packages_unit() {
     return 0
   fi
   local days args=""
-  days="$(conf_get TORHAUS_PACKAGES_COOLDOWN_DAYS)"; days="${days:-14}"
+  days="$(conf_get TORHAUS_PACKAGES_COOLDOWN_DAYS)"; days="${days:-7}"
+  [ "$(conf_get TORHAUS_PACKAGES_NEWER)" = ask ] && args=" -ask"
   conf_has TORHAUS_PACKAGES_NPM && args="$args -npm '$(conf_get TORHAUS_PACKAGES_NPM)'"
   conf_has TORHAUS_PACKAGES_MAVEN && args="$args -maven '$(conf_get TORHAUS_PACKAGES_MAVEN)'"
   conf_has TORHAUS_PACKAGES_GRADLE_DIST && args="$args -gradle-dist '$(conf_get TORHAUS_PACKAGES_GRADLE_DIST)'"
   install -d -m 0700 "$PKG_DIR" "$PKG_DIR/run"
   unit_write torhaus-packages <<UNIT
 [Unit]
-Description=Torhaus package mirror: libraries for the sandbox, read only, held when new
+Description=Torhaus package mirror: libraries for the sandbox, read only, as they were some days ago
 
 [Service]
 ExecStart=$BIN/torhaus-packages -socket $PKG_DIR/run/packages.sock -dir $PKG_DIR -cooldown $((days * 24))h$args
@@ -1923,7 +1938,7 @@ UNIT
   sysd daemon-reload
   sysd enable -q torhaus-packages.service
   sysd restart torhaus-packages.service
-  ok "package mirror: cooldown $days days, held packages on the admin page"
+  ok "package mirror: the registries as they were $days days ago"
 }
 
 # The keystore: OpenBao on a Unix socket, its data and its unseal key in this
@@ -1952,15 +1967,18 @@ keystore_unit() {
   if [ "$(conf_get TORHAUS_KEYSTORE)" != true ]; then
     sysd disable -q --now torhaus-keystore.service >/dev/null 2>&1 || true
     rm -f "$UNITS/torhaus-keystore.service"
+    keystore_routes
     return 0
   fi
   keystore_fetch
   install -d -m 0700 "$KS_DIR" "$KS_DIR/data" "$KS_DIR/run"
   # Raft is OpenBao's own storage, on one node here. It needs a cluster address,
   # which only a TCP listener gives: so there is one, on loopback, with a port of
-  # this installation's own. No sandbox has a network to reach it, and the API
-  # still wants a token; the gateways use the Unix socket.
-  local port=$((30000 + 2 * ($(id -u) % 1000)))
+  # this installation's own. It answers only to a client certificate of this CA,
+  # which the edge has: that is how a human reaches the page. No sandbox has a
+  # network to reach it; the gateways use the Unix socket.
+  local port; port="$(keystore_port)"
+  [ -f "$CA_DIR/servers/keystore/cert.pem" ] || cmd_ca_server keystore "localhost" "127.0.0.1" >/dev/null
   cat > "$KS_DIR/bao.hcl" <<HCL
 # Written by torhaus.
 storage "raft" {
@@ -1974,11 +1992,14 @@ listener "unix" {
 listener "tcp" {
   address         = "127.0.0.1:$port"
   cluster_address = "127.0.0.1:$((port + 1))"
-  tls_disable     = true
+  tls_cert_file   = "$CA_DIR/servers/keystore/cert.pem"
+  tls_key_file    = "$CA_DIR/servers/keystore/key.pem"
+  tls_client_ca_file = "$CA_CRT"
+  tls_require_and_verify_client_cert = true
 }
-ui           = false
-api_addr     = "http://127.0.0.1:$port"
-cluster_addr = "http://127.0.0.1:$((port + 1))"
+ui           = true
+api_addr     = "https://127.0.0.1:$port"
+cluster_addr = "https://127.0.0.1:$((port + 1))"
 log_level    = "warn"
 HCL
   chmod 0600 "$KS_DIR/bao.hcl"
@@ -1999,7 +2020,52 @@ UNIT
   sysd daemon-reload
   sysd enable -q torhaus-keystore.service
   sysd restart torhaus-keystore.service
-  ok "keystore: $KS_DIR (OpenBao $TORHAUS_OPENBAO_VERSION, Unix socket only)"
+  keystore_routes
+  ok "keystore: $KS_DIR (OpenBao $TORHAUS_OPENBAO_VERSION; the gateways use its Unix socket)"
+  if [ -f "$UNITS/torhaus-edge.service" ]; then
+    . "$CONF/ports.env"
+    say "  its page: https://<this machine>:$PORT_EDGE_TLS/ui/   the login: $0 keystore login"
+  fi
+}
+
+keystore_port() { echo $((30000 + 2 * ($(id -u) % 1000))); }
+
+# The routes of the keystore's page, for the edge: none without a keystore.
+keystore_route_args() {
+  [ -f "$UNITS/torhaus-keystore.service" ] || return 0
+  local to; to="https://127.0.0.1:$(keystore_port)"
+  printf ' -route /ui=%s -route /v1=%s' "$to" "$to"
+}
+
+# Puts them on the edge, or takes them off. Only this one line of its unit changes.
+keystore_routes() {
+  local unit="$UNITS/torhaus-edge.service" before
+  [ -f "$unit" ] || return 0
+  before="$(sha256sum < "$unit")"
+  sed -i -E '/^ExecStart=/s# -route /(ui|v1)=[^ ]*##g' "$unit"
+  sed -i "/^ExecStart=/s|\$|$(keystore_route_args)|" "$unit"
+  [ "$before" = "$(sha256sum < "$unit")" ] && return 0
+  sysd daemon-reload
+  sysd restart torhaus-edge.service
+}
+
+# The human's login to the page. It may store, list and delete secrets, and not
+# read a value: the page shares its address with a chat client that shows what
+# agents write, so a stolen session must not be able to take a secret away.
+keystore_human() {
+  local pw="$KS_DIR/ui-password"
+  export BAO_TOKEN; BAO_TOKEN="$(bao_root)"
+  bao auth list -format=json | grep -q '"userpass/"' || bao auth enable userpass >/dev/null
+  printf '%s\n' '# Written by torhaus: what the human may do on the page.' \
+    'path "secret/data/*" { capabilities = ["create", "update", "patch", "delete"] }' \
+    'path "secret/metadata" { capabilities = ["list"] }' \
+    'path "secret/metadata/*" { capabilities = ["list", "read", "delete"] }' \
+    | bao policy write torhaus-human - >/dev/null
+  if [ ! -s "$pw" ]; then
+    ( umask 077; openssl rand -base64 18 > "$pw" )
+  fi
+  printf '%s' "$(cat "$pw")" | bao write auth/userpass/users/admin password=- token_policies=torhaus-human token_ttl=1h token_max_ttl=8h >/dev/null
+  unset BAO_TOKEN
 }
 
 # Run by systemd after the server starts: the first time it initialises the
@@ -2031,6 +2097,7 @@ keystore_unseal() {
   for i in $(seq 1 100); do BAO_TOKEN="$(bao_root)" bao secrets list >/dev/null 2>&1 && break; sleep 0.2; done
   BAO_TOKEN="$(bao_root)" bao secrets list -format=json | grep -q '"secret/"' \
     || BAO_TOKEN="$(bao_root)" bao secrets enable -path=secret kv-v2 >/dev/null
+  keystore_human
   keystore_gateway_token
 }
 
@@ -2057,7 +2124,7 @@ path \"secret/data/$n\" { capabilities = [\"read\"] }"; done
   fi
 }
 
-cmd_keystore() { # torhaus keystore install | unseal | status
+cmd_keystore() { # torhaus keystore install | unseal | status | login
   case "${1:-}" in
     install) keystore_unit ;;
     unseal)  keystore_unseal ;;
@@ -2066,7 +2133,13 @@ cmd_keystore() { # torhaus keystore install | unseal | status
       say "  $(sysd is-active torhaus-keystore.service)  torhaus-keystore"
       BAO_TOKEN="$(bao_root)" bao kv list -format=json secret/ 2>/dev/null | python3 -c 'import json,sys
 for k in json.load(sys.stdin): print("  secret:", k)' || say "  no secrets yet" ;;
-    *) die "keystore install | unseal | status" ;;
+    login)
+      [ -s "$KS_DIR/ui-password" ] || die "no keystore with a page yet (keystore.enabled in torhaus.yaml, then: $0 keystore install)"
+      . "$CONF/ports.env"
+      say "  page:     https://<this machine>:$PORT_EDGE_TLS/ui/   (method: Username)"
+      say "  user:     admin"
+      say "  password: $(cat "$KS_DIR/ui-password")" ;;
+    *) die "keystore install | unseal | status | login" ;;
   esac
 }
 
@@ -2330,6 +2403,7 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
   torhaus secret put NAME k=v k=@file put a login into the keystore, for a gateway (values never printed)
   torhaus secret list|delete NAME     the names in the keystore; delete one
   torhaus keystore status             the keystore and the names of its secrets
+  torhaus keystore login              the address and login of the keystore's page
   torhaus admin actions [open|login]  whether the admin view's buttons ask for a login (open: showroom only)
   torhaus element install|uninstall|status  a Matrix web client at the door's /element/ (test installations)
   torhaus build                  build the Torhaus services with a pinned Go
@@ -2351,7 +2425,7 @@ case "${1:-}" in
   fetch)       shift; cmd_fetch "$@" ;;
   install)     shift; cmd_install "$@" ;;
   image)       shift; case "${1:-}" in build) shift; cmd_image_build "$@" ;; *) usage; exit 1 ;; esac ;;
-  build)       shift; cmd_build "$@" ;;
+  build)       shift; cmd_build "$@"; restart_replaced ;;
   toolchain)   shift; cmd_toolchain "$@" ;;
   ca)          shift; case "${1:-}" in
                  init)   shift; cmd_ca_init "$@" ;;

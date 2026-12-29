@@ -89,6 +89,7 @@ func newTestMirror(t *testing.T) (*mirror, *httptest.Server, *int64) {
 	dir := t.TempDir()
 	m := &mirror{
 		cooldown:   14 * 24 * time.Hour,
+		ask:        true,
 		now:        func() time.Time { return now },
 		npm:        up.URL + "/npm/",
 		maven:      []string{up.URL + "/maven2/"},

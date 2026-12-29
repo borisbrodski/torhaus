@@ -235,8 +235,9 @@ func (h *harness) toolLines() []string {
 		seed := filepath.Join(h.home, "bin", "torhaus-gradle-seed")
 		lines = append(lines,
 			"- a package mirror is your only source of libraries: npm, Maven and Gradle are already set up to use it (~/.npmrc, ~/.gradle/init.d, ~/.m2).",
-			"  It serves only versions older than the installation's cooldown. A newer one is held for a human, and the error says so;",
-			"  use an older version, or say in your report which package you need and why. Asking again does not release it.",
+			"  It shows the registries as they were some days ago: newer versions are not listed, and asking for one by name is refused.",
+			"  A lock file may name such versions. Then make it again from what the mirror shows (npm: delete package-lock.json and node_modules, npm install),",
+			"  and say so in your report. If you need one certain newer version, say which and why.",
 			"  Gradle wrappers: run `"+seed+"` in a project before ./gradlew, so the wrapper finds its distribution.",
 		)
 	}

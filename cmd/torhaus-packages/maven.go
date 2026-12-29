@@ -13,7 +13,7 @@ var mavenPart = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
 
 // serveMaven answers a path of a Maven repository. Each upstream is asked in
 // order; the first that has the file is used. Files of a version are held by
-// their publishing time; metadata and checksums of the listing are not.
+// their publishing time; a listing leaves out the versions that are too new.
 func (m *mirror) serveMaven(w http.ResponseWriter, r *http.Request, p string) {
 	parts := strings.Split(p, "/")
 	for _, s := range parts {
@@ -30,8 +30,12 @@ func (m *mirror) serveMaven(w http.ResponseWriter, r *http.Request, p string) {
 		name = strings.Join(parts[:len(parts)-3], ".") + ":" + parts[len(parts)-3]
 	}
 	var failed error
+	dir := strings.TrimSuffix(p, "/"+file)
 	for _, up := range m.maven {
 		src := up + p
+		if isMeta { // its checksum is made here, from the listing as it is handed out
+			src = up + dir + "/maven-metadata.xml"
+		}
 		path := m.cachePath(src)
 		if isMeta {
 			// Listings change; they are asked for again after a while.
@@ -47,7 +51,7 @@ func (m *mirror) serveMaven(w http.ResponseWriter, r *http.Request, p string) {
 					}
 				}
 			}
-			m.send(w, r, path, eco, p, "", true)
+			m.serveListing(w, up, dir, file, path)
 			return
 		}
 		// One GET: the file and its publishing time come together.

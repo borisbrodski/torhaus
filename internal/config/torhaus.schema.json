@@ -209,7 +209,7 @@
       }
     },
     "packages": {
-      "description": "The package mirror: the only place the agent gets libraries from. Read only; a package newer than the cooldown is held until a human allows it on the admin page; every download is logged.",
+      "description": "The package mirror: the only place the agent gets libraries from. Read only. It shows the registries as they were some days ago, so a build never chooses a version that was published since; every download is logged.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -220,11 +220,20 @@
           "x-applies": "reinstall"
         },
         "cooldown_days": {
-          "description": "A version published fewer days ago than this is held for a human. New releases are where supply-chain attacks land; most are found within two weeks.",
+          "description": "How many days back the mirror looks. Versions published since are not listed. Attacks on the supply chain arrive with new releases, and most are found within days.",
           "type": "integer",
           "minimum": 0,
           "maximum": 365,
+          "default": 7,
           "x-env": "TORHAUS_PACKAGES_COOLDOWN_DAYS",
+          "x-applies": "reinstall"
+        },
+        "newer_versions": {
+          "description": "What happens when the agent asks for a newer version by its exact number, as a lock file does. hide: it is refused, with the advice to make the lock file again. ask: it is also put on the review page, where a human can allow it.",
+          "type": "string",
+          "enum": ["hide", "ask"],
+          "default": "hide",
+          "x-env": "TORHAUS_PACKAGES_NEWER",
           "x-applies": "reinstall"
         },
         "npm": {

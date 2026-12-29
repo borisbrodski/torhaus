@@ -29,6 +29,7 @@ import (
 
 type mirror struct {
 	cooldown   time.Duration
+	ask        bool // a version that is too new waits for a human; otherwise it is just not there
 	now        func() time.Time
 	npm        string   // upstream npm registry, ending in /; "" = off
 	maven      []string // upstream Maven repositories, in order; empty = off
@@ -52,7 +53,8 @@ func main() {
 	socket := flag.String("socket", "", "Unix socket to listen on; only a sandbox that may install packages gets it")
 	self := flag.String("self", "http://127.0.0.1:8083", "the mirror's address inside the sandbox")
 	dir := flag.String("dir", "", "the mirror's own folder: cache/, held/, allowed.txt, packages.jsonl")
-	cooldown := flag.Duration("cooldown", 14*24*time.Hour, "a package newer than this is held for a human")
+	cooldown := flag.Duration("cooldown", 7*24*time.Hour, "the mirror shows the registries as they were this long ago")
+	ask := flag.Bool("ask", false, "a newer version that is asked for by name is held for a human to allow")
 	npm := flag.String("npm", "https://registry.npmjs.org/", "upstream npm registry; empty switches npm off")
 	maven := flag.String("maven", "https://repo.maven.apache.org/maven2/,https://plugins.gradle.org/m2/", "upstream Maven repositories, comma-separated, tried in order; empty switches Maven off")
 	gradleDist := flag.String("gradle-dist", "https://services.gradle.org/distributions/", "upstream of the Gradle distributions; empty switches them off")
@@ -63,7 +65,7 @@ func main() {
 		os.Exit(2)
 	}
 	m := &mirror{
-		cooldown: *cooldown, now: time.Now, self: strings.TrimRight(*self, "/"),
+		cooldown: *cooldown, ask: *ask, now: time.Now, self: strings.TrimRight(*self, "/"),
 		npm: slash(*npm), gradleDist: slash(*gradleDist), maxBytes: *maxBytes,
 		cache: filepath.Join(*dir, "cache"), held: filepath.Join(*dir, "held"),
 		allowFile: filepath.Join(*dir, "allowed.txt"),
@@ -189,6 +191,16 @@ func (m *mirror) heldAnswer(w http.ResponseWriter, eco, name, version string, pu
 		return
 	}
 	age := ageDays(m.now(), published)
+	if !m.ask {
+		m.rec.log("package_too_new", "ecosystem", eco, "name", name, "version", version, "age_days", fmt.Sprint(age))
+		how := "Use an older version; the listing names the ones there are."
+		if eco == "npm" {
+			how = "If package-lock.json names it, delete package-lock.json and node_modules and run npm install: npm then chooses versions that are here."
+		}
+		refuse(w, eco, fmt.Sprintf("%s %s@%s is %d days old. This mirror shows the registry as it was %d days ago, so that version is not here. %s",
+			eco, name, version, age, int(m.cooldown.Hours()/24), how))
+		return
+	}
 	if err := holds.Hold(m.held, eco, name, version, age, m.now()); err != nil {
 		log.Printf("hold: %v", err)
 	}
