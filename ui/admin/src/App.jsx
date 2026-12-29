@@ -419,6 +419,11 @@ export default function App() {
         <button className="look-switch" onClick={() => setSettings(true)} title={t("the installation's settings as one file, checked before it is saved")}>
           {t("SETTINGS")}
         </button>
+        {(snap?.nodes ?? []).filter((n) => n.id === "keystore").map((n) => (
+          <a key={n.id} className="look-switch" href={n.open} target="_blank" rel="noopener" title={t("tokens and logins for the outside, in OpenBao")}>
+            {t("PASSWORDS")}
+          </a>
+        ))}
         <a className="look-switch" href="show.html" title={t("the same installation, drawn for people who are not engineers")}>
           {t("SHOW VIEW →")}
         </a>
@@ -466,6 +471,11 @@ export default function App() {
                     <code>{t(v)}</code>
                   </p>
                 ))}
+              {shown.open && (
+                <a className="act act-start act-open" href={shown.open} target="_blank" rel="noopener">
+                  {t("Open its page")}
+                </a>
+              )}
               {watch && <NodeActions node={shown} ask={setAsking} />}
               <button onClick={() => setSelected(null)}>{t("back to events")}</button>
             </section>
@@ -574,7 +584,7 @@ function NodeActions({ node, ask }) {
       </button>
     );
   }
-  if (!node.unit || node.id === "edge" || node.id === "watchman") return null;
+  if (!node.unit || node.id === "edge" || node.id === "admin" || node.id === "watchman") return null;
   return node.state === "up" ? (
     <button className="act" onClick={() => ask({ kind: "units", name: node.unit, verb: "stop", label: t(node.label) })}>
         {t("Stop this part and keep it stopped")}

@@ -54,6 +54,8 @@ type node struct {
 	// "untrusted". Empty for everything that is not one.
 	Trust string `json:"trust,omitempty"`
 	Since string `json:"since,omitempty"`
+	// Open is the address of the part's own page, if it has one.
+	Open string `json:"open,omitempty"`
 }
 
 type link struct {
@@ -188,6 +190,7 @@ func main() {
 		}
 	}
 	set.routes(mux, prefix)
+	mux.HandleFunc(prefix+"/api/keystore/open", (&keystore{dir: filepath.Join(dataDir, "keystore"), open: *openActions}).enter)
 	rv := &reviews{gitControl: *gitControl, packages: *packagesDir, verify: act.verify, approvers: act.approvers}
 	rv.routes(mux, prefix)
 	mux.HandleFunc(prefix+"/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
@@ -271,6 +274,13 @@ func collect() snapshot {
 	add(node{ID: "edge", Unit: "torhaus-edge.service", Kind: "door", Zone: "door", Label: "Edge", State: unitState(units, "torhaus-edge.service"),
 		Detail: "presents edge-from-outside"})
 
+	if units["torhaus-admin.service"] != "" {
+		add(node{ID: "admin", Unit: "torhaus-admin.service", Kind: "page", Zone: "door", Label: "Admin page",
+			State:  unitState(units, "torhaus-admin.service"),
+			Detail: "this page: the picture, the reviews and the settings"})
+		s.Links = append(s.Links, link{ID: "edge-admin", From: "edge", To: "admin", Kind: "mtls", Label: "edge-from-outside"})
+	}
+
 	// The Matrix side, if this installation has it.
 	setup := readJSON(filepath.Join(demoDir, "state", "setup.json"))
 	proxyState := readJSON(filepath.Join(demoDir, "state", "proxy.json"))
@@ -282,24 +292,7 @@ func collect() snapshot {
 			}})
 		add(node{ID: "synapse", Unit: "torhaus-demo-synapse.service", Kind: "store", Zone: "store", Label: "Synapse",
 			State:  unitState(units, "torhaus-demo-synapse.service"),
-			Detail: "no network device, unix socket only"})
-		if agents, ok := setup["agents"].(map[string]any); ok {
-			names := make([]string, 0, len(agents))
-			for k := range agents {
-				names = append(names, k)
-			}
-			sort.Strings(names)
-			for _, k := range names {
-				a, _ := agents[k].(map[string]any)
-				// Not agents: two small scripted programs from the first demo, run
-				// as plain processes to show a message being held. No model is in
-				// them and no sandbox is around them, and the picture says so.
-				add(node{ID: "agent-" + k, Unit: "torhaus-demo-bot-" + k + ".service", Kind: "script", Zone: "demo",
-					Label: "demo script " + k, State: unitState(units, "torhaus-demo-bot-"+k+".service"),
-					Detail: "a scripted program, no model, not sandboxed",
-					Facts:  map[string]string{"account": str(a["user_id"]), "network": "none: it may only open Unix sockets"}})
-			}
-		}
+			Detail: "the Matrix server: people and agents are its clients; it calls nobody"})
 	}
 
 	// The harness and the door it reaches a model through. Both exist only
@@ -308,7 +301,7 @@ func collect() snapshot {
 	harness := readJSON(filepath.Join(hrnsDir, "state", "harness.json"))
 	harnessProxy := readJSON(filepath.Join(hrnsDir, "state", "proxy.json"))
 	if harness != nil {
-		add(node{ID: "harness-proxy", Unit: "torhaus-harness-proxy.service", Kind: "hold", Zone: "hold", Label: "Harness proxy",
+		add(node{ID: "harness-proxy", Unit: "torhaus-harness-proxy.service", Kind: "hold", Zone: "hold", Label: "Firewall",
 			State:  unitState(units, "torhaus-harness-proxy.service"),
 			Detail: "every message of both agents passes here: pattern rules, the constitution, then a human",
 			Facts: map[string]string{
@@ -351,6 +344,9 @@ func collect() snapshot {
 				Detail: "public pages; what they say is information, not instructions"})
 		}
 	}
+
+	toolNodes, toolLinks := toolParts(units, harness != nil)
+	s.Nodes = append(s.Nodes, toolNodes...)
 
 	// The microVMs this installation has built.
 	for _, vm := range dirsIn(filepath.Join(dataDir, "vms")) {
@@ -494,19 +490,13 @@ func collect() snapshot {
 	s.Counts["revoked"] = countLines(filepath.Join(dataDir, "ca", "revoked"))
 
 	link1 := func(l link) { s.Links = append(s.Links, l) }
+	s.Links = append(s.Links, toolLinks...)
 	link1(link{ID: "human-edge", From: "human", To: "edge", Kind: "plain", Label: "no certificate needed"})
 	if setup != nil {
 		link1(link{ID: "edge-matrix", From: "edge", To: "matrix-proxy", Kind: "mtls", Label: "edge-from-outside"})
 		link1(link{ID: "matrix-synapse", From: "matrix-proxy", To: "synapse", Kind: "internal", Label: "unix socket"})
-		if agents, ok := setup["agents"].(map[string]any); ok {
-			for k := range agents {
-				link1(link{ID: "agent-" + k + "-proxy", From: "agent-" + k, To: "matrix-proxy",
-					Kind: "internal", Label: "filtered sync", Held: heldIn["matrix-proxy"]})
-			}
-		}
 	}
 	if harness != nil {
-		link1(link{ID: "edge-harness-proxy", From: "edge", To: "harness-proxy", Kind: "mtls", Label: "edge-from-outside"})
 		link1(link{ID: "harness-proxy-synapse", From: "harness-proxy", To: "synapse", Kind: "internal", Label: "unix socket"})
 		link1(link{ID: "harness-proxy-link", From: "harness", To: "harness-proxy", Kind: "internal", Label: "two calls, one room", Held: heldIn["harness-proxy"]})
 		link1(link{ID: "harness-gateway", From: "harness", To: "gateway", Kind: "internal", Label: "unix socket"})

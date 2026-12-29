@@ -29,6 +29,8 @@ export function roleOf(node) {
       return "script";
     case "watch":
       return "watch";
+    case "page":
+      return "page";
     default:
       return "filter";
   }
@@ -47,6 +49,7 @@ export const ROLE_LABEL = {
   judge: "trusted model",
   script: "demo script",
   watch: "watchman",
+  page: "admin page",
   cloud: "outside",
 };
 
@@ -66,6 +69,7 @@ export const ROLE_HUE = {
   model: "#f0a6c8", // the untrusted model: pink
   judge: "#5eead4", // the trusted model: teal
   watch: "#f5f0e1", // the watchman: near white, it looks at everything
+  page: "#c3d3e8",
   cloud: "#9fb4d2",
 };
 
@@ -79,4 +83,5 @@ export const KIND_LABEL = {
   outside: "outside",
   script: "demo script",
   watch: "watchman",
+  page: "admin page",
 };

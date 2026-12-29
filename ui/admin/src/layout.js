@@ -34,6 +34,7 @@ const ZONE_OF_KIND = {
   agent: "agents",
   script: "demo",
   watch: "door",
+  page: "door",
   vm: "agents",
   outside: "outside",
 };

@@ -144,7 +144,16 @@ export const WatchIcon = () => (
   </svg>
 );
 
+// A window with a bar: a page for people.
+export const PageIcon = () => (
+  <svg {...S}>
+    <rect x="3.2" y="4.6" width="17.6" height="14.8" rx="2" />
+    <path d="M3.2 9h17.6M6.2 6.8h.01M8.8 6.8h.01M7 12.8h5M7 15.8h8" />
+  </svg>
+);
+
 const BY_ROLE = {
+  page: PageIcon,
   script: ScriptIcon,
   judge: JudgeIcon,
   watch: WatchIcon,
