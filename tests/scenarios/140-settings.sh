@@ -58,6 +58,11 @@ assert_contains "the agents are back"              "$(sleep 5; active harness; a
 
 assert_contains "the watchman has its own limits" "$(as_user "printf '\nwatchman:\n  memory_free_percent: 1.5\n' >> $C/torhaus.yaml" >/dev/null; apply >/dev/null; unit watch)" "-memory-free 1.5"
 
+assert_contains "the agent says what it does as often as asked" "$(as_user "python3 - <<'PY'
+p='$C/torhaus.yaml'; s=open(p).read()
+open(p,'w').write(s.replace('  worker:\n','  worker:\n    progress_minutes: 7\n',1))
+PY" >/dev/null; apply >/dev/null; unit harness)" "-progress 7m"
+
 head1 "applying the same file again disturbs nothing"
 before="$(as_user "$X systemctl --user show torhaus-harness torhaus-gateway torhaus-keystore torhaus-research -p MainPID --value")"
 assert_contains "it says so" "$(apply)" "nothing changed"

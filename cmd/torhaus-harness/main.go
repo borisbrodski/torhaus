@@ -81,6 +81,8 @@ type harness struct {
 	lang       atomic.Value   // "de" or "en", from the constitution
 	session    atomic.Int64   // bumped by !fresh, so the next task starts clean
 	txn        atomic.Uint64
+	stepAt     atomic.Int64  // when the model last sent something
+	progress   time.Duration // how often a running task says what it does
 
 	mu          sync.Mutex
 	busy        bool   // one task at a time, claimed before the run starts
@@ -115,6 +117,7 @@ func main() {
 	home := flag.String("home", "/home/agent", "HOME inside the sandbox")
 	workspace := flag.String("workspace", "/workspace", "where the work happens")
 	timeout := flag.Duration("timeout", 2*time.Hour, "how long one task may work; the clock stands still while a message waits for a human")
+	progress := flag.Duration("progress", 3*time.Minute, "how often a running task may say in the room what it is doing")
 	lookups := flag.Int("lookups", 40, "how many searches and pages one task may ask for")
 	maxTurns := flag.Int("max-turns", 60, "how many steps the harness may take in one task")
 	hermesFile := flag.String("hermes-config", "", "the installation's settings for Hermes (JSON); the fence is written over them")
@@ -136,6 +139,7 @@ func main() {
 		timeout:   *timeout,
 		maxTurns:  *maxTurns,
 		lookups:   *lookups,
+		progress:  *progress,
 	}
 	settings, err := loadHermesSettings(*hermesFile)
 	if err != nil {
@@ -155,7 +159,7 @@ func main() {
 	h.hc = unixHTTP(*matrixSock, 70*time.Second)
 
 	// The two ports that go nowhere else.
-	if err := forward(*modelListen, *modelSock); err != nil {
+	if err := forwardSeen(*modelListen, *modelSock, func() { h.stepAt.Store(time.Now().UnixNano()) }); err != nil {
 		log.Fatalf("harness: model port: %v", err)
 	}
 	if err := forward(*matrixListen, *matrixSock); err != nil {
@@ -534,7 +538,14 @@ func (h *harness) run(sender, task string) {
 			every = 5 * time.Second
 		}
 		look := time.NewTicker(every)
-		beat := time.NewTicker(3 * time.Minute)
+		// The other agent waits for signs of life, and hears them every three
+		// minutes; a human chooses how often.
+		pace := h.progress
+		if pace <= 0 || h.st.Role == "research" {
+			pace = 3 * time.Minute
+		}
+		beat := time.NewTicker(pace)
+		signs := pulse{start: start, said: start}
 		defer look.Stop()
 		defer beat.Stop()
 		var worked time.Duration
@@ -566,8 +577,13 @@ func (h *harness) run(sender, task string) {
 				err = fmt.Errorf("the task hit the %s limit: %w", h.timeout, err)
 				break wait
 			case <-beat.C:
-				if !waiting {
-					h.say(h.line("working", time.Since(start).Round(time.Second).String()))
+				if waiting {
+					break
+				}
+				if h.st.Role == "research" {
+					h.say(h.line("working", brief(time.Since(start).Round(time.Minute))))
+				} else if l := signs.line(h, time.Now(), time.Unix(0, h.stepAt.Load()), h.lastWords(start)); l != "" {
+					h.say(l)
 				}
 			}
 		}
@@ -710,6 +726,8 @@ func (h *harness) briefing(task string) string {
 			"- you talk to a human through a Matrix room. Everything you print at the end lands there.",
 			"- `"+say+" \"text\"` posts a line to that room while you work.",
 			"  Use it to say what you are doing when a step takes a while, not for every thought. One short line at a time; in a task of hours, one when a step is done. Never the report: that is your last message.",
+			"  What you write between your steps is shown there too, every few minutes. So say plainly what you do and what you found.",
+			"- a command that runs long: start it once, detached, with a log (setsid nohup … > log 2>&1 < /dev/null &), and read the log. Before you start it again, end the first one.",
 		)
 		if h.st.PeerRoomID != "" {
 			ask := filepath.Join(h.home, "bin", "torhaus-ask")
@@ -820,6 +838,7 @@ func (h *harness) line(which, arg string) string {
 var ownWords = map[string][2]string{
 	"waiting":  {"…waiting: a message is held for a human's decision. The clock stands still until then.", "…warte: Eine Nachricht liegt zur Freigabe bei einem Menschen. Die Uhr steht so lange."},
 	"working":  {"…still working ({}).", "…arbeite noch ({})."},
+	"stuck":    {"⚠️ No step for {} minutes: the agent waits for a command that does not end, or it hangs. !stop ends the task.", "⚠️ Seit {} Minuten kein Schritt: Der Agent wartet auf einen Befehl, der nicht endet, oder er hängt. !stop beendet den Auftrag."},
 	"starting": {"A task is just starting; say !stop again in a moment.", "Ein Auftrag beginnt gerade; bitte gleich noch einmal !stop."},
 	"nothing":  {"Nothing is running.", "Es läuft gerade nichts."},
 	"fresh":    {"Forgotten. The next task starts a new conversation.", "Vergessen. Der nächste Auftrag beginnt ein neues Gespräch."},
@@ -1427,7 +1446,10 @@ def say_wait():
 // forward opens a loopback port inside the sandbox that leads to one mounted
 // Unix socket and nowhere else. The harness speaks HTTP to an address; the
 // address is a dead end everywhere but there.
-func forward(addr, socket string) error {
+func forward(addr, socket string) error { return forwardSeen(addr, socket, func() {}) }
+
+// forwardSeen also tells when the other side sent something.
+func forwardSeen(addr, socket string, seen func()) error {
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -1449,13 +1471,26 @@ func forward(addr, socket string) error {
 				defer u.Close()
 				done := make(chan struct{}, 2)
 				go func() { io.Copy(u, c); done <- struct{}{} }()
-				go func() { io.Copy(c, u); done <- struct{}{} }()
+				go func() { io.Copy(c, seenReader{u, seen}); done <- struct{}{} }()
 				<-done
 			}()
 		}
 	}()
 	logJSON("forward", "from", addr, "to", socket)
 	return nil
+}
+
+type seenReader struct {
+	io.Reader
+	seen func()
+}
+
+func (r seenReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 {
+		r.seen()
+	}
+	return n, err
 }
 
 func unixHTTP(sock string, timeout time.Duration) *http.Client {

@@ -160,6 +160,15 @@
               "x-env": "TORHAUS_AGENT_TASK_HOURS",
               "x-applies": "apply"
             },
+            "progress_minutes": {
+              "description": "How often a running task may say in the room what it is doing: the words the agent writes between its steps. Without new words it stays quiet, and it warns when there has been no step for ten minutes.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120,
+              "default": 3,
+              "x-env": "TORHAUS_AGENT_PROGRESS_MINUTES",
+              "x-applies": "apply"
+            },
             "harness": {
               "$ref": "#/definitions/harness"
             }

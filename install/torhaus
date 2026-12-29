@@ -2507,6 +2507,8 @@ harness_tool_args() {
   [ -f "$UNITS/torhaus-git.service" ] && a="$a -git-socket /run/torhaus-git/git.sock"
   local h; h="$(conf_get TORHAUS_AGENT_TASK_HOURS)"
   [ -n "$h" ] && a="$a -timeout ${h}h"
+  h="$(conf_get TORHAUS_AGENT_PROGRESS_MINUTES)"
+  [ -n "$h" ] && a="$a -progress ${h}m"
   printf '%s' "$a"
 }
 
