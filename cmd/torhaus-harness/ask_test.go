@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Found in the first real run with both agents: the research agent took longer
@@ -168,10 +169,22 @@ func TestTheSayCommandTakesShortLinesOnceAndNoReports(t *testing.T) {
 		// that lost the answer over them. Three lines a task, then the result.
 		{"Die Antwort ist da.", "TORHAUS_ROOM=!o:t", "posted", 3},
 		{"Ich schreibe den Bericht.", "TORHAUS_ROOM=!o:t", "posted", 4},
-		{"Gleich fertig.", "TORHAUS_ROOM=!o:t", "Write the complete result now", 4},
+		{"Gleich fertig.", "TORHAUS_ROOM=!o:t", "write the complete result now", 4},
 	} {
 		if out := say(c.text, c.env); !strings.Contains(out, c.want) || sent.Load() != c.sent {
 			t.Fatalf("%d: sent %d: %s", i, sent.Load(), out)
 		}
+	}
+	// 2026-12-29: a task of hours was silent after its third line. Ten minutes
+	// later the next one goes through, and then it is quiet again.
+	old := time.Now().Add(-11 * time.Minute)
+	if err := os.Chtimes(filepath.Join(h.home, ".torhaus", "said"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if out := say("Spiel 4 ist fertig.", "TORHAUS_ROOM=!o:t"); !strings.Contains(out, "posted") || sent.Load() != 5 {
+		t.Errorf("sent %d: %s", sent.Load(), out)
+	}
+	if out := say("Spiel 5 beginnt.", "TORHAUS_ROOM=!o:t"); !strings.Contains(out, "less than ten minutes") || sent.Load() != 5 {
+		t.Errorf("sent %d: %s", sent.Load(), out)
 	}
 }

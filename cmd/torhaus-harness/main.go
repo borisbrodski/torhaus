@@ -709,7 +709,7 @@ func (h *harness) briefing(task string) string {
 		lines = append(lines,
 			"- you talk to a human through a Matrix room. Everything you print at the end lands there.",
 			"- `"+say+" \"text\"` posts a line to that room while you work.",
-			"  Use it to say what you are doing when a step takes a while, not for every thought. One short line at a time. Never the report: that is your last message.",
+			"  Use it to say what you are doing when a step takes a while, not for every thought. One short line at a time; in a task of hours, one when a step is done. Never the report: that is your last message.",
 		)
 		if h.st.PeerRoomID != "" {
 			ask := filepath.Join(h.home, "bin", "torhaus-ask")
@@ -965,7 +965,10 @@ func (h *harness) writeHarnessConfig(matrixListen string) error {
 	// settings (the hermes section of torhaus.yaml), and the fence. Keys of the
 	// fence are dropped from the settings first, so a hand-edited file cannot
 	// reach them either.
-	cfg := map[string]any{"agent": map[string]any{"max_turns": h.maxTurns, "verbose": false},
+	// verify_on_stop asks the model to check its work once more after its
+	// report, and only the answer to that is printed: the report was lost on t1
+	// on 2026-12-29.
+	cfg := map[string]any{"agent": map[string]any{"max_turns": h.maxTurns, "verbose": false, "verify_on_stop": false},
 		// "hermes chat -Q" prints only the answer on stdout with these: the
 		// reasoning box, the diff of every file edit (13 000 characters in the
 		// room on t1, 2026-12-28) and the warning about the missing tirith
@@ -1045,9 +1048,15 @@ else:
         if text in before:
             print("Not posted. This line is already in the room. If your work is done, end it and answer with the full result.")
             sys.exit(1)
-        if len(before) >= 3:
-            print("Not posted. Three lines about your progress are enough for one task. If you have what you need, stop using commands. "
-                  "Write the complete result now, as your last message, with every fact and text the task asked for.")
+        # Three lines at any time, then one in ten minutes: enough to follow a
+        # task of hours, and too slow for a model that talks instead of working.
+        try:
+            quiet = time.time() - os.path.getmtime(said)
+        except OSError:
+            quiet = 0
+        if len(before) >= 3 and quiet < 600:
+            print("Not posted. Your last line is less than ten minutes old. Go on working, and say the next one when a step is done. "
+                  "If you have what you need, stop using commands and write the complete result now, as your last message, with every fact and text the task asked for.")
             sys.exit(1)
         try:
             with open(said, "a") as f:

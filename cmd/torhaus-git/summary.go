@@ -30,7 +30,7 @@ Answer with JSON only, in this form: {"does":"…","files":[{"file":"…","chang
 - does: one sentence that says what the change as a whole does.
 - files: each file of the change once, with what changes in it, in one short sentence: behaviour, numbers, risks. Take it from the lines of that file only.
 - check: what a human should look at, in one sentence; empty if there is nothing.
-Do not praise and do not guess: what the diff does not show, you do not say.`
+Every file gets a sentence; "none" is no sentence. Do not praise and do not guess: what the diff does not show, you do not say.`
 
 // Most files the model describes; the rest is listed by git alone.
 const summaryFiles = 40
@@ -206,6 +206,7 @@ func (rv *reviewer) digest(diff string, files []changed) (*digest, error) {
 	}
 	form := true
 	var last error
+	var best *digest
 	for try := 0; try < 2; try++ {
 		text, code, err := rv.askDigest(diff, names, form, float64(try)*0.4)
 		if err != nil {
@@ -222,10 +223,19 @@ func (rv *reviewer) digest(diff string, files []changed) (*digest, error) {
 		}
 		dg, err := readDigest(text, diff, names)
 		if err == nil {
-			return dg, nil
+			if best == nil || len(dg.Files) > len(best.Files) {
+				best = dg
+			}
+			if len(best.Files) == len(names) {
+				return best, nil
+			}
+			err = fmt.Errorf("it described %d of %d files", len(dg.Files), len(names))
 		}
 		last = err
 		logJSON("summary_not_usable", "try", strconv.Itoa(try+1), "why", err.Error(), "chars", strconv.Itoa(len(text)))
+	}
+	if best != nil {
+		return best, nil // the files without words are listed with their numbers
 	}
 	return nil, last
 }
@@ -306,7 +316,7 @@ func readDigest(s, diff string, names []string) (*digest, error) {
 		if !real[f.File] {
 			return nil, errors.New("it named a file that is not in the change")
 		}
-		if seen[f.File] || oneLine(f.Change) == "" {
+		if c := oneLine(f.Change); seen[f.File] || c == "" || nothing.MatchString(c) {
 			continue
 		}
 		seen[f.File] = true

@@ -120,3 +120,21 @@ func TestAReviewRemarkOnAFileThatIsNotThere(t *testing.T) {
 		t.Errorf("%+v", cs)
 	}
 }
+
+// Seen 2026-12-29 on t1: "none" as what changes in a file of 143 new lines.
+func TestAFileWithoutWordsIsAskedForAgain(t *testing.T) {
+	half := `{"does":"Adds notes.","files":[{"file":"vault/findings/one.md","change":"none"},{"file":"vault/findings/two.md","change":"A second note."}],"check":""}`
+	whole := strings.Replace(half, `"none"`, `"A first note."`, 1)
+	for _, c := range []struct{ second, want string }{{whole, "(+1 −0): A first note."}, {half, "`vault/findings/one.md` (+1 −0)\n"}} {
+		rv, asked := model(t, half, c.second)
+		w := newWorld(t, findingsRules(), nil)
+		w.g.rv = rv
+		w.commit("vault/findings/one.md", "x\n", "one")
+		w.commit("vault/findings/two.md", "y\n", "two")
+		w.push("candidate")
+		s, _ := w.g.summary("", "", w.newest().ID)
+		if !strings.Contains(s, c.want) || !strings.Contains(s, "A second note.") || strings.Contains(s, "none") || len(*asked) != 2 {
+			t.Errorf("asked %d: %q", len(*asked), s)
+		}
+	}
+}

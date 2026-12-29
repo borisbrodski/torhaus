@@ -55,7 +55,7 @@ func TestTheFenceIsWrittenOverTheSettings(t *testing.T) {
 		t.Error("mcp is part of the fence and was let through")
 	}
 	agent := m["agent"].(map[string]any)
-	if agent["max_turns"] != 40 || agent["gateway_timeout"] != 600 || agent["verbose"] != false {
+	if agent["max_turns"] != 40 || agent["gateway_timeout"] != 600 || agent["verbose"] != false || agent["verify_on_stop"] != false {
 		t.Errorf("agent = %v", agent)
 	}
 	// Regression, 2026-12-28 on t1: config.yaml said 400 but "--max-turns"
