@@ -155,11 +155,12 @@
         el("div", "", "The branch has moved upstream since. Torhaus puts these commits on top of it within a minute; reload the page then to merge. If they conflict, the agent is asked to solve it."),
       );
     }
-    // "Fast-forward only" is how it is merged here; what it does is a merge.
+    // The gateway keeps the commits on top of the branch, so what Forgejo calls
+    // "Fast-forward only" is what others call this: no merge commit.
     const form = document.querySelector("#pull-request-merge-form");
     const rename = () => {
       const walk = document.createTreeWalker(form, NodeFilter.SHOW_TEXT);
-      while (walk.nextNode()) if (walk.currentNode.data.trim() === "Fast-forward only") walk.currentNode.data = " Merge ";
+      while (walk.nextNode()) if (walk.currentNode.data.trim() === "Fast-forward only") walk.currentNode.data = " Rebase and merge ";
     };
     if (form) {
       rename();

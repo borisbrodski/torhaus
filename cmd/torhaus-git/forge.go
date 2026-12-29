@@ -323,7 +323,7 @@ func (f *forge) describe(p *push) string {
 			fmt.Fprintf(&b, ": %s\n", strings.ReplaceAll(c.Text, "\n", " "))
 		}
 	}
-	b.WriteString("\n---\n**Merge** sends these commits upstream. **Request changes** (or close) sends nothing; the agent gets your comments and can push again. A plain comment reaches the agent too, and decides nothing.\n")
+	b.WriteString("\n---\n**Rebase and merge** sends these commits upstream as they are, without a merge commit; Torhaus keeps them on top of the branch. **Approve** alone sends nothing. **Request changes** (or close) sends nothing; the agent gets your comments and can push again. A plain comment reaches the agent too, and decides nothing.\n")
 	return b.String()
 }
 
