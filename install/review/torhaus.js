@@ -18,8 +18,39 @@
     return e;
   };
   const style = el("style");
+  // On a phone Forgejo cuts the path of a file short, or leaves it out. There it
+  // gets a line of its own, whole; and the list of files stands above the
+  // changes where there is no room beside them. Editing a file here would make a
+  // commit that no rule has checked and that never goes out, so that button goes.
   style.textContent = `
     .merge-section .update-button { display: none !important; }
+    .diff-file-header-actions a[href*="/_edit/"] { display: none !important; }
+    @media (max-width: 1000px), (max-height: 500px) {
+      .diff-file-header { gap: 2px 8px; padding: 4px 8px !important; justify-content: flex-start !important; }
+      .diff-file-header .diff-file-name { display: contents !important; }
+      .diff-file-header .fold-file { order: 0; }
+      .diff-file-header .file { order: 1; flex: 1 1 calc(100% - 48px) !important; min-width: 0; display: block !important; }
+      .diff-file-header .file .file-link { display: inline !important; max-width: none !important; overflow: visible !important; white-space: normal !important; overflow-wrap: anywhere; -webkit-line-clamp: none !important; font-size: 13px; line-height: 1.35; }
+      .diff-file-header .file > span { display: none !important; }
+      .diff-file-header .file > button { padding: 0 6px !important; }
+      .diff-file-header .diff-file-name > div { order: 2; margin-left: 28px; font-size: 13px; }
+      .diff-file-header .diff-file-header-actions { order: 3; margin-left: auto; }
+      .diff-file-header .unescape-button { display: none !important; }
+      #diff-file-tree .item-file, #diff-file-tree .item-directory { height: auto !important; align-items: flex-start !important; padding-top: 3px; padding-bottom: 3px; }
+      #diff-file-tree .item-file > svg, #diff-file-tree .item-directory > svg { flex: none; margin-top: 2px; }
+      #diff-file-tree .gt-ellipsis { white-space: normal !important; overflow: visible !important; overflow-wrap: anywhere; font-size: 13px; line-height: 1.3; }
+      #diff-file-tree .sub-items { margin-left: 8px !important; padding-left: 4px !important; }
+    }
+    @media (min-width: 768px) and (max-width: 1000px) {
+      #diff-file-tree { flex: 0 0 250px !important; width: 250px !important; }
+    }
+    @media (max-width: 767px) {
+      #diff-container { display: block !important; }
+      #diff-file-tree { display: block !important; position: static !important; width: auto !important; height: auto !important; max-height: 34vh; overflow: auto; margin: 8px 0 12px; padding: 4px; border: 1px solid var(--color-secondary, #ccc); border-radius: 6px; }
+      #diff-container #diff-content-container { width: 100%; }
+      .code-diff .lines-num { width: 30px !important; min-width: 0 !important; padding: 0 4px !important; font-size: 11px; }
+      .code-diff-unified col:nth-child(1), .code-diff-unified col:nth-child(2) { width: 34px !important; }
+    }
     .th-wait { color: #b45309; border: 1px solid #b45309; border-radius: 4px; padding: 0 5px; font-size: 10px; line-height: 15px; margin-right: 6px; white-space: nowrap; }
     #rev-list li { cursor: pointer; }
     #rev-list li.th-on { background: var(--color-active, #0001); }
