@@ -305,6 +305,7 @@ func (h *harness) toolLines() []string {
 		)
 		if h.reviews {
 			lines = append(lines,
+				"  When a push goes through and nobody said anything about it, you get no message: git fetch shows it.",
 				"  A held push is a review, and the reviewer can also write without deciding. Such comments come into the room the same way, some minutes after the reviewer's last word.",
 				"  torhaus-review lists your reviews, torhaus-review show '<id>' prints what was said in one.")
 			if h.reviewReply {

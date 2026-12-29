@@ -108,9 +108,9 @@ func TestTheWholeReviewOnTheRealServer(t *testing.T) {
 	if q := w.newest(); q.Status != "refused" || q.DecidedBy != "boris" {
 		t.Fatalf("%+v", q)
 	}
-	told := w.told[len(w.told)-1]
-	if !strings.Contains(told, "Shorter, please.") || !strings.Contains(told, "vault/findings/one.md:2") || !strings.Contains(told, "Drop this line.") {
-		t.Errorf("the agent was told: %s", told)
+	last := w.told[len(w.told)-1]
+	if !strings.Contains(last, "Shorter, please.") || !strings.Contains(last, "vault/findings/one.md:2") || !strings.Contains(last, "Drop this line.") {
+		t.Errorf("the agent was told: %s", last)
 	}
 	if w.upstreamHas("candidate", "Finding: one") {
 		t.Fatal("a refused push is upstream")
@@ -133,6 +133,7 @@ func TestTheWholeReviewOnTheRealServer(t *testing.T) {
 	}
 
 	// Merge: exactly these commits go upstream.
+	told := len(w.told)
 	if err := boris.call("POST", path+"/merge", map[string]string{"Do": "fast-forward-only"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -143,8 +144,9 @@ func TestTheWholeReviewOnTheRealServer(t *testing.T) {
 	if !w.upstreamHas("candidate", "Finding: one, shorter") {
 		t.Error("a merged push is not upstream")
 	}
-	if told := w.told[len(w.told)-1]; !strings.Contains(told, "is upstream now") || strings.Contains(told, "Shorter, please.") {
-		t.Errorf("the agent was told: %s", told)
+	// 2026-12-29 on t1: every merge was a task with nothing to do in it.
+	if len(w.told) != told {
+		t.Errorf("a merge without a word woke the agent: %q", w.told[told:])
 	}
 }
 

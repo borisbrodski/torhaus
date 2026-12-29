@@ -211,6 +211,12 @@ func (g *gateway) outcome(p *push, text string) {
 		} else {
 			ts[t.id()] = t
 		}
+		if p.Status == "pushed" && len(t.Waiting) == 0 && len(t.Outcome) == 0 {
+			// Nothing to do and nobody said a word: a message would be a task,
+			// and its answer would bury the report the human is looking for.
+			logJSON("agent_not_bothered", "review", t.id(), "push", strconv.Itoa(p.ID))
+			return
+		}
 		t.Outcome = append(t.Outcome, text)
 		if p.Status == "refused" {
 			t.Last = time.Now().UTC()
