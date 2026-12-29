@@ -5,12 +5,13 @@
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, hoverTooltip } from "@codemirror/view";
 import { EditorState } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { syntaxHighlighting, HighlightStyle, indentOnInput, bracketMatching, foldGutter } from "@codemirror/language";
+import { syntaxHighlighting, HighlightStyle, indentOnInput, bracketMatching, foldGutter, codeFolding, foldKeymap } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { yaml } from "@codemirror/lang-yaml";
 import { linter, lintGutter, forceLinting } from "@codemirror/lint";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { mdNodes } from "../show/md.js";
+import { closeSections, openSectionsAt } from "./fold.js";
 
 // Colours of the admin page, readable on its dark blue.
 const colours = HighlightStyle.define([
@@ -76,6 +77,8 @@ export function createEditor(parent, { text, schema, onChange, serverProblems })
         const l = doc.line(Math.min(Math.max(p.line, 1), doc.lines));
         out.push({ from: l.from, to: Math.max(l.to, l.from + 1), severity: "error", source: "admin", message: `${p.message}${p.path ? ` (${p.path})` : ""}` });
       }
+      // A problem in a closed section would be a number without a place.
+      if (view.state.doc === doc) openSectionsAt(view, out.filter((d) => d.severity === "error").map((d) => d.from));
       return out.map((d) => ({ ...d, to: Math.min(d.to, doc.length), from: Math.min(d.from, doc.length) }));
     },
     { delay: 300 },
@@ -118,6 +121,7 @@ export function createEditor(parent, { text, schema, onChange, serverProblems })
         lineNumbers(),
         highlightActiveLineGutter(),
         foldGutter(),
+        codeFolding(),
         lintGutter(),
         history(),
         drawSelection(),
@@ -130,17 +134,19 @@ export function createEditor(parent, { text, schema, onChange, serverProblems })
         lint,
         hover,
         autocompletion({ override: [complete] }),
-        keymap.of([...defaultKeymap, ...historyKeymap, ...completionKeymap, indentWithTab]),
+        keymap.of([...defaultKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab]),
         EditorView.updateListener.of((u) => u.docChanged && onChange?.(u.state.doc.toString())),
         EditorView.theme({}, { dark: true }),
       ],
     }),
   });
+  closeSections(view);
   return {
     view,
     text: () => view.state.doc.toString(),
     set(t) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } });
+      closeSections(view);
     },
     relint: () => forceLinting(view),
     destroy() {

@@ -39,7 +39,7 @@
           "x-applies": "apply"
         },
         "thinking_budget": {
-          "description": "How many tokens of thinking one step may take. Small is better on a stage: the agent answers sooner.",
+          "description": "How many tokens of thinking one step may take. A small budget gives faster answers; long, difficult tasks need a large one.",
           "type": "integer",
           "minimum": 0,
           "maximum": 32768,
@@ -93,7 +93,7 @@
           "x-applies": "apply"
         },
         "context_length": {
-          "description": "How much of the model's context, in tokens, the sandbox may fill: the length the model list tells it. Hermes compresses its conversation at 75% of this length for models under 512k, whatever its own threshold says. Too small a length makes it worse: what Hermes cannot compress (its instructions, the latest steps, the summary) soon fills 75% again, and it then compresses on every turn without gain. With Qwen and 80000 it did so from the third compression on. Empty: the model's own context.",
+          "description": "How much of the model's context, in tokens, the sandbox may fill: the length the model list tells it. Hermes compresses its conversation at 75% of this length for models under 512k, whatever its own threshold says. Too small a length makes it worse: what Hermes cannot compress (its instructions, the latest steps, the summary) soon fills 75% again, and it then compresses on every turn without gain. Empty: the model's own context.",
           "type": "integer",
           "minimum": 4096,
           "maximum": 2097152,
@@ -294,7 +294,7 @@
                 "type": "boolean"
               },
               "secret": {
-                "description": "The name of the login in the keystore, never the login itself. Put it in with: torhaus secret put NAME. Empty for a public repository that is only read.",
+                "description": "The name of the login in the keystore, never the login itself. Store it on the keystore's page (`torhaus keystore login` prints its address) or with `torhaus secret put NAME`. Empty for a public repository that is only read.",
                 "type": "string",
                 "pattern": "^([a-z0-9][a-z0-9/_-]*)?$"
               },
@@ -344,7 +344,7 @@
                     "type": "boolean"
                   },
                   "merges": {
-                    "description": "Allow merge commits. Off: the history stays a line (pull --rebase).",
+                    "description": "Allow merge commits. Off: the history stays a line, so the agent rebases before it pushes.",
                     "type": "boolean"
                   },
                   "symlinks": {
@@ -352,7 +352,7 @@
                     "type": "boolean"
                   },
                   "max_file_bytes": {
-                    "description": "Largest file in a push.",
+                    "description": "Largest file in a push, in bytes.",
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 1073741824
@@ -409,7 +409,7 @@
       }
     },
     "vm": {
-      "description": "The agent VM. Keep it small: this machine also serves models.",
+      "description": "The size of a microVM started with `torhaus vm run`. The agents' own sandboxes are containers; their limits stand under `agent`.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -571,7 +571,7 @@
           }
         },
         "timezone": {
-          "description": "The agent's time zone, e.g. `Europe/Berlin`. Empty: the machine's.",
+          "description": "The agent's time zone, e.g. `Europe/Berlin`. Empty: the host's.",
           "type": "string",
           "pattern": "^([A-Za-z_]+(/[A-Za-z0-9_+-]+)*)?$",
           "default": ""
