@@ -516,6 +516,10 @@ func shown(p *push, no int, again bool) news {
 	if again {
 		n.Text = fmt.Sprintf("The agent pushed again to a review that is open: push #%d, now %s for %s, branch %s.", p.ID, count(len(p.Commits), "commit"), p.Remote, p.Branch)
 	}
+	if p.Moved > 0 && again {
+		// Nothing new to read: said without a sound.
+		return news{Remote: p.Remote, No: no, Quiet: true, Text: fmt.Sprintf("%s %s moved upstream. The same changes now stand on top of it, as push #%d; nothing else changed.", p.Remote, p.Branch, p.ID)}
+	}
 	remarks := 0
 	for _, c := range p.Comments {
 		if c.By == "model" {

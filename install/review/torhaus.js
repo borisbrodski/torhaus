@@ -19,6 +19,7 @@
   };
   const style = el("style");
   style.textContent = `
+    .merge-section .update-button { display: none !important; }
     .th-wait { color: #b45309; border: 1px solid #b45309; border-radius: 4px; padding: 0 5px; font-size: 10px; line-height: 15px; margin-right: 6px; white-space: nowrap; }
     #rev-list li { cursor: pointer; }
     #rev-list li.th-on { background: var(--color-active, #0001); }
@@ -146,6 +147,24 @@
   };
 
   const review = async () => {
+    // Forgejo would offer a commit of its own here, one that no rule has
+    // checked and that could not go out. The gateway does this itself.
+    const update = document.querySelector(".merge-section .update-button");
+    if (update) {
+      update.closest(".item-section").replaceChildren(
+        el("div", "", "The branch has moved upstream since. Torhaus puts these commits on top of it within a minute; reload the page then to merge. If they conflict, the agent is asked to solve it."),
+      );
+    }
+    // "Fast-forward only" is how it is merged here; what it does is a merge.
+    const form = document.querySelector("#pull-request-merge-form");
+    const rename = () => {
+      const walk = document.createTreeWalker(form, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) if (walk.currentNode.data.trim() === "Fast-forward only") walk.currentNode.data = " Merge ";
+    };
+    if (form) {
+      rename();
+      new MutationObserver(rename).observe(form, { childList: true, subtree: true, characterData: true });
+    }
     const meta = document.querySelector(".issue-title-meta");
     const push = /^\s*Push (\d+) /.exec(document.querySelector("#issue-title-display h1, .issue-title h1")?.textContent ?? "")?.[1];
     if (!meta || !push) return;

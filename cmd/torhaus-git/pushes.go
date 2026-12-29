@@ -30,6 +30,8 @@ type push struct {
 	Error     string    `json:"error,omitempty"`
 	ReviewNo  int       `json:"review_no,omitempty"`  // its pull request on the review server
 	ReviewURL string    `json:"review_url,omitempty"` // and where that is, below the server's own address
+	Moved     int       `json:"moved,omitempty"`      // the push whose commits the gateway put on a newer upstream
+	Stuck     string    `json:"stuck,omitempty"`      // the upstream commit it conflicts with
 	Created   time.Time `json:"created"`
 	Updated   time.Time `json:"updated"`
 }

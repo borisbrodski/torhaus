@@ -44,6 +44,7 @@ test("a value that is there is replaced whole, and nothing is offered twice", ()
 test("allowed words, with quotes where YAML needs them", () => {
   assert.equal(ask("inference:\n  m:\n    thinking: |\n", "on").after, '    thinking: "on"\n');
   assert.deepEqual(ask("packages:\n  enabled: |\n").labels, ["true", "false"]);
+  assert.equal(ask("agents:\n  worker:\n    harness:\n      agent:\n        tool_use_enforcement: |\n", "true").after, "        tool_use_enforcement: true\n");
   assert.deepEqual(ask("packages:\n  newer_versions: h|\n").labels, ["hide", "ask"]);
   assert.equal(ask("packages:\n  cooldown_days: |\n").after, "  cooldown_days: 7\n");
 });

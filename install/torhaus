@@ -627,7 +627,9 @@ cmd_build() {
     [ -d "$REPO/cmd/$what" ] || continue
     step "building $what"
     ( cd "$REPO" && CGO_ENABLED=0 GOFLAGS=-mod=mod GOCACHE="$CACHE/go-build" \
-        "$go" build -trimpath -o "$BIN/$what" "./cmd/$what" ) || die "building $what failed"
+        "$go" build -trimpath -o "$BIN/$what.new" "./cmd/$what" ) || die "building $what failed"
+    # Replaced only if it differs: what runs a new file is started again.
+    if cmp -s "$BIN/$what.new" "$BIN/$what"; then rm -f "$BIN/$what.new"; else mv "$BIN/$what.new" "$BIN/$what"; fi
     ok "$BIN/$what"
   done
 }
@@ -636,13 +638,21 @@ cmd_build() {
 # is built into the program: after an update an old admin page calls new settings
 # wrong. So whatever runs a program that was replaced is started again.
 restart_replaced() {
-  local u pid exe
+  local u pid exe file since
   for u in $(sysd list-units 'torhaus-*.service' --state=running --no-legend --plain | awk '{print $1}'); do
     pid="$(sysd show "$u" -p MainPID --value)"
     exe="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
     case "$exe" in
-      "$BIN"/*" (deleted)") sysd restart "$u" && ok "restarted ${u%.service}: its program is new" ;;
+      "$BIN"/*" (deleted)") sysd restart "$u" && ok "restarted ${u%.service}: its program is new"; continue ;;
     esac
+    # A sandbox runs a program of ours that is mounted into it; the process
+    # that systemd knows is podman's. A build leaves an unchanged file alone.
+    file="$(grep -oE "$BIN/[a-z-]+:/" "$UNITS/$u" 2>/dev/null | head -1 || true)"; file="${file%:/}"
+    [ -n "$file" ] || continue
+    since="$(date -d "$(sysd show "$u" -p ActiveEnterTimestamp --value)" +%s 2>/dev/null || echo 0)"
+    if [ "$(stat -c %Y "$file")" -gt "$since" ]; then
+      sysd restart "$u" && ok "restarted ${u%.service}: its program is new"
+    fi
   done
 }
 

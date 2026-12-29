@@ -294,3 +294,124 @@ func TestWithoutAReviewServerTheSandboxIsToldSo(t *testing.T) {
 		t.Error(b)
 	}
 }
+
+// upstreamGets commits to the upstream the way somebody else does.
+func (w *world) upstreamGets(path, text string) {
+	w.t.Helper()
+	other := filepath.Join(w.t.TempDir(), "other")
+	run(w.t, filepath.Dir(other), "git", "clone", "--quiet", "--branch", "candidate", w.upstream, other)
+	write(w.t, filepath.Join(other, path), text)
+	run(w.t, other, "git", "add", "-A")
+	run(w.t, other, "git", "commit", "--quiet", "-m", "Somebody else")
+	run(w.t, other, "git", "push", "--quiet", "origin", "candidate")
+	w.g.synced["proj"] = time.Time{}
+}
+
+// Regression, 2026-12-29 on t1: the branch moved while a push waited, and the
+// review server then offered no merge and did not say why.
+func TestAWaitingPushMovesWithTheBranch(t *testing.T) {
+	w := newWorld(t, findingsRules(), nil)
+	w.commit("vault/findings/one.md", "one\n", "Finding: one\n\nWith a second paragraph.")
+	w.commit("vault/findings/two.md", "two\n", "Finding: two")
+	w.push("candidate")
+	w.g.step()
+	w.g.step()
+	if len(must(w.g.pushes.list())) != 1 {
+		t.Fatal("moved without a reason")
+	}
+	w.upstreamGets("core/engine.ts", "export const x = 3;\n")
+	w.g.step()
+	p := w.newest()
+	if p.ID != 2 || p.Status != "held" || p.Moved != 1 || len(p.Commits) != 2 {
+		t.Fatalf("%+v", p)
+	}
+	if old, _ := w.g.pushes.get(1); old.Status != "superseded" {
+		t.Errorf("the old one: %s", old.Status)
+	}
+	dir := w.g.repoDir("proj")
+	if out, _ := git(dir, "log", "-1", "--format=%an|%ae|%cn|%B", p.Tip+"^"); !strings.HasPrefix(out, "Tester|tester@example.org|Tester|Finding: one\n\nWith a second") {
+		t.Errorf("the commit changed: %q", out)
+	}
+	if len(w.told) != 0 {
+		t.Errorf("the agent was bothered: %q", w.told)
+	}
+	// The agent goes on from there without losing or repeating anything.
+	run(t, w.clone, "git", "fetch", "--quiet")
+	run(t, w.clone, "git", "rebase", "--quiet", "origin/candidate")
+	w.commit("vault/findings/three.md", "three\n", "Finding: three")
+	if out, err := w.push("candidate"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	w.g.step()
+	if p := w.newest(); p.ID != 3 || len(p.Commits) != 3 {
+		t.Fatalf("%+v", p)
+	}
+	if q, err := w.g.decide(3, true, "@boris:test", ""); err != nil || q.Status != "pushed" {
+		t.Fatalf("%+v %v", q, err)
+	}
+	if !w.upstreamHas("candidate", "Finding: three") || !w.upstreamHas("candidate", "Somebody else") {
+		t.Error("upstream lacks something")
+	}
+}
+
+func must[T any](v T, _ error) T { return v }
+
+func TestAConflictGoesBackToTheAgentOnce(t *testing.T) {
+	w := newWorld(t, findingsRules(), nil)
+	w.commit("vault/findings/README.md", "mine\n", "Finding: mine")
+	w.push("candidate")
+	w.g.step()
+	w.upstreamGets("vault/findings/README.md", "theirs\n")
+	w.g.step()
+	w.g.step()
+	if p := w.newest(); p.ID != 1 || p.Status != "held" || p.Stuck == "" {
+		t.Fatalf("%+v", p)
+	}
+	if len(w.told) != 1 || !strings.Contains(w.told[0], "no longer fit") || !strings.Contains(w.told[0], "refs/pushes/1") {
+		t.Errorf("told: %q", w.told)
+	}
+}
+
+func TestAPushThatIsUpstreamAlreadyIsDone(t *testing.T) {
+	w := newWorld(t, findingsRules(), nil)
+	w.commit("vault/findings/one.md", "one\n", "Finding: one")
+	w.push("candidate")
+	w.g.step()
+	w.upstreamGets("vault/findings/one.md", "one\n")
+	w.g.step()
+	if p := w.newest(); p.ID != 1 || p.Status != "superseded" || !strings.Contains(p.Error, "upstream already") {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestAMovedPushCanBeMergedOnTheRealServer(t *testing.T) {
+	f := realForge(t)
+	w := newWorld(t, findingsRules(), nil)
+	w.g.forge = f
+	w.g.conf.Review.Agent.Wait = ptr(0)
+	boris := human(t, f)
+	w.commit("vault/findings/one.md", "one\n", "Finding: one")
+	w.push("candidate")
+	w.g.step()
+	w.g.step()
+	w.upstreamGets("core/engine.ts", "export const x = 3;\n")
+	w.g.step()
+	w.g.step()
+	p := w.newest()
+	if p.ID != 2 || p.ReviewNo != 1 {
+		t.Fatalf("%+v", p)
+	}
+	if err := soon(func() error {
+		err := boris.call("POST", f.repo("proj")+"/pulls/1/merge", map[string]string{"Do": "fast-forward-only"}, nil)
+		if fe, ok := err.(*forgeError); ok && fe.code == 405 {
+			fe.code = 404 // it still looks whether it can
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w.g.step()
+	if q := w.newest(); q.Status != "pushed" || !w.upstreamHas("candidate", "Finding: one") {
+		t.Fatalf("%+v", q)
+	}
+}

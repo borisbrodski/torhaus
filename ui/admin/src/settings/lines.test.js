@@ -99,3 +99,17 @@ test("models and who uses them", () => {
   assert.deepEqual(models(es), ["qwen"]);
   assert.deepEqual(users(es, "qwen"), [["agents", "worker", "inference"]]);
 });
+
+test("every setting has words for the help panel", () => {
+  const bare = [];
+  const walk = (n, path) => {
+    if (n.$ref) return;
+    if (path.length && !n.description) bare.push(path.join("."));
+    for (const [k, v] of Object.entries(n.properties ?? {})) walk(v, [...path, k]);
+    if (typeof n.additionalProperties === "object") walk(n.additionalProperties, [...path, "*"]);
+    if (n.items?.properties) for (const [k, v] of Object.entries(n.items.properties)) walk(v, [...path, 0, k]);
+  };
+  walk(schema, []);
+  for (const [k, v] of Object.entries(schema.definitions)) walk({ ...v, description: "-" }, [k]);
+  assert.deepEqual(bare, []);
+});

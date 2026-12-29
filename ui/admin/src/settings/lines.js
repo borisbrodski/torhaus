@@ -125,6 +125,13 @@ const deref = (schema, n) => {
   return n;
 };
 
+// Two kinds of value in one setting ("oneOf") are shown as one list of words.
+const flat = (n) => {
+  if (!n?.oneOf) return n;
+  const all = n.oneOf.flatMap((o) => o.enum ?? (o.type === "boolean" ? [true, false] : []));
+  return all.length ? { ...n, enum: all } : n;
+};
+
 export function rule(schema, path) {
   let n = deref(schema, schema);
   for (const p of path) {
@@ -133,7 +140,7 @@ export function rule(schema, path) {
     n = deref(schema, n);
     if (!n) return null;
   }
-  return n;
+  return flat(n);
 }
 
 // What could still be written into a section, in the schema's order.

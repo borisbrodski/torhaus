@@ -80,4 +80,12 @@ as_user "cp ~/new-form.yaml $C/torhaus.yaml; rm -f ~/new-form.yaml ~/good.yaml" 
 assert_contains "and back to the first file"  "$(apply)" "applied"
 assert_contains "the agents run"              "$(sleep 5; active harness; active research)" "active"
 
+head1 "a new program is started, an unchanged one is left alone"
+as_user "$X ./install/torhaus build" >/dev/null 2>&1
+out="$(as_user "$X ./install/torhaus build 2>&1")"
+assert_missing  "nothing changed, nothing restarts" "$out" "restarted"
+sleep 1; as_user "cp ~/.local/share/torhaus/bin/torhaus-harness ~/x; printf x >> ~/x; mv ~/x ~/.local/share/torhaus/bin/torhaus-harness" >/dev/null
+out="$(as_user "$X ./install/torhaus build 2>&1")"
+assert_contains "a program inside a sandbox counts too" "$out" "restarted torhaus-harness: its program is new"
+
 scenario_result

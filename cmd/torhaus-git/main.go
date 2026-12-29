@@ -125,7 +125,8 @@ func main() {
 		g.notify = func(text string) error {
 			return m.send(*room, map[string]string{"msgtype": "m.text", "body": text})
 		}
-		if g.forge != nil && (conf.Review.Room == nil || *conf.Review.Room) {
+		// Without the address there would be news without a way there.
+		if g.forge != nil && *publicURL != "" && (conf.Review.Room == nil || *conf.Review.Room) {
 			g.room = &reviewRoom{m: m, file: reviewRoomFile(*dir), base: strings.TrimRight(*publicURL, "/")}
 		}
 	}
@@ -504,6 +505,7 @@ func (g *gateway) step() {
 		}
 	}
 	g.reviews(all)
+	g.freshen() // after a look at the decisions: what is decided does not move
 	g.sendNews()
 }
 

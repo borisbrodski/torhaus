@@ -493,6 +493,7 @@
           }
         },
         "review": {
+          "description": "What happens with a push that is held: the trusted model reads it, a human decides on the review server, and the agent hears what was said.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -678,6 +679,7 @@
       "additionalProperties": false,
       "properties": {
         "agent": {
+          "description": "How the agent works through a task: its steps, its retries, and whether it is pushed to use its tools.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -781,6 +783,7 @@
           }
         },
         "display": {
+          "description": "How Hermes presents itself.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -798,6 +801,7 @@
           "default": ""
         },
         "logging": {
+          "description": "How much Hermes writes to its own log.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

@@ -26,7 +26,7 @@ export function values(schema, es, path, known) {
     const repo = plain(find(es, [...path.slice(0, i + 1), "name"])?.value ?? "");
     return (known?.branches?.[repo] ?? []).map((b) => ({ label: b, detail: "branch of " + repo }));
   }
-  if (r.enum) return r.enum.map((v) => ({ label: String(v), detail: v === r.default ? "default" : "" }));
+  if (r.enum) return r.enum.map((v) => ({ label: String(v), detail: v === r.default ? "default" : "", raw: typeof v !== "string" }));
   if (kind(r) === "boolean") return [true, false].map((v) => ({ label: String(v), detail: v === r.default ? "default" : "", raw: true }));
   const out = [];
   if (r.default !== undefined) out.push({ label: String(r.default), detail: "default", raw: typeof r.default !== "string" });
