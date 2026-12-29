@@ -2509,6 +2509,8 @@ harness_tool_args() {
   [ -n "$h" ] && a="$a -timeout ${h}h"
   h="$(conf_get TORHAUS_AGENT_PROGRESS_MINUTES)"
   [ -n "$h" ] && a="$a -progress ${h}m"
+  h="$(conf_get TORHAUS_AGENT_CALL_LIMIT_MINUTES)"
+  [ -n "$h" ] && a="$a -call-limit ${h}m"
   printf '%s' "$a"
 }
 

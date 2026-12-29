@@ -82,6 +82,7 @@ type harness struct {
 	session    atomic.Int64   // bumped by !fresh, so the next task starts clean
 	txn        atomic.Uint64
 	stepAt     atomic.Int64  // when the model last sent something
+	callLimit  time.Duration // how long one call to a tool may take
 	progress   time.Duration // how often a running task says what it does
 
 	mu          sync.Mutex
@@ -118,6 +119,7 @@ func main() {
 	workspace := flag.String("workspace", "/workspace", "where the work happens")
 	timeout := flag.Duration("timeout", 2*time.Hour, "how long one task may work; the clock stands still while a message waits for a human")
 	progress := flag.Duration("progress", 3*time.Minute, "how often a running task may say in the room what it is doing")
+	callLimit := flag.Duration("call-limit", defaultCallLimit, "how long one call to a tool may take when the agent gave no timeout; 0: no limit")
 	lookups := flag.Int("lookups", 40, "how many searches and pages one task may ask for")
 	maxTurns := flag.Int("max-turns", 60, "how many steps the harness may take in one task")
 	hermesFile := flag.String("hermes-config", "", "the installation's settings for Hermes (JSON); the fence is written over them")
@@ -140,6 +142,7 @@ func main() {
 		maxTurns:  *maxTurns,
 		lookups:   *lookups,
 		progress:  *progress,
+		callLimit: *callLimit,
 	}
 	settings, err := loadHermesSettings(*hermesFile)
 	if err != nil {
@@ -475,6 +478,50 @@ func sessionID(stderr string) string {
 	return m[len(m)-1][1]
 }
 
+// hermesRun prepares one run of Hermes: a new conversation, or one that goes on.
+func (h *harness) hermesRun(prompt, resume string) (*exec.Cmd, *bytes.Buffer, *bytes.Buffer) {
+	args := []string{
+		"chat", "-Q", "-q", prompt,
+		"--yolo", // there is no human in the sandbox to ask; the fence is the answer
+		"--max-turns", fmt.Sprint(h.maxTurns),
+	}
+	if resume != "" {
+		args = append(args, "--resume", resume)
+	}
+	cmd := exec.Command(h.hermes, args...)
+	cmd.Dir = h.workspace
+	cmd.Env = append(os.Environ(),
+		"HOME="+h.home,
+		"HERMES_HOME="+filepath.Join(h.home, ".hermes"),
+		"PATH="+filepath.Join(h.home, "bin")+":/opt/hermes/bin:/usr/local/bin:/usr/bin:/bin",
+		"TORHAUS_ROOM="+h.st.RoomID,
+		// A command that waits for a human may wait long. Without these the
+		// harness cuts it off after three minutes and asks the model again.
+		// What takes too long without waiting for anybody is ended by hung.go.
+		"TERMINAL_TIMEOUT=14400",
+		"TERMINAL_MAX_FOREGROUND_TIMEOUT=14400",
+		"TORHAUS_SAY="+filepath.Join(h.home, "bin", "torhaus-say"),
+		"NO_COLOR=1",
+		"TORHAUS_LOOKUPS="+fmt.Sprint(h.lookups),
+	)
+	cmd.Env = append(cmd.Env, h.toolEnv()...)
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	// A process it leaves behind may hold its output open; that is no reason to
+	// wait for it.
+	cmd.WaitDelay = 10 * time.Second
+	return cmd, &out, &errb
+}
+
+// waitFor is Wait without the complaint that something else still holds the output.
+func waitFor(c *exec.Cmd) error {
+	if err := c.Wait(); !errors.Is(err, exec.ErrWaitDelay) {
+		return err
+	}
+	return nil
+}
+
 func (h *harness) run(sender, task string) {
 	start := time.Now()
 	h.noteLanguage()
@@ -497,42 +544,15 @@ func (h *harness) run(sender, task string) {
 	// "hermes chat", not "hermes -z": the one-shot mode always allows 90 turns,
 	// whatever the config says, and starts a new conversation every time.
 	// The config read here is the one this harness wrote at its start.
-	args := []string{
-		"chat", "-Q", "-q", h.briefing(task),
-		"--yolo", // there is no human in the sandbox to ask; the fence is the answer
-		"--max-turns", fmt.Sprint(h.maxTurns),
-	}
 	resumed := h.conversation()
-	if resumed != "" {
-		args = append(args, "--resume", resumed)
-	}
-	cmd := exec.Command(h.hermes, args...)
-	cmd.Dir = h.workspace
-	cmd.Env = append(os.Environ(),
-		"HOME="+h.home,
-		"HERMES_HOME="+filepath.Join(h.home, ".hermes"),
-		"PATH="+filepath.Join(h.home, "bin")+":/opt/hermes/bin:/usr/local/bin:/usr/bin:/bin",
-		"TORHAUS_ROOM="+h.st.RoomID,
-		// A command that waits for a human may wait long. Without these the
-		// harness cuts it off after three minutes and asks the model again.
-		"TERMINAL_TIMEOUT=14400",
-		"TERMINAL_MAX_FOREGROUND_TIMEOUT=14400",
-		"TORHAUS_SAY="+filepath.Join(h.home, "bin", "torhaus-say"),
-		"NO_COLOR=1",
-		"TORHAUS_LOOKUPS="+fmt.Sprint(h.lookups),
-	)
-	cmd.Env = append(cmd.Env, h.toolEnv()...)
-	var out, errb bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errb
-
+	cmd, out, errb := h.hermesRun(h.briefing(task), resumed)
 	h.mu.Lock()
 	h.running = cmd
 	h.mu.Unlock()
 	err := cmd.Start()
 	if err == nil {
 		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
+		go func(c *exec.Cmd, d chan error) { d <- waitFor(c) }(cmd, done)
 		every := h.tick
 		if every == 0 {
 			every = 5 * time.Second
@@ -550,6 +570,7 @@ func (h *harness) run(sender, task string) {
 		defer beat.Stop()
 		var worked time.Duration
 		last, waiting := start, false
+		free, ended := start, 0 // since when nobody is waited for; calls ended so far
 	wait:
 		for {
 			select {
@@ -569,7 +590,34 @@ func (h *harness) run(sender, task string) {
 					worked += now.Sub(last)
 				}
 				last = now
+				if waiting || was {
+					free = now
+				}
 				if worked < h.timeout {
+					quiet := free
+					if t := time.Unix(0, h.stepAt.Load()); t.After(quiet) {
+						quiet = t
+					}
+					c := h.hung(start, quiet, now)
+					if c == nil || ended >= mostEndedCalls {
+						continue
+					}
+					ended++
+					took := now.Sub(c.began())
+					logJSON("call_ended", "call", c.what(), "minutes", fmt.Sprint(int(took.Minutes())), "time_in_task", fmt.Sprint(ended))
+					endProcess(cmd, done, c.began())
+					h.say(h.line("ended", c.what()))
+					next, o, e := h.hermesRun(endedCall(c, took), c.Session)
+					if err = next.Start(); err != nil {
+						break wait
+					}
+					cmd, out, errb = next, o, e
+					done = make(chan error, 1)
+					go func(c *exec.Cmd, d chan error) { d <- waitFor(c) }(next, done)
+					h.mu.Lock()
+					h.running = cmd
+					h.mu.Unlock()
+					free = time.Now()
 					continue
 				}
 				_ = cmd.Process.Kill()
@@ -728,6 +776,7 @@ func (h *harness) briefing(task string) string {
 			"  Use it to say what you are doing when a step takes a while, not for every thought. One short line at a time; in a task of hours, one when a step is done. Never the report: that is your last message.",
 			"  What you write between your steps is shown there too, every few minutes. So say plainly what you do and what you found.",
 			"- a command that runs long: start it once, detached, with a log (setsid nohup … > log 2>&1 < /dev/null &), and read the log. Before you start it again, end the first one.",
+			h.limitLine(),
 		)
 		if h.st.PeerRoomID != "" {
 			ask := filepath.Join(h.home, "bin", "torhaus-ask")
@@ -838,6 +887,7 @@ func (h *harness) line(which, arg string) string {
 var ownWords = map[string][2]string{
 	"waiting":  {"…waiting: a message is held for a human's decision. The clock stands still until then.", "…warte: Eine Nachricht liegt zur Freigabe bei einem Menschen. Die Uhr steht so lange."},
 	"working":  {"…still working ({}).", "…arbeite noch ({})."},
+	"ended":    {"⏱ A call had no answer for too long and was ended ({}). The agent goes on.", "⏱ Ein Aufruf gab zu lange keine Antwort und wurde beendet ({}). Der Agent macht weiter."},
 	"stuck":    {"⚠️ No step for {} minutes: the agent waits for a command that does not end, or it hangs. !stop ends the task.", "⚠️ Seit {} Minuten kein Schritt: Der Agent wartet auf einen Befehl, der nicht endet, oder er hängt. !stop beendet den Auftrag."},
 	"starting": {"A task is just starting; say !stop again in a moment.", "Ein Auftrag beginnt gerade; bitte gleich noch einmal !stop."},
 	"nothing":  {"Nothing is running.", "Es läuft gerade nichts."},

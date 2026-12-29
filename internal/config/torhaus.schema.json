@@ -169,6 +169,15 @@
               "x-env": "TORHAUS_AGENT_PROGRESS_MINUTES",
               "x-applies": "apply"
             },
+            "call_limit_minutes": {
+              "description": "How long one call of the agent to its tools may take when it gave no timeout itself. After that the call is ended, the agent is told so, and its task goes on. Waiting for a human or for the research agent does not count. 0: no limit.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1440,
+              "default": 30,
+              "x-env": "TORHAUS_AGENT_CALL_LIMIT_MINUTES",
+              "x-applies": "apply"
+            },
             "harness": {
               "$ref": "#/definitions/harness"
             }
