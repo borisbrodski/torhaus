@@ -1921,6 +1921,9 @@ watch_unit() {
     args="$args -proxy-control $WDIR/proxy-harness.sock -agent hermes=torhaus-harness.service"
     [ -f "$RDIR/state/harness.json" ] && args="$args -agent research=torhaus-research.service"
   fi
+  local least
+  least="$(conf_get TORHAUS_WATCH_MEMORY_FREE)"; [ -z "$least" ] || args="$args -memory-free $least"
+  least="$(conf_get TORHAUS_WATCH_DISK_FREE)"; [ -z "$least" ] || args="$args -disk-free $least"
   unit_write torhaus-watch <<UNIT
 [Unit]
 Description=Torhaus watchman: looks at every other part, keeps a record, tells the humans
@@ -1936,7 +1939,7 @@ WantedBy=default.target
 UNIT
   sysd daemon-reload
   sysd enable -q torhaus-watch.service
-  sysd restart torhaus-watch.service
+  unit_refresh torhaus-watch
   ok "the watchman looks after the parts (torhaus watch status)"
 }
 
@@ -2597,6 +2600,7 @@ cmd_config() { # torhaus config apply | show | check
         unit_refresh torhaus-harness "$CONF/hermes.json" "$HDIR/state/harness.json"
         unit_refresh torhaus-research "$CONF/hermes-research.json"
       fi
+      watch_unit >/dev/null
       admin_open_flag
       ok "applied; restarted:${REFRESHED:- nothing, nothing changed}" ;;
     *) die "config apply | show | check" ;;

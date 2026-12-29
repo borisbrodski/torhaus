@@ -56,6 +56,8 @@ assert_contains "the password store runs"          "$(active keystore)" "active"
 assert_contains "the worker's sandbox reaches it"  "$(unit harness)" "-packages-socket"
 assert_contains "the agents are back"              "$(sleep 5; active harness; active research)" "active"
 
+assert_contains "the watchman has its own limits" "$(as_user "printf '\nwatchman:\n  memory_free_percent: 1.5\n' >> $C/torhaus.yaml" >/dev/null; apply >/dev/null; unit watch)" "-memory-free 1.5"
+
 head1 "applying the same file again disturbs nothing"
 before="$(as_user "$X systemctl --user show torhaus-harness torhaus-gateway torhaus-keystore torhaus-research -p MainPID --value")"
 assert_contains "it says so" "$(apply)" "nothing changed"

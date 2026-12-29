@@ -77,7 +77,7 @@ func TestOldStartsAreForgotten(t *testing.T) {
 func TestResourcesAreJudgedInThreeLevels(t *testing.T) {
 	level := func(r resources) map[string]string {
 		m := map[string]string{}
-		for _, f := range judge(r) {
+		for _, f := range (limits{disk: 10, mem: 2}).judge(r) {
 			m[f.What] = f.Level
 		}
 		return m
@@ -89,7 +89,7 @@ func TestResourcesAreJudgedInThreeLevels(t *testing.T) {
 	if got := level(resources{DiskFreePct: 8, MemAvailPct: 20, CPUs: 20}); got["disk"] != "warn" {
 		t.Fatalf("%v", got)
 	}
-	if got := level(resources{DiskFreePct: 3, MemAvailPct: 2, Load1: 80, CPUs: 20}); got["disk"] != "alarm" || got["memory"] != "alarm" || got["cpu"] != "warn" {
+	if got := level(resources{DiskFreePct: 3, MemAvailPct: 0.9, Load1: 80, CPUs: 20}); got["disk"] != "alarm" || got["memory"] != "alarm" || got["cpu"] != "warn" {
 		t.Fatalf("%v", got)
 	}
 }
@@ -107,5 +107,50 @@ func TestAStateIsReportedWhenItChangesNotEveryRound(t *testing.T) {
 	}
 	if w.changed("memory", "ok") {
 		t.Fatal("a thing that was never wrong has nothing to report")
+	}
+}
+
+// Asked for by Boris on 2026-12-29: 6% of 122 GB is plenty; the limit is 2%.
+func TestMemoryIsLowBelowItsOwnLimit(t *testing.T) {
+	l := limits{disk: 10, mem: 2}
+	for left, want := range map[float64]string{5.9: "", 2: "", 1.9: "warn less than 2% of the memory is available", 0.9: "alarm less than 1% of the memory is available"} {
+		got := ""
+		for _, f := range l.judge(resources{DiskFreePct: 40, MemAvailPct: left}) {
+			got = f.Level + " " + f.Text
+		}
+		if got != want {
+			t.Errorf("%v%% left: %q", left, got)
+		}
+	}
+}
+
+// The same day: "low" and "fine again" by turns, eight messages in a quarter of
+// an hour. Worse is said at once, better only when it has held.
+func TestAValueAtItsLimitDoesNotChatter(t *testing.T) {
+	w := newWatch()
+	now := time.Now()
+	said := 0
+	for i := 0; i < 60; i++ { // a quarter of an hour of rounds, changing every minute
+		level := "ok"
+		if i/4%2 == 0 {
+			level = "warn"
+		}
+		if w.settled("memory", level, now) {
+			said++
+		}
+		now = now.Add(15 * time.Second)
+	}
+	if said != 1 {
+		t.Errorf("said %d times", said)
+	}
+	if !w.settled("memory", "alarm", now) {
+		t.Error("worse is news at once")
+	}
+	w.settled("memory", "ok", now)
+	if w.settled("memory", "ok", now.Add(9*time.Minute)) {
+		t.Error("too early")
+	}
+	if !w.settled("memory", "ok", now.Add(10*time.Minute)) || w.settled("memory", "ok", now.Add(11*time.Minute)) {
+		t.Error("the recovery is said once")
 	}
 }

@@ -1,6 +1,10 @@
 package main
 
-import "time"
+import (
+	"fmt"
+	"strconv"
+	"time"
+)
 
 // What the watchman decides, apart from how it looks and how it acts. No
 // model is asked here: a part runs or it does not, a disk is full or it is not.
@@ -38,11 +42,12 @@ type watch struct {
 	Want    map[string]string      `json:"want"` // unit -> "stopped"; anything else should run
 	starts  map[string][]time.Time // the watchman's own starts, per unit
 	givenUp map[string]bool
-	last    map[string]string // what was last reported per subject, to report changes only
+	last    map[string]string    // what was last reported per subject, to report changes only
+	better  map[string]time.Time // since when a resource is better than reported
 }
 
 func newWatch() *watch {
-	return &watch{Want: map[string]string{}, starts: map[string][]time.Time{}, givenUp: map[string]bool{}, last: map[string]string{}}
+	return &watch{Want: map[string]string{}, starts: map[string][]time.Time{}, givenUp: map[string]bool{}, last: map[string]string{}, better: map[string]time.Time{}}
 }
 
 // decide looks at the parts and says what to do about each, if anything.
@@ -83,24 +88,60 @@ func (w *watch) forgive(unit string) {
 	delete(w.starts, unit)
 }
 
-func judge(r resources) []finding {
+// limits is how little may be left before the watchman says so, in percent.
+// Half of it is an alarm.
+type limits struct{ disk, mem float64 }
+
+func (l limits) judge(r resources) []finding {
 	var out []finding
-	switch {
-	case r.DiskFreePct < 5:
-		out = append(out, finding{"disk", "alarm", "less than 5% of the disk is free"})
-	case r.DiskFreePct < 10:
-		out = append(out, finding{"disk", "warn", "less than 10% of the disk is free"})
+	short := func(what string, left, limit float64, text string) {
+		level := "warn"
+		switch {
+		case left >= limit:
+			return
+		case left < limit/2:
+			level, limit = "alarm", limit/2
+		}
+		out = append(out, finding{what, level, fmt.Sprintf(text, strconv.FormatFloat(limit, 'f', -1, 64))})
 	}
-	switch {
-	case r.MemAvailPct < 3:
-		out = append(out, finding{"memory", "alarm", "less than 3% of the memory is available"})
-	case r.MemAvailPct < 6:
-		out = append(out, finding{"memory", "warn", "less than 6% of the memory is available"})
-	}
+	short("disk", r.DiskFreePct, l.disk, "less than %s%% of the disk is free")
+	short("memory", r.MemAvailPct, l.mem, "less than %s%% of the memory is available")
 	if r.CPUs > 0 && r.Load1 > 2*float64(r.CPUs) {
 		out = append(out, finding{"cpu", "warn", "the load is more than twice the number of cores"})
 	}
 	return out
+}
+
+// calm is how long something must be better before that is news. A value near
+// its limit crosses it every minute, and a room full of "low" and "fine again"
+// is read by nobody.
+const calm = 10 * time.Minute
+
+var weight = map[string]int{"ok": 0, "warn": 1, "alarm": 2}
+
+// settled says whether a resource's level is news: worse at once, better only
+// after it has held. Caller asks every round, also when nothing is wrong.
+func (w *watch) settled(what, level string, now time.Time) bool {
+	prev := w.last[what]
+	if prev == "" {
+		prev = "ok"
+	}
+	if weight[level] >= weight[prev] {
+		delete(w.better, what)
+		w.last[what] = level
+		return level != prev
+	}
+	since, seen := w.better[what]
+	if !seen {
+		w.better[what] = now
+		return false
+	}
+	if now.Sub(since) < calm {
+		return false
+	}
+	delete(w.better, what)
+	w.last[what] = level
+	return true
 }
 
 // changed says whether a subject's level is news. "ok" is news only after

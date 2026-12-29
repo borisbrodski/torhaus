@@ -64,7 +64,7 @@ func settingsOf(id string) string {
 		return "git"
 	case "packages", "registries":
 		return "packages"
-	case "keystore", "admin":
+	case "keystore", "admin", "watchman":
 		return id
 	}
 	if strings.HasPrefix(id, "vm-") {

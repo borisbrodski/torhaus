@@ -56,6 +56,7 @@ type service struct {
 	hc           *http.Client
 	matrix       *http.Client
 	setupFile    string
+	limits       limits
 
 	mu     sync.Mutex
 	w      *watch
@@ -74,6 +75,8 @@ func main() {
 	matrixSock := flag.String("matrix-socket", "", "homeserver socket, for the admin room")
 	setup := flag.String("setup", "", "setup.json holding the Torhaus account and the humans to invite")
 	var agents, checks multi
+	memFree := flag.Float64("memory-free", 2, "report when less than this percent of the memory is available; half of it is an alarm")
+	diskFree := flag.Float64("disk-free", 10, "report when less than this percent of the disk is free; half of it is an alarm")
 	flag.Var(&agents, "agent", "name=unit, e.g. hermes=torhaus-harness.service; repeatable")
 	flag.Var(&checks, "check", "name=URL or name=unix:/path/to.sock (asks /_matrix/client/versions); repeatable")
 	flag.Parse()
@@ -85,7 +88,7 @@ func main() {
 		log.Fatal(err)
 	}
 	s := &service{dir: *dir, self: "torhaus-watch.service", agents: map[string]string{}, checks: map[string]string{},
-		proxyControl: *proxyControl, setupFile: *setup, w: newWatch(), checkS: map[string]string{}}
+		proxyControl: *proxyControl, setupFile: *setup, w: newWatch(), limits: limits{disk: *diskFree, mem: *memFree}, checkS: map[string]string{}}
 	for _, a := range agents {
 		if k, v, ok := strings.Cut(a, "="); ok {
 			s.agents[k] = v
@@ -161,14 +164,14 @@ func (s *service) round(now time.Time) {
 		}
 	}
 	seen := map[string]bool{}
-	for _, f := range judge(res) {
+	for _, f := range s.limits.judge(res) {
 		seen[f.What] = true
-		if s.w.changed(f.What, f.Level) {
+		if s.w.settled(f.What, f.Level, now) {
 			news = append(news, event{now, f.Level, f.What, strings.ToUpper(f.Text[:1]) + f.Text[1:] + "."})
 		}
 	}
 	for _, what := range []string{"disk", "memory", "cpu"} {
-		if !seen[what] && s.w.changed(what, "ok") {
+		if !seen[what] && s.w.settled(what, "ok", now) {
 			news = append(news, event{now, "ok", what, "The " + what + " is fine again."})
 		}
 	}
@@ -535,7 +538,7 @@ func (s *service) status() map[string]any {
 		ev = ev[len(ev)-50:]
 	}
 	return map[string]any{
-		"at": time.Now(), "units": units, "resources": s.res, "findings": judge(s.res),
+		"at": time.Now(), "units": units, "resources": s.res, "findings": s.limits.judge(s.res),
 		"checks": s.checkS, "events": ev, "admin_room": s.room,
 	}
 }

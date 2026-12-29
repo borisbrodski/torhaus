@@ -582,6 +582,31 @@
         }
       }
     },
+    "watchman": {
+      "description": "The watchman: it looks at every part and at the machine, starts what stopped, and tells the humans in the room *Torhaus admin*. Something that gets worse is said at once; that it is fine again, only after ten minutes.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "memory_free_percent": {
+          "description": "It reports when less than this share of the machine's memory is available. Half of it is an alarm. On a machine with much memory a small share is still a lot: 2 percent of 128 GB are 2.5 GB.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 50,
+          "default": 2,
+          "x-env": "TORHAUS_WATCH_MEMORY_FREE",
+          "x-applies": "apply"
+        },
+        "disk_free_percent": {
+          "description": "It reports when less than this share of the disk is free. Half of it is an alarm.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 50,
+          "default": 10,
+          "x-env": "TORHAUS_WATCH_DISK_FREE",
+          "x-applies": "apply"
+        }
+      }
+    },
     "admin": {
       "description": "This admin page.",
       "type": "object",
