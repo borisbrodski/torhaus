@@ -656,6 +656,7 @@ func (h *harness) run(sender, task string) {
 	q, asking := h.question, h.current
 	h.mu.Unlock()
 	finish := sender != "torhaus" && q == "" && err == nil && len([]rune(text)) < 500 && h.askedSince(start)
+	spent := sender != "torhaus" && q == "" && h.outOfSteps(start, err)
 	if finish {
 		h.unfinished = text
 	} else if sender == "torhaus" {
@@ -666,6 +667,9 @@ func (h *harness) run(sender, task string) {
 	}
 	// The answer is out before the next question starts, so the two cannot mix.
 	switch {
+	case spent:
+		logJSON("out_of_steps", "steps", fmt.Sprint(h.maxTurns))
+		h.say(h.line("steps", fmt.Sprint(h.maxTurns)))
 	case finish:
 		logJSON("report_missing", "said", text)
 	case text != "":
@@ -682,6 +686,8 @@ func (h *harness) run(sender, task string) {
 	h.mu.Lock()
 	var next func()
 	switch {
+	case spent:
+		next = func() { h.run("torhaus", fmt.Sprintf(stepsTurn, h.maxTurns)) }
 	case finish:
 		next = func() { h.run("torhaus", finishTurn) }
 	case h.owed:
@@ -777,6 +783,7 @@ func (h *harness) briefing(task string) string {
 			"  What you write between your steps is shown there too, every few minutes. So say plainly what you do and what you found.",
 			"- a command that runs long: start it once, detached, with a log (setsid nohup … > log 2>&1 < /dev/null &), and read the log. Before you start it again, end the first one.",
 			h.limitLine(),
+			"- nobody answers questions while you work. Where the task leaves something open, choose what serves it best, go on, and say in your report what you chose.",
 		)
 		if h.st.PeerRoomID != "" {
 			ask := filepath.Join(h.home, "bin", "torhaus-ask")
@@ -888,6 +895,7 @@ var ownWords = map[string][2]string{
 	"waiting":  {"…waiting: a message is held for a human's decision. The clock stands still until then.", "…warte: Eine Nachricht liegt zur Freigabe bei einem Menschen. Die Uhr steht so lange."},
 	"working":  {"…still working ({}).", "…arbeite noch ({})."},
 	"ended":    {"⏱ A call had no answer for too long and was ended ({}). The agent goes on.", "⏱ Ein Aufruf gab zu lange keine Antwort und wurde beendet ({}). Der Agent macht weiter."},
+	"steps":    {"The task used all its {} steps (agents: worker: harness: agent: max_turns). The agent now puts its work away and writes its report.", "Der Auftrag hat alle {} Schritte verbraucht (agents: worker: harness: agent: max_turns). Der Agent räumt jetzt auf und schreibt seinen Bericht."},
 	"stuck":    {"⚠️ No step for {} minutes: the agent waits for a command that does not end, or it hangs. !stop ends the task.", "⚠️ Seit {} Minuten kein Schritt: Der Agent wartet auf einen Befehl, der nicht endet, oder er hängt. !stop beendet den Auftrag."},
 	"starting": {"A task is just starting; say !stop again in a moment.", "Ein Auftrag beginnt gerade; bitte gleich noch einmal !stop."},
 	"nothing":  {"Nothing is running.", "Es läuft gerade nichts."},
@@ -1037,7 +1045,9 @@ func (h *harness) writeHarnessConfig(matrixListen string) error {
 	// verify_on_stop asks the model to check its work once more after its
 	// report, and only the answer to that is printed: the report was lost on t1
 	// on 2026-12-29.
-	cfg := map[string]any{"agent": map[string]any{"max_turns": h.maxTurns, "verbose": false, "verify_on_stop": false},
+	cfg := map[string]any{"agent": map[string]any{"max_turns": h.maxTurns, "verbose": false, "verify_on_stop": false,
+		// clarify asks a human at the terminal, where nobody is, and waits.
+		"disabled_toolsets": []any{"clarify"}},
 		// "hermes chat -Q" prints only the answer on stdout with these: the
 		// reasoning box, the diff of every file edit (13 000 characters in the
 		// room on t1, 2026-12-28) and the warning about the missing tirith
