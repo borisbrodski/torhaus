@@ -17,6 +17,9 @@ api() { as_user "curl -sS --unix-socket $D/review/run/forgejo.sock -H \"Authoriz
 status() { as_user "python3 -c 'import json,glob;fs=sorted(glob.glob(\"$D/git/pushes/*.json\"));d=json.load(open(fs[-1]));print(d[\"status\"],d.get(\"review_url\",\"\"),d.get(\"decided_by\",\"\"),d.get(\"error\",\"\"))'"; }
 wait_status() { local i o; for i in $(seq 1 60); do o="$(status)"; case "$o" in *$1*) echo "$o"; return;; esac; sleep 2; done; echo "$o"; }
 
+# Numbers start at 1: nothing of an earlier run.
+as_user "rm -rf $D/review $D/git" >/dev/null
+
 head1 "a repository in the settings brings the git gateway and the review server"
 as_user "cp $C/torhaus.yaml ~/before-review.yaml; printf '\ngit:\n  remotes:\n    - name: self\n      url: https://github.com/borisbrodski/torhaus.git\n      fetch: true\n      push:\n        branches: [main]\n        paths: [notes/**]\n        hold: always\n' >> $C/torhaus.yaml" >/dev/null
 out="$(apply)"
@@ -25,7 +28,7 @@ assert_contains "Forgejo runs"                         "$(as_user "$X systemctl 
 assert_contains "it cannot open a network connection"  "$(unit review)" "RestrictAddressFamilies=AF_UNIX"
 assert_contains "its page is behind the door"          "$(as_user "$CURL -L $DOOR/git/")" "Torhaus review"
 assert_contains "nothing is shown without a login"     "$(as_user "$CURL -o /dev/null -w '%{http_code} %{redirect_url}' $DOOR/git/torhaus/self")" "user/login"
-assert_contains "the additions are served"             "$(as_user "$CURL $DOOR/git/assets/torhaus.js")" "waits for review"
+assert_contains "the additions are served"             "$(as_user "$CURL $DOOR/git/assets/torhaus.js")" "waits for your review"
 
 head1 "a push of the sandbox is a pull request"
 as_user "podman exec -i torhaus-harness bash -s <<'IN'
@@ -44,8 +47,9 @@ as_user "podman exec -i torhaus-harness bash -s <<'IN'
 set -e; cd /workspace/self; printf 'one\n' > notes/a.md; git -c user.name=t -c user.email=t@x.invalid commit -qam 'Shorter'; git push -q origin main
 IN" >/dev/null
 assert_contains "the next push is in the same place" "$(wait_status "held /")" "held /torhaus/self/pulls/1"
-as_user "curl -sS -o /dev/null --unix-socket $D/review/run/forgejo.sock -u \"\$(cat $D/review/ui-user):\$(cat $D/review/ui-password)\" -H 'Content-Type: application/json' http://f/api/v1/repos/torhaus/self/pulls/1/merge -d '{\"Do\":\"fast-forward-only\"}'" >/dev/null
-assert_contains "a merge approves it; without a token it waits" "$(wait_status "approved ")" "waiting for a token\|no secret"
+# Right after a push the server looks for a moment whether it can be merged.
+for i in 1 2 3 4 5 6; do code="$(as_user "curl -sS -o /dev/null -w '%{http_code}' --unix-socket $D/review/run/forgejo.sock -u \"\$(cat $D/review/ui-user):\$(cat $D/review/ui-password)\" -H 'Content-Type: application/json' http://f/api/v1/repos/torhaus/self/pulls/1/merge -d '{\"Do\":\"fast-forward-only\"}'")"; [ "$code" = 200 ] && break; sleep 2; done
+assert_contains "a merge approves it; without a token it waits" "$(wait_status "approved ")" "no secret"
 
 head1 "without the repository, both are gone"
 as_user "cp ~/before-review.yaml $C/torhaus.yaml; rm -f ~/before-review.yaml; podman exec torhaus-harness rm -rf /workspace/self" >/dev/null

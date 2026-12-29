@@ -428,3 +428,7 @@ a.act-open:hover { background: rgba(74,222,128,.2); }
 .log-body > button { margin-top: .8rem; font: inherit; }
 .log-login { max-width: 20rem; padding: 1.4rem; display: flex; flex-direction: column; gap: .6rem; }
 a.act-open.review-server { display: inline-block; width: auto; }
+
+button.look-switch, a.look-switch { background: transparent; white-space: nowrap; flex: none; }
+button.look-switch:hover, a.look-switch:hover { background: rgba(53,189,246,.12); }
+.langs { flex: none; }

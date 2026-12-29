@@ -269,6 +269,8 @@ func Noise(e Entry) bool {
 		return true
 	case e.Event == "edge_request":
 		return strings.Contains(e.Raw, `"method":"GET"`) || strings.Contains(e.Raw, `/_matrix/client/v3/sync`)
+	case e.Origin == "edge" && strings.Contains(e.Raw, "TLS handshake error"):
+		return true // a browser that was not told to trust this installation, many times a minute
 	case e.Origin == "demo-synapse":
 		return e.Level == "info" || strings.Contains(e.Raw, "x-forwarded-proto")
 	}
@@ -278,8 +280,9 @@ func Noise(e Entry) bool {
 // ---- following the journal --------------------------------------------------------
 
 // Follow reads the journal of this user's torhaus units into the log, from where
-// it stopped last time (the first time: from keep ago), until ctx ends.
-func (l *Log) Follow(ctx context.Context, keep time.Duration, say func(string)) {
+// it stopped last time (the first time: from keep ago, but not from before the
+// installation was born), until ctx ends.
+func (l *Log) Follow(ctx context.Context, keep time.Duration, born time.Time, say func(string)) {
 	go func() {
 		for {
 			if err := l.Prune(time.Now().Add(-keep)); err != nil {
@@ -293,7 +296,7 @@ func (l *Log) Follow(ctx context.Context, keep time.Duration, say func(string)) 
 		}
 	}()
 	for ctx.Err() == nil {
-		if err := l.follow(ctx, keep); err != nil && ctx.Err() == nil {
+		if err := l.follow(ctx, first(time.Now(), keep, born)); err != nil && ctx.Err() == nil {
 			say(err.Error())
 		}
 		select {
@@ -303,12 +306,20 @@ func (l *Log) Follow(ctx context.Context, keep time.Duration, say func(string)) 
 	}
 }
 
-func (l *Log) follow(ctx context.Context, keep time.Duration) error {
+// first is how far back a new log reads.
+func first(now time.Time, keep time.Duration, born time.Time) time.Duration {
+	if age := now.Sub(born); !born.IsZero() && age >= 0 && age < keep {
+		return age
+	}
+	return keep
+}
+
+func (l *Log) follow(ctx context.Context, back time.Duration) error {
 	args := []string{"--user", "-u", "torhaus-*", "-o", "json", "--output-fields=_SYSTEMD_USER_UNIT,USER_UNIT,MESSAGE", "--no-pager", "--follow"}
 	if c := l.Cursor(); c != "" {
 		args = append(args, "--no-tail", "--after-cursor="+c)
 	} else {
-		args = append(args, "--no-tail", "--since=-"+strconv.Itoa(int(keep.Seconds()))+"s")
+		args = append(args, "--no-tail", "--since=-"+strconv.Itoa(int(back.Seconds()))+"s")
 	}
 	cmd := exec.CommandContext(ctx, "journalctl", args...)
 	out, err := cmd.StdoutPipe()

@@ -222,6 +222,7 @@ export const DE = {
   "unix socket, same pin": "Unix-Socket, gleiches Modell", "an address, nothing else": "eine Adresse, sonst nichts", "https GET to listed sites": "https-Abruf gelisteter Seiten", "a human's typed reply, nothing else": "Verfassungsprüfung und getippte Antworten", "the constitution check and a human's typed reply": "Verfassungsprüfung und getippte Antworten", "pinned to one model": "auf ein Modell festgelegt", "no network device yet": "noch kein Netzgerät",
   "the door": "die Tür", "the hold": "die Prüfung", "the store": "der Speicher", "demo scripts": "Demo-Programme", "the agents": "die Agenten", "the way out": "der Weg hinaus",
   // The review server.
+  "Worker": "Agent", "Model gateway": "Modell-Schleuse", "page": "Seite",
   "Open the review server": "Prüfserver öffnen",
   "Review server": "Prüfserver",
   "Forgejo: here a human reads what an agent wants to push, and decides": "Forgejo: Hier liest ein Mensch, was ein Agent senden will, und entscheidet",

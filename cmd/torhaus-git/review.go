@@ -77,7 +77,31 @@ func (rv *reviewer) review(diff string) ([]comment, time.Duration) {
 		pre = append(pre, comment{By: "model", Severity: "medium", Text: fmt.Sprintf("The diff has %d characters; the model was shown only the first %d. Read the rest yourself.", len(diff), rv.maxChars)})
 		diff = diff[:rv.maxChars]
 	}
-	body, _ := json.Marshal(map[string]any{
+	// Some servers can hold the model to the form; one that cannot says 400.
+	form, missing := true, ""
+	for try := 0; try < 2; try++ {
+		cs, code, err := rv.askReview(diff, form)
+		switch {
+		case err != nil:
+			return append(pre, comment{By: "model", Severity: "medium", Text: "The trusted model did not answer: " + err.Error()}), time.Since(start)
+		case code == 400 && form:
+			form, missing = false, "The trusted model answered 400."
+		case code != 200:
+			return append(pre, comment{By: "model", Severity: "medium", Text: fmt.Sprintf("The trusted model answered %d.", code)}), time.Since(start)
+		case cs == nil:
+			missing = "The trusted model did not answer in the asked form, so its review is missing."
+		default:
+			return append(pre, *cs...), time.Since(start)
+		}
+	}
+	return append(pre, comment{By: "model", Severity: "medium", Text: missing}), time.Since(start)
+}
+
+var reviewForm = json.RawMessage(`{"type":"json_schema","json_schema":{"name":"review","strict":true,"schema":{"type":"object","additionalProperties":false,"required":["comments"],"properties":{"comments":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["file","line","severity","text"],"properties":{"file":{"type":"string"},"line":{"type":"integer"},"severity":{"type":"string","enum":["high","medium","low"]},"text":{"type":"string"}}}}}}}}`)
+
+// askReview asks once. The comments are nil when the answer has another form.
+func (rv *reviewer) askReview(diff string, form bool) (*[]comment, int, error) {
+	q := map[string]any{
 		"model":       rv.model,
 		"temperature": 0,
 		"max_tokens":  4000,
@@ -85,18 +109,17 @@ func (rv *reviewer) review(diff string) ([]comment, time.Duration) {
 			{"role": "system", "content": reviewPrompt},
 			{"role": "user", "content": "<diff>\n" + diff + "\n</diff>"},
 		},
-	})
-	req, _ := http.NewRequest("POST", strings.TrimRight(rv.url, "/")+"/chat/completions", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	res, err := rv.hc.Do(req)
+	}
+	if form {
+		q["response_format"] = reviewForm
+	}
+	body, _ := json.Marshal(q)
+	res, err := rv.hc.Post(strings.TrimRight(rv.url, "/")+"/chat/completions", "application/json", bytes.NewReader(body))
 	if err != nil {
-		return append(pre, comment{By: "model", Severity: "medium", Text: "The trusted model did not answer: " + err.Error()}), time.Since(start)
+		return nil, 0, err
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	if res.StatusCode != 200 {
-		return append(pre, comment{By: "model", Severity: "medium", Text: fmt.Sprintf("The trusted model answered %d.", res.StatusCode)}), time.Since(start)
-	}
 	var out struct {
 		Choices []struct {
 			Message struct {
@@ -104,14 +127,14 @@ func (rv *reviewer) review(diff string) ([]comment, time.Duration) {
 			} `json:"message"`
 		} `json:"choices"`
 	}
-	if json.Unmarshal(b, &out) != nil || len(out.Choices) == 0 {
-		return append(pre, comment{By: "model", Severity: "medium", Text: "The trusted model's answer could not be read."}), time.Since(start)
+	if res.StatusCode != 200 || json.Unmarshal(b, &out) != nil || len(out.Choices) == 0 {
+		return nil, res.StatusCode, nil
 	}
 	cs, ok := parseComments(out.Choices[0].Message.Content)
 	if !ok {
-		return append(pre, comment{By: "model", Severity: "medium", Text: "The trusted model did not answer in the asked form, so its review is missing."}), time.Since(start)
+		return nil, 200, nil
 	}
-	return append(pre, cs...), time.Since(start)
+	return &cs, 200, nil
 }
 
 var fenced = regexp.MustCompile("(?s)```(?:json)?\\s*(\\{.*\\})\\s*```")

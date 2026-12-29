@@ -195,7 +195,12 @@ func main() {
 			logEvent("event_log_failed", "error", err.Error())
 		} else {
 			in.log = l
-			go l.Follow(context.Background(), time.Duration(*logDays)*24*time.Hour, func(s string) { logEvent("event_log_failed", "error", s) })
+			// The journal remembers what stood here before this installation.
+			var born time.Time
+			if st, err := os.Stat(filepath.Join(dataDir, "installed")); err == nil {
+				born = st.ModTime()
+			}
+			go l.Follow(context.Background(), time.Duration(*logDays)*24*time.Hour, born, func(s string) { logEvent("event_log_failed", "error", s) })
 		}
 	}
 	in.routes(mux, prefix)
@@ -325,13 +330,13 @@ func collect() snapshot {
 				"checks today": "pattern rules on every message; the constitution on every message to the agent with the web; a human decides what is held",
 				"not built":    "the rephraser between the two agents",
 			}})
-		add(node{ID: "gateway", Unit: "torhaus-gateway.service", Kind: "door", Zone: "way-out", Label: "Gateway",
+		add(node{ID: "gateway", Unit: "torhaus-gateway.service", Kind: "door", Zone: "way-out", Label: "Model gateway",
 			State:  unitState(units, "torhaus-gateway.service"),
 			Detail: "one pinned model, the key stays here, every call logged",
 			Facts: map[string]string{
 				"model": str(harness["model"]),
 			}})
-		add(node{ID: "harness", Unit: "torhaus-harness.service", Agent: "hermes", Kind: "agent", Zone: "agents", Label: "Harness",
+		add(node{ID: "harness", Unit: "torhaus-harness.service", Agent: "hermes", Kind: "agent", Zone: "agents", Label: "Worker",
 			State:  unitState(units, "torhaus-harness.service"),
 			Detail: "Hermes in a sandbox with no network device and no way to the web",
 			Facts: map[string]string{

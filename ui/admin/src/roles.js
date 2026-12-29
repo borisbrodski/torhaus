@@ -49,7 +49,7 @@ export const ROLE_LABEL = {
   judge: "trusted model",
   script: "demo script",
   watch: "watchman",
-  page: "admin page",
+  page: "page",
   cloud: "outside",
 };
 
@@ -83,5 +83,5 @@ export const KIND_LABEL = {
   outside: "outside",
   script: "demo script",
   watch: "watchman",
-  page: "admin page",
+  page: "page",
 };

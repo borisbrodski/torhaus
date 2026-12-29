@@ -118,6 +118,7 @@ export function createEditor(parent, { text, schema, onChange, serverProblems })
     state: EditorState.create({
       doc: text,
       extensions: [
+        EditorView.lineWrapping,
         lineNumbers(),
         highlightActiveLineGutter(),
         foldGutter(),

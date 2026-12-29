@@ -150,7 +150,23 @@ func TestTheAdminPagesOwnQuestionsAreNoEvents(t *testing.T) {
 			t.Errorf("%s: %s is kept", origin, msg)
 		}
 	}
+	if !Noise(line("edge", `2026/12/29 13:18:04 http: TLS handshake error from 192.0.2.1:40546: remote error: tls: unknown certificate`, 0)) {
+		t.Error("a browser that does not trust the installation fills the log")
+	}
 	if Noise(line("edge", `{"event":"edge_refused","path":"/etc"}`, 0)) || Noise(line("edge", `{"event":"edge_request","method":"POST","path":"/admin/api/act"}`, 0)) {
 		t.Error("something a human wants to see is thrown away")
+	}
+}
+
+func TestANewLogDoesNotTellAboutAnEarlierInstallation(t *testing.T) {
+	month := 30 * 24 * time.Hour
+	if got := first(noon, month, noon.Add(-time.Hour)); got != time.Hour {
+		t.Errorf("born an hour ago: %v", got)
+	}
+	if got := first(noon, month, noon.Add(-90*24*time.Hour)); got != month {
+		t.Errorf("born long ago: %v", got)
+	}
+	if got := first(noon, month, time.Time{}); got != month {
+		t.Errorf("not known: %v", got)
 	}
 }
