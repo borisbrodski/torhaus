@@ -2,128 +2,287 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "urn:torhaus:config",
   "title": "Torhaus installation",
-  "description": "The settings of one Torhaus installation. The admin page checks the file against this schema before it is saved; the editor only helps.\n\nA setting with `x-env` is written to `config.env` on save, where the installer reads it. `x-applies` says what has to happen before it takes effect.",
+  "description": "The settings of one Torhaus installation. The file is checked against this schema before it is saved, and **apply** puts it into force: parts that are switched on appear, parts that are switched off disappear, and what changed restarts.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "model": {
-      "description": "The agents' model. The agents reach it only through the gateway, which pins it and logs every call; they never see its address.",
+    "inference": {
+      "description": "The models this installation can use, each under a name of its own. The sections `agents` and `trusted` refer to these names. No agent sees an address or a key: it reaches its model through a gateway, which pins the model and these settings and logs every call.",
       "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "base_url": {
-          "description": "Where the gateway reaches the model: an OpenAI-compatible endpoint.",
-          "type": "string",
-          "pattern": "^https?://",
-          "examples": [
-            "http://127.0.0.1:27010/v1"
-          ],
-          "x-env": "TORHAUS_MODEL_BASE_URL",
-          "x-applies": "reinstall"
-        },
-        "name": {
-          "description": "The model name the gateway asks for. The agent cannot ask for another one.",
-          "type": "string",
-          "minLength": 1,
-          "x-env": "TORHAUS_MODEL_NAME",
-          "x-applies": "reinstall"
-        },
-        "thinking": {
-          "description": "Whether the model thinks before it answers.",
-          "type": "string",
-          "enum": [
-            "on",
-            "off"
-          ],
-          "x-env": "TORHAUS_MODEL_THINKING",
-          "x-applies": "apply"
-        },
-        "thinking_budget": {
-          "description": "How many tokens of thinking one step may take. A small budget gives faster answers; long, difficult tasks need a large one.",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 32768,
-          "default": 250,
-          "x-env": "TORHAUS_MODEL_THINKING_BUDGET",
-          "x-applies": "apply"
-        },
-        "temperature": {
-          "description": "How freely the model writes. Take the model's own recommendation from its generation_config.json (Qwen: 1.0). Too low, and a model can repeat one answer word for word until it is stopped.",
-          "type": "number",
-          "minimum": 0,
-          "maximum": 2,
-          "default": 0.3,
-          "x-env": "TORHAUS_MODEL_TEMPERATURE",
-          "x-applies": "apply"
-        },
-        "top_k": {
-          "description": "The model picks each word from this many likeliest ones. The model's generation_config.json recommends a value (Qwen: 20). Empty: the caller's or the server's.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1000,
-          "x-env": "TORHAUS_MODEL_TOP_K",
-          "x-applies": "apply"
-        },
-        "top_p": {
-          "description": "The model picks each word from the likeliest ones that together make this share. The model's generation_config.json recommends a value (Qwen: 0.95). Empty: the caller's or the server's.",
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 1,
-          "x-env": "TORHAUS_MODEL_TOP_P",
-          "x-applies": "apply"
-        },
-        "preserve_thinking": {
-          "description": "Keep the thinking of earlier steps in the prompt. Qwen agents on long tasks: true; without it their thinking can go empty after a few steps.",
-          "type": "boolean",
-          "x-env": "TORHAUS_MODEL_PRESERVE_THINKING",
-          "x-applies": "apply"
-        },
-        "parallel_tool_calls": {
-          "description": "Whether one answer may make several tool calls. false makes the model take one step at a time, which avoids repeated calls. Empty: the caller's choice.",
-          "type": "boolean",
-          "x-env": "TORHAUS_MODEL_PARALLEL_TOOL_CALLS",
-          "x-applies": "apply"
-        },
-        "max_answer": {
-          "description": "The longest answer, in tokens, the gateway lets through in one call.",
-          "type": "integer",
-          "minimum": 64,
-          "maximum": 65536,
-          "x-env": "TORHAUS_MODEL_MAX_ANSWER",
-          "x-applies": "apply"
-        },
-        "context_length": {
-          "description": "How much of the model's context, in tokens, the sandbox may fill: the length the model list tells it. Hermes compresses its conversation at 75% of this length for models under 512k, whatever its own threshold says. Too small a length makes it worse: what Hermes cannot compress (its instructions, the latest steps, the summary) soon fills 75% again, and it then compresses on every turn without gain. Empty: the model's own context.",
-          "type": "integer",
-          "minimum": 4096,
-          "maximum": 2097152,
-          "x-env": "TORHAUS_MODEL_CONTEXT_LENGTH",
-          "x-applies": "apply"
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9._-]*$"
+      },
+      "additionalProperties": {
+        "description": "One model and how it is used unless an agent says otherwise.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "base_url",
+          "model"
+        ],
+        "properties": {
+          "base_url": {
+            "description": "Where it is reached: an OpenAI-compatible endpoint, for example `http://127.0.0.1:27010/v1`.",
+            "type": "string",
+            "pattern": "^https?://"
+          },
+          "model": {
+            "description": "The model name the endpoint knows it by.",
+            "type": "string",
+            "minLength": 1
+          },
+          "thinking": {
+            "$ref": "#/definitions/model_settings/properties/thinking"
+          },
+          "thinking_budget": {
+            "$ref": "#/definitions/model_settings/properties/thinking_budget"
+          },
+          "temperature": {
+            "$ref": "#/definitions/model_settings/properties/temperature"
+          },
+          "top_k": {
+            "$ref": "#/definitions/model_settings/properties/top_k"
+          },
+          "top_p": {
+            "$ref": "#/definitions/model_settings/properties/top_p"
+          },
+          "preserve_thinking": {
+            "$ref": "#/definitions/model_settings/properties/preserve_thinking"
+          },
+          "parallel_tool_calls": {
+            "$ref": "#/definitions/model_settings/properties/parallel_tool_calls"
+          },
+          "max_answer": {
+            "$ref": "#/definitions/model_settings/properties/max_answer"
+          },
+          "context_length": {
+            "$ref": "#/definitions/model_settings/properties/context_length"
+          }
         }
       }
     },
-    "trusted_model": {
-      "description": "The trusted model: a different one than the agents', from a different vendor. It reads a human's typed reply to a held message and writes the admin page's summaries. It never reads what an agent wrote as instructions.",
+    "agents": {
+      "description": "The agents of this installation. Each has its own model settings, prompt, sandbox and limits.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "base_url": {
-          "description": "Where it is reached. Empty: a typed reply is simply a rejection, and the admin page has no summaries.",
-          "type": "string",
-          "pattern": "^(https?://.*)?$",
-          "x-env": "TORHAUS_TRUSTED_BASE_URL",
-          "x-applies": "reinstall"
+        "worker": {
+          "description": "The agent that takes tasks from a human and does the work. It has a workspace and no way to the web; it may ask the research agent.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "inference": {
+              "description": "Which model it uses: a name from the section `inference`.",
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]*$"
+            },
+            "model": {
+              "description": "Settings of that model that are different for this agent. They win over the ones under `inference`; what is not named here is taken from there.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "thinking": {
+                  "$ref": "#/definitions/model_settings/properties/thinking"
+                },
+                "thinking_budget": {
+                  "$ref": "#/definitions/model_settings/properties/thinking_budget"
+                },
+                "temperature": {
+                  "$ref": "#/definitions/model_settings/properties/temperature"
+                },
+                "top_k": {
+                  "$ref": "#/definitions/model_settings/properties/top_k"
+                },
+                "top_p": {
+                  "$ref": "#/definitions/model_settings/properties/top_p"
+                },
+                "preserve_thinking": {
+                  "$ref": "#/definitions/model_settings/properties/preserve_thinking"
+                },
+                "parallel_tool_calls": {
+                  "$ref": "#/definitions/model_settings/properties/parallel_tool_calls"
+                },
+                "max_answer": {
+                  "$ref": "#/definitions/model_settings/properties/max_answer"
+                },
+                "context_length": {
+                  "$ref": "#/definitions/model_settings/properties/context_length"
+                }
+              }
+            },
+            "prompt": {
+              "description": "What this agent is told before every task, besides Torhaus' own briefing and the constitution. Several lines: `prompt: |` and the text below it. In force from the next task.",
+              "type": "string",
+              "maxLength": 8000
+            },
+            "sandbox": {
+              "description": "The container the agent works in. It has no network device; everything goes through the gateways.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "image": {
+                  "description": "The sandbox's image. standard: Hermes, git, Node and file tools. developer: also a recent Node, a JDK and PostgreSQL, for building and testing software.",
+                  "type": "string",
+                  "enum": [
+                    "standard",
+                    "developer"
+                  ],
+                  "x-env": "TORHAUS_AGENT_IMAGE",
+                  "x-applies": "apply"
+                },
+                "memory_gb": {
+                  "description": "Most memory the sandbox may use, in GB. 0: no limit of its own.",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 512,
+                  "x-env": "TORHAUS_AGENT_MEMORY_GB",
+                  "x-applies": "apply"
+                },
+                "cpus": {
+                  "description": "Most processors the sandbox may use. 0: no limit of its own.",
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1024,
+                  "x-env": "TORHAUS_AGENT_CPUS",
+                  "x-applies": "apply"
+                }
+              }
+            },
+            "task_hours": {
+              "description": "How many hours of work one task may take. Waiting for a human does not count. A long test run needs many.",
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 72,
+              "x-env": "TORHAUS_AGENT_TASK_HOURS",
+              "x-applies": "apply"
+            },
+            "harness": {
+              "$ref": "#/definitions/harness"
+            }
+          }
         },
-        "model": {
-          "description": "The model name asked for.",
-          "type": "string",
-          "examples": [
-            "gemma-4-26b-moe"
-          ],
-          "x-env": "TORHAUS_TRUSTED_MODEL",
-          "x-applies": "reinstall"
+        "research": {
+          "description": "The agent that reads listed web sites and answers the worker. It has no private data and does not see the worker's files.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "inference": {
+              "description": "Which model it uses: a name from the section `inference`.",
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]*$"
+            },
+            "model": {
+              "description": "Settings of that model that are different for this agent. They win over the ones under `inference`; what is not named here is taken from there.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "thinking": {
+                  "$ref": "#/definitions/model_settings/properties/thinking"
+                },
+                "thinking_budget": {
+                  "$ref": "#/definitions/model_settings/properties/thinking_budget"
+                },
+                "temperature": {
+                  "$ref": "#/definitions/model_settings/properties/temperature"
+                },
+                "top_k": {
+                  "$ref": "#/definitions/model_settings/properties/top_k"
+                },
+                "top_p": {
+                  "$ref": "#/definitions/model_settings/properties/top_p"
+                },
+                "preserve_thinking": {
+                  "$ref": "#/definitions/model_settings/properties/preserve_thinking"
+                },
+                "parallel_tool_calls": {
+                  "$ref": "#/definitions/model_settings/properties/parallel_tool_calls"
+                },
+                "max_answer": {
+                  "$ref": "#/definitions/model_settings/properties/max_answer"
+                },
+                "context_length": {
+                  "$ref": "#/definitions/model_settings/properties/context_length"
+                }
+              }
+            },
+            "prompt": {
+              "description": "What this agent is told before every task, besides Torhaus' own briefing and the constitution. Several lines: `prompt: |` and the text below it. In force from the next task.",
+              "type": "string",
+              "maxLength": 8000
+            },
+            "sandbox": {
+              "description": "The container the agent works in. It has no network device; everything goes through the gateways.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "memory_gb": {
+                  "description": "Most memory the sandbox may use, in GB. 0: no limit of its own.",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 512,
+                  "x-env": "TORHAUS_RESEARCH_MEMORY_GB",
+                  "x-applies": "apply"
+                },
+                "cpus": {
+                  "description": "Most processors the sandbox may use. 0: no limit of its own.",
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1024,
+                  "x-env": "TORHAUS_RESEARCH_CPUS",
+                  "x-applies": "apply"
+                }
+              }
+            },
+            "task_hours": {
+              "description": "How many hours of work one task may take. Waiting for a human does not count. A long test run needs many.",
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 72,
+              "x-env": "TORHAUS_RESEARCH_TASK_HOURS",
+              "x-applies": "apply"
+            },
+            "sites": {
+              "description": "The sites it may fetch pages from, subdomains included. HTTPS only, public addresses only, every address logged. Empty: no way out at all.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+              },
+              "uniqueItems": true,
+              "x-env": "TORHAUS_RESEARCH_ALLOW",
+              "x-applies": "apply"
+            },
+            "lookups": {
+              "description": "How many searches and pages the research agent may ask for in one task.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100,
+              "x-env": "TORHAUS_RESEARCH_LOOKUPS",
+              "x-applies": "apply"
+            },
+            "harness": {
+              "$ref": "#/definitions/harness"
+            }
+          }
         }
       }
+    },
+    "trusted": {
+      "description": "The model Torhaus itself asks for advice: it checks messages against the constitution, reads a human's typed reply, reviews pushes and writes short summaries. Code and humans decide. Take another vendor's model than the agents'.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "inference": {
+          "description": "A name from the section `inference`. Empty: no trusted model, so a typed reply is simply a rejection and nothing is checked against the constitution.",
+          "type": "string",
+          "pattern": "^([a-z0-9][a-z0-9._-]*)?$"
+        }
+      }
+    },
+    "constitution": {
+      "description": "The rules of the installation, in plain words. The trusted model checks every message against the numbered statements (`1.`, `2.`, …); orders to the agents go in lines with a dash. Every agent is shown the text. In force from the next message.",
+      "type": "string",
+      "maxLength": 20000
     },
     "firewall": {
       "description": "The hold proxy between the agents and the rooms.",
@@ -149,65 +308,6 @@
         }
       }
     },
-    "research": {
-      "description": "The research agent's way out.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "allow": {
-          "description": "The sites it may fetch pages from, subdomains included. HTTPS only, public addresses only, every address logged. Empty: no way out at all.",
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
-          },
-          "uniqueItems": true,
-          "x-env": "TORHAUS_RESEARCH_ALLOW",
-          "x-applies": "reinstall"
-        },
-        "lookups": {
-          "description": "How many searches and pages the research agent may ask for in one task.",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100,
-          "x-env": "TORHAUS_RESEARCH_LOOKUPS",
-          "x-applies": "apply"
-        }
-      }
-    },
-    "agent": {
-      "description": "How long and how far the agent may work on one task, and in which image.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "task_hours": {
-          "description": "How many hours of work one task may take. Waiting for a human does not count. A long test run needs many.",
-          "type": "number",
-          "minimum": 0.1,
-          "maximum": 72,
-          "x-env": "TORHAUS_AGENT_TASK_HOURS",
-          "x-applies": "reinstall"
-        },
-        "image": {
-          "description": "The sandbox's image. standard: Hermes, git, Node and file tools. developer: also a recent Node, a JDK and PostgreSQL, for building and testing software.",
-          "type": "string",
-          "enum": [
-            "standard",
-            "developer"
-          ],
-          "x-env": "TORHAUS_AGENT_IMAGE",
-          "x-applies": "reinstall"
-        },
-        "memory_gb": {
-          "description": "Most memory the agent's sandbox may use, in GB. 0: no limit of its own.",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 512,
-          "x-env": "TORHAUS_AGENT_MEMORY_GB",
-          "x-applies": "reinstall"
-        }
-      }
-    },
     "packages": {
       "description": "The package mirror: the only place the agent gets libraries from. Read only. It shows the registries as they were some days ago, so a build never chooses a version that was published since; every download is logged.",
       "type": "object",
@@ -217,7 +317,7 @@
           "description": "Whether the agent's sandbox has the mirror at all.",
           "type": "boolean",
           "x-env": "TORHAUS_PACKAGES",
-          "x-applies": "reinstall"
+          "x-applies": "apply"
         },
         "cooldown_days": {
           "description": "How many days back the mirror looks. Versions published since are not listed. Attacks on the supply chain arrive with new releases, and most are found within days.",
@@ -226,22 +326,25 @@
           "maximum": 365,
           "default": 7,
           "x-env": "TORHAUS_PACKAGES_COOLDOWN_DAYS",
-          "x-applies": "reinstall"
+          "x-applies": "apply"
         },
         "newer_versions": {
           "description": "What happens when the agent asks for a newer version by its exact number, as a lock file does. hide: it is refused, with the advice to make the lock file again. ask: it is also put on the review page, where a human can allow it.",
           "type": "string",
-          "enum": ["hide", "ask"],
+          "enum": [
+            "hide",
+            "ask"
+          ],
           "default": "hide",
           "x-env": "TORHAUS_PACKAGES_NEWER",
-          "x-applies": "reinstall"
+          "x-applies": "apply"
         },
         "npm": {
           "description": "The upstream npm registry. Empty: npm is switched off.",
           "type": "string",
           "pattern": "^(https://[^\\s,]+/)?$",
           "x-env": "TORHAUS_PACKAGES_NPM",
-          "x-applies": "reinstall"
+          "x-applies": "apply"
         },
         "maven": {
           "description": "Upstream Maven repositories, asked in this order. Maven Central and the Gradle plugin portal cover most builds. Empty: Maven and Gradle libraries are switched off.",
@@ -252,14 +355,14 @@
           },
           "uniqueItems": true,
           "x-env": "TORHAUS_PACKAGES_MAVEN",
-          "x-applies": "reinstall"
+          "x-applies": "apply"
         },
         "gradle_dist": {
           "description": "Where Gradle distributions come from, for ./gradlew. Empty: switched off.",
           "type": "string",
           "pattern": "^(https://[^\\s,]+/)?$",
           "x-env": "TORHAUS_PACKAGES_GRADLE_DIST",
-          "x-applies": "reinstall"
+          "x-applies": "apply"
         }
       }
     },
@@ -390,6 +493,13 @@
               "type": "integer",
               "minimum": 1000,
               "maximum": 1000000
+            },
+            "server": {
+              "description": "A review server (Forgejo) of the installation's own: held pushes as pull requests, with the commit graph, side-by-side changes and comments on lines. What you write there reaches the agent; a merge there sends the push. Off: pushes are decided on the admin page.",
+              "type": "boolean",
+              "default": true,
+              "x-env": "TORHAUS_REVIEW_SERVER",
+              "x-applies": "apply"
             }
           }
         }
@@ -404,32 +514,23 @@
           "description": "Whether the installation has a keystore.",
           "type": "boolean",
           "x-env": "TORHAUS_KEYSTORE",
-          "x-applies": "reinstall"
+          "x-applies": "apply"
         }
       }
     },
-    "vm": {
-      "description": "The size of a microVM started with `torhaus vm run`. The agents' own sandboxes are containers; their limits stand under `agent`.",
+    "log": {
+      "description": "The event log: what every part writes, in one place that can be searched on the admin page.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "memory_mb": {
-          "description": "Memory of the VM, in MB.",
+        "keep_days": {
+          "description": "How many days events stay searchable. 0: no event log. The host's own journal is not touched.",
           "type": "integer",
-          "minimum": 256,
-          "maximum": 65536,
-          "default": 2048,
-          "x-env": "TORHAUS_VM_MEM_MB",
-          "x-applies": "reinstall"
-        },
-        "vcpus": {
-          "description": "Virtual CPUs of the VM.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 32,
-          "default": 2,
-          "x-env": "TORHAUS_VM_VCPUS",
-          "x-applies": "reinstall"
+          "minimum": 0,
+          "maximum": 3650,
+          "default": 30,
+          "x-env": "TORHAUS_LOG_KEEP_DAYS",
+          "x-applies": "apply"
         }
       }
     },
@@ -447,11 +548,79 @@
           ],
           "default": "login",
           "x-env": "TORHAUS_ADMIN_ACTIONS",
-          "x-applies": "reinstall"
+          "x-applies": "apply"
+        }
+      }
+    }
+  },
+  "definitions": {
+    "model_settings": {
+      "type": "object",
+      "properties": {
+        "thinking": {
+          "description": "Whether the model thinks before it answers.",
+          "type": "string",
+          "enum": [
+            "on",
+            "off"
+          ],
+          "x-pin": "THINKING"
+        },
+        "thinking_budget": {
+          "description": "How many tokens of thinking one step may take. A small budget gives faster answers; long, difficult tasks need a large one.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 32768,
+          "x-pin": "THINKING_BUDGET"
+        },
+        "temperature": {
+          "description": "How freely the model writes. The model's own recommendation stands in its generation_config.json (Qwen: 1.0). Too low, and a model can repeat one answer word for word until it is stopped. Empty: the caller's.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2,
+          "x-pin": "TEMPERATURE"
+        },
+        "top_k": {
+          "description": "The model picks each word from this many likeliest ones. The model's generation_config.json recommends a value (Qwen: 20). Empty: the caller's or the server's.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "x-pin": "TOP_K"
+        },
+        "top_p": {
+          "description": "The model picks each word from the likeliest ones that together make this share. The model's generation_config.json recommends a value (Qwen: 0.95). Empty: the caller's or the server's.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "x-pin": "TOP_P"
+        },
+        "preserve_thinking": {
+          "description": "Keep the thinking of earlier steps in the prompt. Qwen agents on long tasks: true; without it their thinking can go empty after a few steps.",
+          "type": "boolean",
+          "x-pin": "PRESERVE_THINKING"
+        },
+        "parallel_tool_calls": {
+          "description": "Whether one answer may make several tool calls. false makes the model take one step at a time, which avoids repeated calls. Empty: the caller's choice.",
+          "type": "boolean",
+          "x-pin": "PARALLEL_TOOL_CALLS"
+        },
+        "max_answer": {
+          "description": "The longest answer, in tokens, the gateway lets through in one call.",
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 65536,
+          "x-pin": "MAX_ANSWER"
+        },
+        "context_length": {
+          "description": "How much of the model's context, in tokens, the sandbox may fill: the length the model list tells it. Hermes compresses its conversation at 75% of this length for models under 512k, whatever its own threshold says. Too small a length makes it worse: what Hermes cannot compress (its instructions, the latest steps, the summary) soon fills 75% again, and it then compresses on every turn without gain. Empty: the model's own context.",
+          "type": "integer",
+          "minimum": 4096,
+          "maximum": 2097152,
+          "x-pin": "CONTEXT_LENGTH"
         }
       }
     },
-    "hermes": {
+    "harness": {
       "description": "Settings for Hermes, the agent harness (version pinned by Torhaus). Written into Hermes' own `config.yaml` when the agent starts.\n\nThe fence comes last: the model, its address, the providers, the toolsets and telemetry are always Torhaus', whatever stands here.",
       "type": "object",
       "additionalProperties": false,
@@ -508,7 +677,7 @@
               "default": true
             },
             "threshold": {
-              "description": "Shorten when this share of the context is used.",
+              "description": "Shorten when this share of the context is used. Hermes uses at least 0.75 for models with less than 512k context, whatever stands here.",
               "type": "number",
               "minimum": 0.1,
               "maximum": 0.95,

@@ -74,6 +74,8 @@ var calls atomic.Uint64
 
 func main() {
 	var others socketList
+	own := ownSettings{}
+	flag.Var(own, "for", "CALLER.SETTING=VALUE: a caller's own model and settings, named like the flags here; with one of them, none of the shared model settings hold for it (repeatable)")
 	flag.Var(&others, "socket-for", "NAME=PATH: one more socket, for another sandbox; the record names the caller by its socket (repeatable)")
 	caller := flag.String("caller", "harness", "what the record calls whoever uses -socket")
 	socket := flag.String("socket", "", "Unix socket to listen on; the sandbox gets this path and nothing else")
@@ -153,8 +155,12 @@ func main() {
 		if err != nil {
 			log.Fatalf("gateway: -socket-for %s: %v", o, err)
 		}
-		logJSON("gateway_socket", "caller", name, "socket", path)
-		osrv := &http.Server{Handler: http.HandlerFunc(g.as(name).handle), ReadHeaderTimeout: 20 * time.Second}
+		c, err := g.withOwn(name, own[name])
+		if err != nil {
+			log.Fatalf("gateway: -for %s: %v", name, err)
+		}
+		logJSON("gateway_socket", "caller", name, "socket", path, "upstream", c.upstream, "model_pinned_to", c.model)
+		osrv := &http.Server{Handler: http.HandlerFunc(c.handle), ReadHeaderTimeout: 20 * time.Second}
 		go func() { log.Fatal(osrv.Serve(ol)) }()
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(g.as(*caller).handle), ReadHeaderTimeout: 20 * time.Second}

@@ -11,7 +11,7 @@ import { yaml } from "@codemirror/lang-yaml";
 import { linter, lintGutter, forceLinting } from "@codemirror/lint";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { mdNodes } from "../show/md.js";
-import { closeSections, openSectionsAt } from "./fold.js";
+import { closeSections, openSectionsAt, wayTo } from "./fold.js";
 
 // Colours of the admin page, readable on its dark blue.
 const colours = HighlightStyle.define([
@@ -147,6 +147,14 @@ export function createEditor(parent, { text, schema, onChange, serverProblems })
     set(t) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t } });
       closeSections(view);
+    },
+    // go puts the cursor on a setting, and makes its place if there is none.
+    go(path) {
+      const { at, changes } = wayTo(view.state, path);
+      view.dispatch({ changes: changes ?? undefined, selection: { anchor: at } });
+      openSectionsAt(view, [view.state.doc.lineAt(at).to + 1, at]);
+      view.dispatch({ effects: EditorView.scrollIntoView(at, { y: "center" }) });
+      view.focus();
     },
     relint: () => forceLinting(view),
     destroy() {

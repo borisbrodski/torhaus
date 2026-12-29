@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,6 +21,9 @@ import (
 // nothing more than the page itself; deciding needs an approver's login every
 // time, also on a showroom installation.
 type reviews struct {
+	open       bool // an open installation asks nobody who they are
+	forge      *forgeDoor
+	who        func(*http.Request) string
 	gitControl string // the git gateway's control socket; "" = no git gateway
 	packages   string // the mirror's folder; "" = no mirror
 	verify     func(user, password string) (string, error)
@@ -31,6 +35,41 @@ func (rv *reviews) routes(mux *http.ServeMux, prefix string) {
 	mux.HandleFunc(prefix+"/api/reviews/push", rv.push)
 	mux.HandleFunc(prefix+"/api/reviews/decide", rv.decide)
 	mux.HandleFunc(prefix+"/api/reviews/package", rv.pkg)
+	mux.HandleFunc(prefix+"/api/reviews/summary", rv.summary)
+	if rv.forge != nil {
+		mux.HandleFunc(prefix+"/api/reviews/open", rv.forge.enter)
+	}
+}
+
+// summary passes on what the trusted model says about a commit or a push.
+func (rv *reviews) summary(w http.ResponseWriter, r *http.Request) {
+	if !rv.open && (rv.who == nil || rv.who(r) == "") {
+		refuseJSON(w, http.StatusUnauthorized, "log in on the admin page first")
+		return
+	}
+	if rv.gitControl == "" {
+		refuseJSON(w, http.StatusNotFound, "there is no git gateway")
+		return
+	}
+	q := url.Values{}
+	for _, k := range []string{"id", "remote", "sha"} {
+		if v := r.URL.Query().Get(k); v != "" {
+			q.Set(k, v)
+		}
+	}
+	res, err := rv.git().Get("http://git/summary?" + q.Encode())
+	if err != nil {
+		refuseJSON(w, http.StatusBadGateway, "the git gateway does not answer")
+		return
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if res.StatusCode != http.StatusOK {
+		refuseJSON(w, res.StatusCode, strings.TrimSpace(string(b)))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(b)
 }
 
 func (rv *reviews) git() *http.Client {
@@ -42,7 +81,7 @@ func (rv *reviews) git() *http.Client {
 }
 
 func (rv *reviews) list(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"git": rv.gitControl != "", "mirror": rv.packages != "", "pushes": []any{}, "packages": []any{}}
+	out := map[string]any{"open": rv.open, "server": rv.forge != nil && rv.forge.there(), "git": rv.gitControl != "", "mirror": rv.packages != "", "pushes": []any{}, "packages": []any{}}
 	if rv.gitControl != "" {
 		res, err := rv.git().Get("http://git/pushes")
 		if err != nil {
@@ -90,7 +129,14 @@ func (rv *reviews) push(w http.ResponseWriter, r *http.Request) {
 }
 
 // login checks an approver's name and password and returns the account.
-func (rv *reviews) login(w http.ResponseWriter, user, password, what string) (string, bool) {
+func (rv *reviews) login(w http.ResponseWriter, r *http.Request, user, password, what string) (string, bool) {
+	if rv.open {
+		if !sameOrigin(r) {
+			refuseJSON(w, http.StatusForbidden, "this request does not come from the admin page")
+			return "", false
+		}
+		return openUser, true
+	}
 	if user == "" || password == "" || rv.verify == nil {
 		refuseJSON(w, http.StatusForbidden, what+" needs your Matrix name and password")
 		return "", false
@@ -125,7 +171,7 @@ func (rv *reviews) decide(w http.ResponseWriter, r *http.Request) {
 		refuseJSON(w, http.StatusBadRequest, "not JSON")
 		return
 	}
-	id, ok := rv.login(w, in.User, in.Password, "deciding a push")
+	id, ok := rv.login(w, r, in.User, in.Password, "deciding a push")
 	if !ok {
 		return
 	}
@@ -163,7 +209,7 @@ func (rv *reviews) pkg(w http.ResponseWriter, r *http.Request) {
 		refuseJSON(w, http.StatusBadRequest, "not JSON")
 		return
 	}
-	id, ok := rv.login(w, in.User, in.Password, "deciding a package")
+	id, ok := rv.login(w, r, in.User, in.Password, "deciding a package")
 	if !ok {
 		return
 	}

@@ -19,7 +19,7 @@ X="export XDG_RUNTIME_DIR=/run/user/\$(id -u);"
 head1 "installing the channel from scratch"
 # 1800 and tail -80: this one command now also builds the harness and, on a
 # machine that has never built it, the sandbox image with it.
-out="$(as_user "$X timeout 1800 ./install/torhaus matrix install --force 2>&1 | tail -80")"
+out="$(as_user "$X timeout 1800 ./install/torhaus matrix install --demo --force 2>&1 | tail -80")"
 assert_contains "the homeserver comes up"        "$out" "running"
 assert_contains "accounts and rooms are created" "$out" "the agents' room and the approvals room"
 assert_contains "the encrypted rooms too"        "$out" "encrypted"
@@ -152,7 +152,7 @@ assert_contains "the account was made with that password" "$out" "$pw"
 
 # The state again, not the chatter: what the last lines of a growing installer
 # say is not a property of the installation.
-as_user "$X timeout 1800 ./install/torhaus matrix install --force >/tmp/reinstall.log 2>&1" >/dev/null
+as_user "$X timeout 1800 ./install/torhaus matrix install --demo --force >/tmp/reinstall.log 2>&1" >/dev/null
 out="$(as_user "$X systemctl --user is-active torhaus-demo-synapse torhaus-demo-proxy torhaus-harness | tr '\n' ' '")"
 assert_contains "a second install brings the whole channel back up" "$out" "active active active"
 out="$(as_user "cat $CONF/human-password.txt")"

@@ -241,6 +241,14 @@ func (p *proxy) waitingFor(agent string, since time.Time) bool {
 	return false
 }
 
+// promptFile is where the humans' text for one agent stands.
+func promptFile(agent string) string {
+	if strings.HasPrefix(agent, "@agent-research:") {
+		return "agent-prompt-research.md"
+	}
+	return "agent-prompt.md"
+}
+
 func (p *proxy) agentAsks(w http.ResponseWriter, r *http.Request, agent string) {
 	w.Header().Set("Content-Type", "application/json")
 	switch strings.TrimPrefix(r.URL.Path, "/_torhaus/") {
@@ -251,7 +259,7 @@ func (p *proxy) agentAsks(w http.ResponseWriter, r *http.Request, agent string) 
 		// The agents are told the truth about where they are, the rules included.
 		prompt := ""
 		if p.constitutionFile != "" {
-			b, _ := os.ReadFile(filepath.Join(filepath.Dir(p.constitutionFile), "agent-prompt.md"))
+			b, _ := os.ReadFile(filepath.Join(filepath.Dir(p.constitutionFile), promptFile(agent)))
 			prompt = string(b)
 		}
 		json.NewEncoder(w).Encode(map[string]string{"text": p.constitution(), "prompt": prompt})

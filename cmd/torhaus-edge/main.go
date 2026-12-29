@@ -28,6 +28,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -46,8 +47,17 @@ import (
 
 type route struct {
 	prefix string
-	target *url.URL
+	target *url.URL // https://host:port, or unix:/path/to/socket
 	proxy  *httputil.ReverseProxy
+}
+
+// is says whether a path belongs to the route. Routes to a service of its own
+// (a socket) end at a slash; the older ones are plain beginnings.
+func (r *route) is(path string) bool {
+	if r.target.Scheme != "unix" {
+		return strings.HasPrefix(path, r.prefix)
+	}
+	return path == r.prefix || strings.HasPrefix(path, r.prefix+"/")
 }
 
 type routeList []route
@@ -55,10 +65,22 @@ type routeList []route
 func (r *routeList) String() string { return fmt.Sprint(*r) }
 
 // -route /_matrix=https://127.0.0.1:18448
+// -route /git=unix:/run/forgejo.sock
+//
+// A socket in a folder only this user can open needs no certificate: the
+// kernel decides who may connect. The service behind it does not know the
+// prefix.
 func (r *routeList) Set(v string) error {
 	prefix, target, ok := strings.Cut(v, "=")
 	if !ok || prefix == "" || target == "" {
 		return errors.New(`a route looks like /prefix=https://host:port`)
+	}
+	if path, ok := strings.CutPrefix(target, "unix:"); ok {
+		if !strings.HasPrefix(path, "/") {
+			return errors.New("a socket is named by its whole path: " + target)
+		}
+		*r = append(*r, route{prefix: strings.TrimRight(prefix, "/"), target: &url.URL{Scheme: "unix", Path: path}})
+		return nil
 	}
 	u, err := url.Parse(target)
 	if err != nil {
@@ -81,6 +103,9 @@ var stripped = []string{
 	"X-Forwarded-Host",
 	"X-Forwarded-Proto",
 	"X-Real-Ip",
+	"X-Webauth-User",
+	"X-Webauth-Email",
+	"X-Webauth-Fullname",
 }
 
 var requests atomic.Uint64
@@ -139,60 +164,15 @@ func main() {
 		IdleConnTimeout:     90 * time.Second,
 	}
 
-	for i := range routes {
-		r := &routes[i]
-		target := r.target
-		r.proxy = &httputil.ReverseProxy{
-			Transport: transport,
-			Rewrite: func(pr *httputil.ProxyRequest) {
-				pr.Out.URL.Scheme = target.Scheme
-				pr.Out.URL.Host = target.Host
-				pr.Out.Host = target.Host
-				for _, h := range stripped {
-					pr.Out.Header.Del(h)
-				}
-				// What the inside is told, and the only thing it should believe
-				// about the caller: this came through the door.
-				pr.Out.Header.Set("X-Torhaus-Origin", "outside")
-				pr.Out.Header.Set("X-Forwarded-For", clientIP(pr.In))
-				pr.Out.Header.Set("X-Forwarded-Proto", "https")
-			},
-			ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
-				logJSON("edge_upstream_failed", "path", req.URL.Path, "error", err.Error())
-				http.Error(w, "the service behind the door did not answer", http.StatusBadGateway)
-			},
-			FlushInterval: -1,
-		}
-	}
-
 	var web http.Handler
 	if *element != "" {
 		web = webClient("/element", *element)
 	}
-	mux := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		n := requests.Add(1)
-		if web != nil && (req.URL.Path == "/element" || strings.HasPrefix(req.URL.Path, "/element/")) {
-			web.ServeHTTP(w, req)
-			return
-		}
-		for _, r := range routes {
-			if strings.HasPrefix(req.URL.Path, r.prefix) {
-				start := time.Now()
-				r.proxy.ServeHTTP(w, req)
-				logJSON("edge_request", "n", fmt.Sprint(n), "from", clientIP(req),
-					"method", req.Method, "path", req.URL.Path,
-					"to", r.target.Host, "ms", fmt.Sprint(time.Since(start).Milliseconds()))
-				return
-			}
-		}
-		logJSON("edge_refused", "from", clientIP(req), "method", req.Method, "path", req.URL.Path,
-			"reason", "no route; this is a door, not a proxy")
-		http.Error(w, "not a route this door serves", http.StatusNotFound)
-	})
+	mux := door(routes, transport, web)
 
 	var names []string
 	for _, r := range routes {
-		names = append(names, r.prefix+" -> "+r.target.Host)
+		names = append(names, r.prefix+" -> "+r.target.Host+r.target.Path)
 	}
 	if web != nil {
 		names = append(names, "/element -> files in "+*element)
@@ -235,6 +215,74 @@ func main() {
 		go serve(*listenTLS, true)
 	}
 	log.Fatal(<-fail)
+}
+
+// door builds the way in: the routes, the web client, and nothing else.
+func door(routes routeList, transport http.RoundTripper, web http.Handler) http.Handler {
+	for i := range routes {
+		r := &routes[i]
+		target := r.target
+		to := transport
+		if target.Scheme == "unix" {
+			to = &http.Transport{MaxIdleConnsPerHost: 8, IdleConnTimeout: 90 * time.Second, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", target.Path)
+			}}
+		}
+		r.proxy = &httputil.ReverseProxy{
+			Transport: to,
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				for _, h := range stripped {
+					pr.Out.Header.Del(h)
+				}
+				if target.Scheme == "unix" {
+					pr.Out.URL.Scheme, pr.Out.URL.Host = "http", "socket"
+					pr.Out.URL.Path = "/" + strings.TrimLeft(strings.TrimPrefix(pr.In.URL.Path, r.prefix), "/")
+					if pr.In.URL.RawPath != "" {
+						pr.Out.URL.RawPath = "/" + strings.TrimLeft(strings.TrimPrefix(pr.In.URL.RawPath, r.prefix), "/")
+					}
+					// It builds links for the browser from the name the browser used.
+					pr.Out.Host = pr.In.Host
+					pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
+				} else {
+					pr.Out.URL.Scheme = target.Scheme
+					pr.Out.URL.Host = target.Host
+					pr.Out.Host = target.Host
+				}
+				// What the inside is told, and the only thing it should believe
+				// about the caller: this came through the door.
+				pr.Out.Header.Set("X-Torhaus-Origin", "outside")
+				pr.Out.Header.Set("X-Forwarded-For", clientIP(pr.In))
+				pr.Out.Header.Set("X-Forwarded-Proto", "https")
+			},
+			ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
+				logJSON("edge_upstream_failed", "path", req.URL.Path, "error", err.Error())
+				http.Error(w, "the service behind the door did not answer", http.StatusBadGateway)
+			},
+			FlushInterval: -1,
+		}
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		n := requests.Add(1)
+		if web != nil && (req.URL.Path == "/element" || strings.HasPrefix(req.URL.Path, "/element/")) {
+			web.ServeHTTP(w, req)
+			return
+		}
+		for i := range routes {
+			r := &routes[i]
+			if r.is(req.URL.Path) {
+				start := time.Now()
+				r.proxy.ServeHTTP(w, req)
+				logJSON("edge_request", "n", fmt.Sprint(n), "from", clientIP(req),
+					"method", req.Method, "path", req.URL.Path,
+					"to", r.target.Host+r.target.Path, "ms", fmt.Sprint(time.Since(start).Milliseconds()))
+				return
+			}
+		}
+		logJSON("edge_refused", "from", clientIP(req), "method", req.Method, "path", req.URL.Path,
+			"reason", "no route; this is a door, not a proxy")
+		http.Error(w, "not a route this door serves", http.StatusNotFound)
+	})
 }
 
 func clientIP(r *http.Request) string {

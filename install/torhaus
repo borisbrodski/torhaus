@@ -249,7 +249,7 @@ trusted_unit() {
 Description=Torhaus gateway to the trusted model: reads a human's typed reply
 
 [Service]
-ExecStart=$BIN/torhaus-gateway -socket $TRUSTED_SOCK -upstream $(trusted_conf url) -model $(trusted_conf model)
+ExecStart=$BIN/torhaus-gateway -socket $TRUSTED_SOCK -upstream $(trusted_conf url) -model $(trusted_conf model)$(model_flags TORHAUS_TRUSTED_)
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes
@@ -258,8 +258,8 @@ NoNewPrivileges=yes
 WantedBy=default.target
 UNIT
   sysd daemon-reload
-  sysd enable -q --now torhaus-trusted.service
-  sysd restart torhaus-trusted.service
+  sysd enable -q torhaus-trusted.service
+  unit_refresh torhaus-trusted
 }
 
 # The constitution is the humans' text. It is written once and never touched
@@ -282,6 +282,7 @@ cmd_constitution() { # torhaus constitution show | use en|de|FILE
       [ -f "$CONF/constitution.md" ] && cp -p "$CONF/constitution.md" "$CONF/constitution.$(date +%Y%m%d-%H%M%S).md"
       install -m 0600 "$from" "$CONF/constitution.md.new"
       mv "$CONF/constitution.md.new" "$CONF/constitution.md"
+      [ -f "$CONF/torhaus.yaml" ] && { "$BIN/torhaus-admin" config set -conf "$CONF" constitution "$CONF/constitution.md" || die "torhaus.yaml could not take it"; }
       ok "in force from the next message and the next task: $(grep -cE '^ *[0-9]+\. ' "$CONF/constitution.md") statements" ;;
     *) die "constitution show | use en|de|FILE" ;;
   esac
@@ -295,49 +296,55 @@ conf_set() { # conf_set NAME VALUE
   if grep -q "^$1=" "$CONF/config.env" 2>/dev/null; then sed -i "s|^$1=.*|$1=$2|" "$CONF/config.env"
   else printf '\n%s=%s\n' "$1" "$2" >> "$CONF/config.env"; fi
 }
-gateway_pins() {
-  local unit="$UNITS/torhaus-gateway.service" think temp look most budget topk topp keep par clen
-  think="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_THINKING:-}")"
-  temp="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_TEMPERATURE:-}")"
-  budget="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_THINKING_BUDGET:-}")"
-  # The model's own recommendation is in its generation_config.json; Qwen at
-  # a low temperature repeats one answer word for word.
-  topk="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_TOP_K:-}")"
-  topp="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_TOP_P:-}")"
-  keep="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_PRESERVE_THINKING:-}")"
-  par="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_PARALLEL_TOOL_CALLS:-}")"
-  most="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_MAX_ANSWER:-}")"
-  # Hermes compresses at 75% of the length the model list names.
-  clen="$( . "$CONF/config.env"; echo "${TORHAUS_MODEL_CONTEXT_LENGTH:-}")"
-  [ -f "$unit" ] || return 0
-  sed -i -E '/^ExecStart=/s/ -(thinking|thinking-budget|temperature|top-k|top-p|parallel-tool-calls|max-answer|context-length) [^ ]+//g; s/ -preserve-thinking(=[a-z]+)?//g' "$unit"
-  [ -n "$think" ] && sed -i "/^ExecStart=/s/\$/ -thinking $think/" "$unit"
-  [ -n "$temp" ] && sed -i "/^ExecStart=/s/\$/ -temperature $temp/" "$unit"
-  [ -n "$budget" ] && sed -i "/^ExecStart=/s/\$/ -thinking-budget $budget/" "$unit"
-  [ -n "$topk" ] && sed -i "/^ExecStart=/s/\$/ -top-k $topk/" "$unit"
-  [ -n "$topp" ] && sed -i "/^ExecStart=/s/\$/ -top-p $topp/" "$unit"
-  [ "$keep" = true ] && sed -i "/^ExecStart=/s/\$/ -preserve-thinking/" "$unit"
-  case "$par" in true|false) sed -i "/^ExecStart=/s/\$/ -parallel-tool-calls $par/" "$unit" ;; esac
-  [ -n "$most" ] && sed -i "/^ExecStart=/s/\$/ -max-answer $most/" "$unit"
-  [ -n "$clen" ] && sed -i "/^ExecStart=/s/\$/ -context-length $clen/" "$unit"
-  # How many questions to the research agent one task allows. The firewall counts.
-  unit="$UNITS/torhaus-harness-proxy.service"
-  look="$( . "$CONF/config.env"; echo "${TORHAUS_AGENT_QUESTIONS:-}")"
-  if [ -f "$unit" ]; then
-    sed -i -E '/^ExecStart=/s/ -questions [^ ]+//g' "$unit"
-    [ -n "$look" ] && sed -i "/^ExecStart=/s/\$/ -questions $look/" "$unit"
-    # How many rejected messages in an hour stop an agent. Empty: 5.
-    look="$( . "$CONF/config.env"; echo "${TORHAUS_REJECT_LIMIT:-}")"
-    sed -i -E '/^ExecStart=/s/ -reject-limit [^ ]+//g' "$unit"
-    [ -n "$look" ] && sed -i "/^ExecStart=/s/\$/ -reject-limit $look/" "$unit"
+# The settings of one user of a model, as the gateway's flags. PREFIX is how
+# config.env calls them; with CALLER they are that caller's own (-for).
+model_flags() { # model_flags PREFIX [CALLER]
+  local k v name
+  for k in THINKING THINKING_BUDGET TEMPERATURE TOP_K TOP_P PRESERVE_THINKING PARALLEL_TOOL_CALLS MAX_ANSWER CONTEXT_LENGTH; do
+    v="$(conf_get "$1$k")"
+    [ -n "$v" ] || continue
+    name="$(printf '%s' "$k" | tr 'A-Z_' 'a-z-')"
+    if [ -n "${2:-}" ]; then printf -- ' -for %s.%s=%s' "$2" "$name" "$v"
+    elif [ "$k" = PRESERVE_THINKING ]; then printf -- ' -preserve-thinking=%s' "$v"
+    else printf -- ' -%s %s' "$name" "$v"; fi
+  done
+}
+worker_model() { local v; v="$(conf_get TORHAUS_MODEL_NAME)"; echo "${v:-general}"; }
+worker_model_url() { local v; v="$(conf_get TORHAUS_MODEL_BASE_URL)"; echo "${v:-http://127.0.0.1:27010/v1}"; }
+
+# The gateway to the agents' models. It is the one component that may speak TCP
+# for them. It never sees a room, and no sandbox ever sees these addresses.
+gateway_unit() {
+  local auth_arg="" own=""
+  # If the upstream needs a key, it lives in one file outside everything a
+  # sandbox can see, and only the gateway reads it.
+  if [ -s "$CONF/model-api-key" ]; then chmod 0600 "$CONF/model-api-key"; auth_arg=" -auth-file $CONF/model-api-key"; fi
+  if [ -n "$(conf_get TORHAUS_RESEARCH_MODEL_NAME)" ]; then
+    own=" -for research.upstream=$(conf_get TORHAUS_RESEARCH_MODEL_BASE_URL) -for research.model=$(conf_get TORHAUS_RESEARCH_MODEL_NAME)$(model_flags TORHAUS_RESEARCH_MODEL_ research)"
   fi
-  # How many searches and pages the research agent may ask for in one task.
-  unit="$UNITS/torhaus-research.service"
-  look="$( . "$CONF/config.env"; echo "${TORHAUS_RESEARCH_LOOKUPS:-}")"
-  [ -f "$unit" ] || return 0
-  sed -i -E '/^ExecStart=/s/ -lookups [^ ]+//g' "$unit"
-  [ -n "$look" ] && sed -i "/^ExecStart=/s/\$/ -lookups $look/" "$unit"
-  return 0
+  unit_write torhaus-gateway <<UNIT
+[Unit]
+Description=Torhaus gateway: the only way an agent reaches a model
+
+[Service]
+ExecStart=$BIN/torhaus-gateway -socket $HDIR/run/model.sock -socket-for research=$DATA/gateway/research.sock -upstream $(worker_model_url) -model $(worker_model) -record $DATA/record/model$auth_arg$(model_flags TORHAUS_MODEL_)$own
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+UNIT
+}
+
+# The firewall between the agents and the rooms.
+firewall_unit() {
+  local args="" v
+  v="$(conf_get TORHAUS_AGENT_QUESTIONS)"; [ -n "$v" ] && args="$args -questions $v"
+  v="$(conf_get TORHAUS_REJECT_LIMIT)";    [ -n "$v" ] && args="$args -reject-limit $v"
+  unit_agent_side torhaus-harness-proxy "Torhaus harness: the hold proxy of the harness room" \
+    "torhaus-demo-synapse.service" \
+    "$HDIR/bin/torhaus-demo proxy -dir $HDIR -upstream $MDIR/synapse/run/main.sock -control $DATA/watch/proxy-harness.sock -status -constitution $CONF/constitution.md$(judge_args)$args"
 }
 
 cmd_demo() { # torhaus demo musicians
@@ -356,7 +363,8 @@ cmd_demo() { # torhaus demo musicians
   # before a presentation would stop the agent in the middle of it.
   conf_set TORHAUS_REJECT_LIMIT 50
   conf_set TORHAUS_MODEL_MAX_ANSWER 3000
-  gateway_pins
+  [ -f "$CONF/torhaus.yaml" ] && warn "these stage settings hold until the next 'config apply', which takes torhaus.yaml"
+  gateway_unit; firewall_unit; research_unit
   sysd daemon-reload
   rm -f "$HDIR/run/agents.sock" "$HDIR/run/model.sock"
   sysd restart torhaus-gateway.service torhaus-harness-proxy.service
@@ -952,13 +960,14 @@ UNIT
 }
 
 cmd_matrix_install() {
-  local human="boris" server_name="" force=0 new_password=0
+  local human="boris" server_name="" force=0 new_password=0 demo=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --human) human="$2"; shift ;;
       --server-name) server_name="$2"; shift ;;
       --force) force=1 ;;
       --new-password) new_password=1 ;;
+      --demo) demo=1 ;;   # two small programs that show a message being held, in plain and in encrypted rooms
       *) die "unknown option: $1" ;;
     esac
     shift
@@ -992,7 +1001,7 @@ cmd_matrix_install() {
   # one; otherwise the encrypted rooms are skipped and said so, rather than
   # half-installed.
   local e2ee_bin="" recovery_bin=""
-  if [ -x "$REPO/poc/matrix-e2ee/target/release/torhaus-e2ee" ]; then
+  if [ "$demo" = 1 ] && [ -x "$REPO/poc/matrix-e2ee/target/release/torhaus-e2ee" ]; then
     e2ee_bin="$EDIR/bin/torhaus-e2ee"
     install -m 0700 "$REPO/poc/matrix-e2ee/target/release/torhaus-e2ee" "$e2ee_bin"
     ok "$e2ee_bin"
@@ -1058,6 +1067,25 @@ rc_login:
     burst_count: 20
 YAML
   chmod 0600 "$MDIR/synapse/homeserver.yaml"
+  # Synapse writes a line for every request and warns on each one that came
+  # through the Unix socket: hundreds of thousands a day that say nothing.
+  cat > "$MDIR/synapse/$server_name.log.config" <<YAML
+version: 1
+formatters:
+  precise:
+    format: '%(asctime)s - %(name)s - %(lineno)d - %(levelname)s - %(request)s - %(message)s'
+handlers:
+  console:
+    class: logging.StreamHandler
+    formatter: precise
+loggers:
+  synapse.http.site:
+    level: ERROR
+root:
+  level: WARNING
+  handlers: [console]
+disable_existing_loggers: false
+YAML
   ok "configured: no network, one Unix socket, no federation"
 
   unit_write torhaus-demo-synapse <<UNIT
@@ -1099,7 +1127,7 @@ UNIT
   if [ -n "$e2ee_bin" ]; then
     python3 "$HERE/matrix-rooms.py" --base "$MDIR" --dir "$EDIR" >/dev/null || die "creating the encrypted rooms failed"
     ok "the same two rooms again, encrypted"
-  else
+  elif [ "$demo" = 1 ]; then
     warn "no torhaus-e2ee binary in the source: the encrypted rooms are not installed"
     hint "build it with: cd poc/matrix-e2ee && cargo build --release"
   fi
@@ -1131,10 +1159,12 @@ RestartSec=3
 WantedBy=default.target
 UNIT
   local n
+  if [ "$demo" = 1 ]; then
   for n in a b; do
     unit_agent_side "torhaus-demo-bot-$n" "Torhaus demo: bot agent-$n" "torhaus-demo-proxy.service" \
       "$MDIR/bin/torhaus-demo bot -dir $MDIR -name $n"
   done
+  fi
 
   if [ -n "$e2ee_bin" ]; then
     # The crypto process holds the agents' Matrix devices and keys, and it
@@ -1187,7 +1217,7 @@ Description=Torhaus edge: the one door from outside into the installation
 After=torhaus-demo-proxy.service
 
 [Service]
-ExecStart=$BIN/torhaus-edge -listen-tls 0.0.0.0:$PORT_EDGE_TLS -tls-cert $CA_DIR/servers/edge-outside/cert.pem -tls-key $CA_DIR/servers/edge-outside/key.pem -ca $CA_CRT -client-cert $CA_DIR/clients/edge-from-outside/cert.pem -client-key $CA_DIR/clients/edge-from-outside/key.pem -route /_matrix=https://127.0.0.1:$PORT_MATRIX -route /.well-known/matrix=https://127.0.0.1:$PORT_MATRIX -route /admin=https://127.0.0.1:$PORT_ADMIN$( [ -f "$DATA/element/web/index.html" ] && echo " -element $DATA/element/web")$(keystore_route_args)
+ExecStart=$BIN/torhaus-edge -listen-tls 0.0.0.0:$PORT_EDGE_TLS -tls-cert $CA_DIR/servers/edge-outside/cert.pem -tls-key $CA_DIR/servers/edge-outside/key.pem -ca $CA_CRT -client-cert $CA_DIR/clients/edge-from-outside/cert.pem -client-key $CA_DIR/clients/edge-from-outside/key.pem -route /_matrix=https://127.0.0.1:$PORT_MATRIX -route /.well-known/matrix=https://127.0.0.1:$PORT_MATRIX -route /admin=https://127.0.0.1:$PORT_ADMIN$( [ -f "$DATA/element/web/index.html" ] && echo " -element $DATA/element/web")$(keystore_route_args)$(review_route_args)
 Restart=always
 RestartSec=5
 
@@ -1198,7 +1228,7 @@ UNIT
   sysd daemon-reload
   sysd enable -q --now torhaus-demo-proxy.service
   sleep 1
-  sysd enable -q --now torhaus-demo-bot-a.service torhaus-demo-bot-b.service
+  [ "$demo" = 1 ] && sysd enable -q --now torhaus-demo-bot-a.service torhaus-demo-bot-b.service
   if [ -n "$e2ee_bin" ]; then
     sysd enable -q --now torhaus-e2ee-crypto.service
     sleep 3
@@ -1259,6 +1289,30 @@ harness_room_alive() {
     http://hs/_matrix/client/v3/account/whoami >/dev/null 2>&1
 }
 
+# The worker's sandbox. --network=none is the fence: no interface, so no address
+# to reach, no name to resolve and nothing to scan. What goes in: the sockets of
+# its gateways, its own home, its own workspace, its token, the harness binary.
+worker_unit() {
+  unit_write torhaus-harness <<UNIT
+[Unit]
+Description=Torhaus harness: a harness at work in a sandbox with no network
+After=torhaus-harness-proxy.service torhaus-gateway.service
+# A restart of either door recreates its socket. The mount inside the sandbox
+# would keep the old one, so the sandbox restarts with the door.
+PartOf=torhaus-harness-proxy.service torhaus-gateway.service
+
+[Service]
+ExecStartPre=-/usr/bin/podman rm -f torhaus-harness
+ExecStart=/usr/bin/podman run --rm --name torhaus-harness --network=none --init $(podman_user_args) $(sandbox_passwd) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $HDIR/run:$HDIR/run -v $HDIR/state/harness.json:$HDIR/state/harness.json:ro -v $HDIR/home:/home/agent -v $HDIR/workspace:/workspace -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro -v $CONF/hermes.json:/run/torhaus/hermes.json:ro$(harness_tool_mounts)$(sandbox_limits TORHAUS_AGENT_) $(agent_image_tag) /usr/local/bin/torhaus-harness -state $HDIR/state/harness.json -matrix-socket $HDIR/run/agents.sock -model-socket $HDIR/run/model.sock -hermes-config /run/torhaus/hermes.json$(harness_tool_args)
+ExecStop=/usr/bin/podman stop -t 10 torhaus-harness
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+}
+
 cmd_harness_install() {
   local force=0 new_room=0 model="" model_url=""
   while [ $# -gt 0 ]; do
@@ -1280,8 +1334,12 @@ cmd_harness_install() {
   [ -f "$CONF/config.env" ] || { step "config"; write_default_config; }
   # shellcheck source=/dev/null
   source "$CONF/config.env"
-  model="${model:-${TORHAUS_MODEL_NAME:-general}}"
-  model_url="${model_url:-${TORHAUS_MODEL_BASE_URL:-http://127.0.0.1:27010/v1}}"
+  if [ -n "$model$model_url" ] && [ -f "$CONF/torhaus.yaml" ]; then
+    die "this installation has a torhaus.yaml: name the model there, in the section inference"
+  fi
+  [ -n "$model" ] && conf_set TORHAUS_MODEL_NAME "$model"
+  [ -n "$model_url" ] && conf_set TORHAUS_MODEL_BASE_URL "$model_url"
+  model="$(worker_model)"; model_url="$(worker_model_url)"
   matrix_require
   require_mem 1536 "installing the harness"
 
@@ -1315,21 +1373,12 @@ cmd_harness_install() {
   ok "$BIN/torhaus-gateway, $BIN/torhaus-harness, $HDIR/bin/torhaus-demo"
 
   step "the model behind the gateway"
-  # If the upstream needs a key, it lives in one file outside everything the
-  # sandbox can see, and only the gateway reads it. Nothing is generated here:
-  # an installation that needs no key has no key.
-  local auth_arg=""
-  if [ -s "$CONF/model-api-key" ]; then
-    chmod 0600 "$CONF/model-api-key"
-    auth_arg=" -auth-file $CONF/model-api-key"
-    ok "upstream credential: $CONF/model-api-key, read by the gateway only"
-  fi
   if curl -fsS -m 5 "$model_url/models" >/dev/null 2>&1; then
     ok "$model_url answers; serving '$model' to the sandbox"
   else
     warn "$model_url does not answer right now"
-    hint "the gateway starts anyway and will reach it when it is back; set"
-    hint "TORHAUS_MODEL_BASE_URL in $CONF/config.env to point somewhere else"
+    hint "the gateway starts anyway and will reach it when it is back; the address"
+    hint "stands in $CONF/torhaus.yaml, in the section inference"
   fi
 
   if [ "$keep" = 1 ]; then
@@ -1342,51 +1391,14 @@ cmd_harness_install() {
   fi
 
   write_default_constitution
+  settings_write
   step "services"
-  # The gateway is the one component here that may speak TCP: it has to reach
-  # the model. It never sees the room, and the sandbox never sees this address.
-  unit_write torhaus-gateway <<UNIT
-[Unit]
-Description=Torhaus gateway: the only way an agent reaches a model
-
-[Service]
-ExecStart=$BIN/torhaus-gateway -socket $HDIR/run/model.sock -socket-for research=$DATA/gateway/research.sock -upstream $model_url -model $model -record $DATA/record/model$auth_arg
-Restart=always
-RestartSec=5
-NoNewPrivileges=yes
-
-[Install]
-WantedBy=default.target
-UNIT
-  unit_agent_side torhaus-harness-proxy "Torhaus harness: the hold proxy of the harness room" \
-    "torhaus-demo-synapse.service" \
-    "$HDIR/bin/torhaus-demo proxy -dir $HDIR -upstream $MDIR/synapse/run/main.sock -control $DATA/watch/proxy-harness.sock -status -constitution $CONF/constitution.md$(judge_args)"
-  gateway_pins
-  # The sandbox. --network=none is the fence: no interface, so no address to
-  # reach, no name to resolve and nothing to scan. What goes in: two sockets,
-  # its own home, its own workspace, its token, and the harness binary.
+  gateway_unit
+  firewall_unit
   hermes_settings_file
   dev_image
   agent_tools
-  unit_write torhaus-harness <<UNIT
-[Unit]
-Description=Torhaus harness: a harness at work in a sandbox with no network
-After=torhaus-harness-proxy.service torhaus-gateway.service
-# A restart of either door recreates its socket. The mount inside the sandbox
-# would keep the old one, so the sandbox restarts with the door.
-PartOf=torhaus-harness-proxy.service torhaus-gateway.service
-
-[Service]
-ExecStartPre=-/usr/bin/podman rm -f torhaus-harness
-ExecStart=/usr/bin/podman run --rm --name torhaus-harness --network=none --init $(podman_user_args) $(sandbox_passwd) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $HDIR/run:$HDIR/run -v $HDIR/state/harness.json:$HDIR/state/harness.json:ro -v $HDIR/home:/home/agent -v $HDIR/workspace:/workspace -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro -v $CONF/hermes.json:/run/torhaus/hermes.json:ro$(harness_tool_mounts) $(agent_image_tag) /usr/local/bin/torhaus-harness -state $HDIR/state/harness.json -matrix-socket $HDIR/run/agents.sock -model-socket $HDIR/run/model.sock -hermes-config /run/torhaus/hermes.json$(harness_tool_args)
-ExecStop=/usr/bin/podman stop -t 10 torhaus-harness
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-UNIT
-  gateway_pins
+  worker_unit
   sysd daemon-reload
   sysd enable -q --now torhaus-gateway.service
   trusted_unit
@@ -1481,6 +1493,69 @@ research_room_alive() {
     http://hs/_matrix/client/v3/account/whoami >/dev/null 2>&1
 }
 
+# The research agent's way out: a gateway that fetches from listed sites.
+fetch_unit() {
+  local allow
+  # The way out, for this sandbox only. The harness sandbox, which is the one
+  # that may hold private data, never has this directory mounted.
+  allow="$( . "$CONF/config.env"; echo "${TORHAUS_RESEARCH_ALLOW-wikipedia.org,wikivoyage.org,docs.python.org,pypi.org,pkg.go.dev,go.dev,developer.mozilla.org,github.com,raw.githubusercontent.com,stackoverflow.com,man7.org,kernel.org,rfc-editor.org,arxiv.org}")"
+  if [ -n "$allow" ] && [ -x "$BIN/torhaus-fetch" ]; then
+    install -d -m 0700 "$RDIR/run"
+    unit_write torhaus-fetch <<UNIT
+[Unit]
+Description=Torhaus fetch: the research agent's way out, listed sites only
+
+[Service]
+ExecStart=$BIN/torhaus-fetch -socket $RDIR/run/fetch.sock -record $DATA/record/fetch -allow $allow
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+UNIT
+    sysd daemon-reload
+    sysd enable -q torhaus-fetch.service
+    unit_refresh torhaus-fetch
+    ok "the research agent may fetch from: $allow"
+  else
+    sysd disable -q --now torhaus-fetch.service >/dev/null 2>&1 || true
+    rm -f "$UNITS/torhaus-fetch.service"
+    warn "the research agent has no way out (agents.research.sites is empty)"
+  fi
+}
+
+# The second sandbox: the same fence, its own home, workspace and sockets.
+research_unit() {
+  [ -f "$RDIR/state/harness.json" ] || return 0
+  local fetch_mount="" fetch_arg="" args="" v
+  fetch_unit
+  if [ -f "$UNITS/torhaus-fetch.service" ]; then
+    fetch_mount=" -v $RDIR/run:/run/torhaus-fetch"
+    fetch_arg=" -fetch-socket /run/torhaus-fetch/fetch.sock"
+  fi
+  # How many searches and pages it may ask for in one task, and for how long it works.
+  v="$(conf_get TORHAUS_RESEARCH_LOOKUPS)";    [ -n "$v" ] && args="$args -lookups $v"
+  v="$(conf_get TORHAUS_RESEARCH_TASK_HOURS)"; [ -n "$v" ] && args="$args -timeout ${v}h"
+  unit_write torhaus-research <<UNIT
+[Unit]
+Description=Torhaus research: a second sandbox, no network and no private data
+After=torhaus-harness-proxy.service torhaus-gateway.service
+PartOf=torhaus-harness-proxy.service torhaus-gateway.service
+
+[Service]
+ExecStartPre=$RDIR/bin/wait-sockets.sh
+ExecStartPre=-/usr/bin/podman rm -f torhaus-research
+ExecStart=/usr/bin/podman run --rm --name torhaus-research --network=none --init $(podman_user_args) $(sandbox_passwd) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $RDIR/state/harness.json:$RDIR/state/harness.json:ro -v $RDIR/home:/home/agent -v $RDIR/workspace:/workspace -v $HDIR/run/agents.sock:/run/torhaus/agents.sock -v $DATA/gateway/research.sock:/run/torhaus/model.sock -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro -v $CONF/hermes-research.json:/run/torhaus/hermes.json:ro$fetch_mount$(sandbox_limits TORHAUS_RESEARCH_) localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $RDIR/state/harness.json -matrix-socket /run/torhaus/agents.sock -model-socket /run/torhaus/model.sock -hermes-config /run/torhaus/hermes.json$fetch_arg$args
+ExecStop=/usr/bin/podman stop -t 10 torhaus-research
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+}
+
 cmd_research_install() {
   local force=0 new_room=0
   while [ $# -gt 0 ]; do
@@ -1496,7 +1571,7 @@ cmd_research_install() {
   [ -f "$CONF/config.env" ] || { step "config"; write_default_config; }
   # shellcheck source=/dev/null
   source "$CONF/config.env"
-  local model="${TORHAUS_MODEL_NAME:-general}"
+  local model; model="$(conf_get TORHAUS_RESEARCH_MODEL_NAME)"; model="${model:-$(worker_model)}"
   matrix_require
   require_mem 768 "the research sandbox"
   harness_image
@@ -1549,55 +1624,9 @@ exit 1
 EOF
   chmod 0700 "$RDIR/bin/wait-sockets.sh"
 
-  # The way out, for this sandbox only. The harness sandbox, which is the one
-  # that may hold private data, never has this directory mounted.
-  local allow fetch_mount="" fetch_arg=""
-  allow="$( . "$CONF/config.env"; echo "${TORHAUS_RESEARCH_ALLOW-wikipedia.org,wikivoyage.org,docs.python.org,pypi.org,pkg.go.dev,go.dev,developer.mozilla.org,github.com,raw.githubusercontent.com,stackoverflow.com,man7.org,kernel.org,rfc-editor.org,arxiv.org}")"
-  if [ -n "$allow" ] && [ -x "$BIN/torhaus-fetch" ]; then
-    install -d -m 0700 "$RDIR/run"
-    unit_write torhaus-fetch <<UNIT
-[Unit]
-Description=Torhaus fetch: the research agent's way out, listed sites only
-
-[Service]
-ExecStart=$BIN/torhaus-fetch -socket $RDIR/run/fetch.sock -record $DATA/record/fetch -allow $allow
-Restart=always
-RestartSec=5
-NoNewPrivileges=yes
-
-[Install]
-WantedBy=default.target
-UNIT
-    sysd daemon-reload
-    sysd enable -q torhaus-fetch.service
-    sysd restart torhaus-fetch.service
-    fetch_mount=" -v $RDIR/run:/run/torhaus-fetch"
-    fetch_arg=" -fetch-socket /run/torhaus-fetch/fetch.sock"
-    ok "the research agent may fetch from: $allow"
-  else
-    sysd disable -q --now torhaus-fetch.service >/dev/null 2>&1 || true
-    rm -f "$UNITS/torhaus-fetch.service"
-    warn "the research agent has no way out (TORHAUS_RESEARCH_ALLOW is empty)"
-  fi
-  hermes_settings_file
-  unit_write torhaus-research <<UNIT
-[Unit]
-Description=Torhaus research: a second sandbox, no network and no private data
-After=torhaus-harness-proxy.service torhaus-gateway.service
-PartOf=torhaus-harness-proxy.service torhaus-gateway.service
-
-[Service]
-ExecStartPre=$RDIR/bin/wait-sockets.sh
-ExecStartPre=-/usr/bin/podman rm -f torhaus-research
-ExecStart=/usr/bin/podman run --rm --name torhaus-research --network=none --init $(podman_user_args) $(sandbox_passwd) -e HOME=/home/agent -e HERMES_HOME=/home/agent/.hermes -v $RDIR/state/harness.json:$RDIR/state/harness.json:ro -v $RDIR/home:/home/agent -v $RDIR/workspace:/workspace -v $HDIR/run/agents.sock:/run/torhaus/agents.sock -v $DATA/gateway/research.sock:/run/torhaus/model.sock -v $BIN/torhaus-harness:/usr/local/bin/torhaus-harness:ro -v $CONF/hermes.json:/run/torhaus/hermes.json:ro$fetch_mount localhost/torhaus-agent:$TORHAUS_HERMES_VERSION /usr/local/bin/torhaus-harness -state $RDIR/state/harness.json -matrix-socket /run/torhaus/agents.sock -model-socket /run/torhaus/model.sock -hermes-config /run/torhaus/hermes.json$fetch_arg
-ExecStop=/usr/bin/podman stop -t 10 torhaus-research
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-UNIT
-  gateway_pins
+  settings_write
+  gateway_unit
+  research_unit
   sysd daemon-reload
   # The proxy reads the allowlist at start, and the first sandbox rewrites
   # torhaus-ask from the state file. Both have to come back before the second
@@ -1937,7 +1966,7 @@ WantedBy=default.target
 UNIT
   sysd daemon-reload
   sysd enable -q torhaus-packages.service
-  sysd restart torhaus-packages.service
+  unit_refresh torhaus-packages
   ok "package mirror: the registries as they were $days days ago"
 }
 
@@ -2019,13 +2048,19 @@ WantedBy=default.target
 UNIT
   sysd daemon-reload
   sysd enable -q torhaus-keystore.service
-  sysd restart torhaus-keystore.service
+  unit_refresh torhaus-keystore "$KS_DIR/bao.hcl"
   keystore_routes
   ok "keystore: $KS_DIR (OpenBao $TORHAUS_OPENBAO_VERSION; the gateways use its Unix socket)"
   if [ -f "$UNITS/torhaus-edge.service" ]; then
     . "$CONF/ports.env"
     say "  its page: https://<this machine>:$PORT_EDGE_TLS/ui/   the login: $0 keystore login"
   fi
+}
+
+keystore_wait() { # until it is unsealed and answers
+  local i
+  for i in $(seq 1 100); do BAO_TOKEN="$(bao_root)" bao secrets list >/dev/null 2>&1 && return 0; sleep 0.2; done
+  return 1
 }
 
 keystore_port() { echo $((30000 + 2 * ($(id -u) % 1000))); }
@@ -2042,8 +2077,8 @@ keystore_routes() {
   local unit="$UNITS/torhaus-edge.service" before
   [ -f "$unit" ] || return 0
   before="$(sha256sum < "$unit")"
-  sed -i -E '/^ExecStart=/s# -route /(ui|v1)=[^ ]*##g' "$unit"
-  sed -i "/^ExecStart=/s|\$|$(keystore_route_args)|" "$unit"
+  sed -i -E '/^ExecStart=/s# -route /(ui|v1|git)=[^ ]*##g' "$unit"
+  sed -i "/^ExecStart=/s|\$|$(keystore_route_args)$(review_route_args)|" "$unit"
   [ "$before" = "$(sha256sum < "$unit")" ] && return 0
   sysd daemon-reload
   sysd restart torhaus-edge.service
@@ -2097,7 +2132,7 @@ keystore_unseal() {
   local key; key="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["unseal_keys_b64"][0])' "$KS_DIR/init.json")"
   bao operator unseal "$key" >/dev/null
   # Unsealed is not yet ready: raft elects its one node first.
-  for i in $(seq 1 100); do BAO_TOKEN="$(bao_root)" bao secrets list >/dev/null 2>&1 && break; sleep 0.2; done
+  keystore_wait || true
   BAO_TOKEN="$(bao_root)" bao secrets list -format=json | grep -q '"secret/"' \
     || BAO_TOKEN="$(bao_root)" bao secrets enable -path=secret kv-v2 >/dev/null
   keystore_human
@@ -2165,6 +2200,133 @@ cmd_secret() {
   esac
 }
 
+# The review server: Forgejo on a Unix socket, where a human reads what an agent
+# wants to push. It shows and it takes decisions; the git gateway sends.
+FJ_DIR="$DATA/review"
+review_wanted() { [ -s "$CONF/git.json" ] && [ "$(conf_get TORHAUS_REVIEW_SERVER)" != false ]; }
+review_route_args() {
+  [ -f "$UNITS/torhaus-review.service" ] || return 0
+  printf ' -route /git=unix:%s' "$FJ_DIR/run/forgejo.sock"
+}
+review_cli() { HOME="$FJ_DIR/data" "$BIN/forgejo" -w "$FJ_DIR/data" -c "$FJ_DIR/app.ini" "$@"; }
+review_unit() {
+  if ! review_wanted; then
+    if [ -f "$UNITS/torhaus-review.service" ]; then
+      sysd disable -q --now torhaus-review.service >/dev/null 2>&1 || true
+      rm -f "$UNITS/torhaus-review.service"
+    fi
+    keystore_routes
+    return 0
+  fi
+  if ! "$BIN/forgejo" --version 2>/dev/null | grep -q "$TORHAUS_FORGEJO_VERSION"; then
+    require_mem 400 "the review server"
+    local url sha file
+    url="$(arch_value TORHAUS_FORGEJO_URL)"; sha="$(arch_value TORHAUS_FORGEJO_SHA256)"
+    [ -n "$sha" ] || die "no pinned Forgejo for $ARCH in install/versions.env"
+    file="$CACHE/downloads/forgejo-$TORHAUS_FORGEJO_VERSION-$ARCH"
+    download_verify "$url" "$sha" "$file"
+    install -m 0755 "$file" "$BIN/forgejo.new"; mv "$BIN/forgejo.new" "$BIN/forgejo"
+    ok "$BIN/forgejo: $TORHAUS_FORGEJO_VERSION"
+  fi
+  install -d -m 0700 "$FJ_DIR" "$FJ_DIR/run" "$FJ_DIR/data" "$FJ_DIR/data/custom" "$FJ_DIR/data/custom/templates/custom" "$FJ_DIR/data/custom/public/assets"
+  local k
+  for k in secret-key internal-token jwt-secret ui-password; do
+    [ -s "$FJ_DIR/$k" ] || ( umask 077; if [ "$k" = jwt-secret ]; then openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n'; else openssl rand -hex 24; fi > "$FJ_DIR/$k" )
+  done
+  matrix_ports
+  local host; host="$(lan_ip)"; host="${host:-127.0.0.1}"
+  cat > "$FJ_DIR/app.ini.new" <<INI
+; Written by torhaus.
+APP_NAME = Torhaus review
+RUN_MODE = prod
+WORK_PATH = $FJ_DIR/data
+[server]
+PROTOCOL = http+unix
+HTTP_ADDR = $FJ_DIR/run/forgejo.sock
+UNIX_SOCKET_PERMISSION = 600
+ROOT_URL = https://$host:$PORT_EDGE_TLS/git/
+DISABLE_SSH = true
+OFFLINE_MODE = true
+[database]
+DB_TYPE = sqlite3
+PATH = $FJ_DIR/data/forgejo.db
+[security]
+INSTALL_LOCK = true
+SECRET_KEY = $(cat "$FJ_DIR/secret-key")
+INTERNAL_TOKEN = $(cat "$FJ_DIR/internal-token")
+LOGIN_REMEMBER_DAYS = 90
+[oauth2]
+ENABLED = false
+JWT_SECRET = $(cat "$FJ_DIR/jwt-secret")
+[service]
+DISABLE_REGISTRATION = true
+REQUIRE_SIGNIN_VIEW = true
+ENABLE_NOTIFY_MAIL = false
+[openid]
+ENABLE_OPENID_SIGNIN = false
+ENABLE_OPENID_SIGNUP = false
+[repository]
+DEFAULT_PRIVATE = private
+DISABLE_HTTP_GIT = false
+DISABLE_MIGRATIONS = true
+[picture]
+DISABLE_GRAVATAR = true
+[actions]
+ENABLED = false
+[packages]
+ENABLED = false
+[mirror]
+ENABLED = false
+[cron.update_checker]
+ENABLED = false
+[ui]
+DEFAULT_THEME = forgejo-auto
+[session]
+PROVIDER = db
+[log]
+MODE = console
+LEVEL = Warn
+INI
+  chmod 0600 "$FJ_DIR/app.ini.new"; mv "$FJ_DIR/app.ini.new" "$FJ_DIR/app.ini"
+  install -m 0600 "$HERE/review/footer.tmpl" "$FJ_DIR/data/custom/templates/custom/footer.tmpl"
+  install -m 0600 "$HERE/review/torhaus.js" "$FJ_DIR/data/custom/public/assets/torhaus.js"
+  # The human's name there is their name in Matrix.
+  python3 -c 'import json,sys
+print((json.load(open(sys.argv[1])).get("approvers") or ["@human:x"])[0].lstrip("@").split(":")[0])' "$MDIR/state/setup.json" > "$FJ_DIR/ui-user"
+  if [ ! -s "$GIT_DIR/forge-token" ]; then
+    review_cli migrate >/dev/null 2>&1 || die "the review server could not make its database"
+    review_cli admin user create --username torhaus --password "$(openssl rand -hex 24)" --email torhaus@torhaus.invalid --admin --must-change-password=false >/dev/null 2>&1 || true
+    review_cli admin user create --username "$(cat "$FJ_DIR/ui-user")" --password "$(cat "$FJ_DIR/ui-password")" --email human@torhaus.invalid --must-change-password=false >/dev/null 2>&1 || true
+    install -d -m 0700 "$GIT_DIR"
+    ( umask 077; review_cli admin user generate-access-token --username torhaus --token-name "gateway-$(date +%s)" --scopes all --raw 2>/dev/null | tail -1 > "$GIT_DIR/forge-token.new" )
+    [ -s "$GIT_DIR/forge-token.new" ] || die "the review server gave the git gateway no token"
+    mv "$GIT_DIR/forge-token.new" "$GIT_DIR/forge-token"
+  fi
+  unit_write torhaus-review <<UNIT
+[Unit]
+Description=Torhaus review: Forgejo, where a human reads what an agent wants to push
+
+[Service]
+Environment=HOME=$FJ_DIR/data
+ExecStart=$BIN/forgejo -w $FJ_DIR/data -c $FJ_DIR/app.ini web
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+# It shows text that agents wrote and never needs anything outside: it cannot
+# open a network connection at all.
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=default.target
+UNIT
+  sysd daemon-reload
+  sysd enable -q torhaus-review.service
+  unit_refresh torhaus-review "$FJ_DIR/app.ini" "$HERE/review/footer.tmpl" "$HERE/review/torhaus.js"
+  for k in $(seq 1 100); do curl -fsS --unix-socket "$FJ_DIR/run/forgejo.sock" http://f/api/healthz >/dev/null 2>&1 && break; sleep 0.2; done
+  keystore_routes
+  ok "review server: Forgejo $TORHAUS_FORGEJO_VERSION at https://<this machine>:$PORT_EDGE_TLS/git/"
+}
+
 # The git gateway.
 git_unit() {
   if [ ! -s "$CONF/git.json" ]; then
@@ -2184,6 +2346,10 @@ git_unit() {
     args="$args -keystore unix://$KS_DIR/run/bao.sock -keystore-token $GIT_DIR/keystore-token"
     after="$after torhaus-keystore.service"
   fi
+  if [ -f "$UNITS/torhaus-review.service" ]; then
+    args="$args -forge $FJ_DIR/run/forgejo.sock -forge-token $GIT_DIR/forge-token -forge-human $(cat "$FJ_DIR/ui-user")"
+    after="$after torhaus-review.service"
+  fi
   install -d -m 0700 "$GIT_DIR" "$GIT_DIR/run"
   unit_write torhaus-git <<UNIT
 [Unit]
@@ -2201,7 +2367,7 @@ WantedBy=default.target
 UNIT
   sysd daemon-reload
   sysd enable -q torhaus-git.service
-  sysd restart torhaus-git.service
+  unit_refresh torhaus-git "$CONF/git.json"
   ok "git gateway: $(python3 -c 'import json,sys;print(", ".join(r["url"] for r in json.load(open(sys.argv[1]))["remotes"]))' "$CONF/git.json")"
 }
 
@@ -2230,9 +2396,13 @@ harness_tool_mounts() {
   local m=""
   [ -f "$UNITS/torhaus-packages.service" ] && m="$m -v $PKG_DIR/run:/run/torhaus-packages"
   [ -f "$UNITS/torhaus-git.service" ] && m="$m -v $GIT_DIR/run:/run/torhaus-git"
-  local gb; gb="$(conf_get TORHAUS_AGENT_MEMORY_GB)"
-  [ -n "$gb" ] && [ "$gb" != 0 ] && m="$m --memory=${gb}g"
   printf '%s' "$m"
+}
+sandbox_limits() { # sandbox_limits PREFIX
+  local v
+  v="$(conf_get "$1MEMORY_GB")"; [ -n "$v" ] && [ "$v" != 0 ] && printf -- ' --memory=%sg' "$v"
+  v="$(conf_get "$1CPUS")";      [ -n "$v" ] && [ "$v" != 0 ] && printf -- ' --cpus=%s' "$v"
+  return 0
 }
 harness_tool_args() {
   local a=""
@@ -2250,42 +2420,115 @@ admin_tool_flags() {
   sed -i -E '/^ExecStart=/s# -(git-control|packages) [^ ]+##g' "$u"
   [ -f "$UNITS/torhaus-git.service" ] && sed -i "/^ExecStart=/s#\$# -git-control $GIT_DIR/control.sock#" "$u"
   [ -f "$UNITS/torhaus-packages.service" ] && sed -i "/^ExecStart=/s#\$# -packages $PKG_DIR#" "$u"
-  sysd daemon-reload
-  sysd restart torhaus-admin.service 2>/dev/null || true
+  return 0
 }
 
 # All of it, in order: keystore before the git gateway, both before the sandbox.
 agent_tools() {
   packages_unit
   keystore_unit
+  # Which secrets the git gateway may read, and what the human's login may do,
+  # follow the settings.
+  if [ -f "$UNITS/torhaus-keystore.service" ] && [ -s "$KS_DIR/init.json" ]; then
+    keystore_wait && keystore_gateway_token && keystore_human
+  fi
   harness_system_account
+  review_unit
   git_unit
   admin_tool_flags
+  admin_open_flag
 }
 
 hermes_settings_file() {
-  [ -s "$CONF/hermes.json" ] || { install -d -m 0700 "$CONF"; printf '{}\n' > "$CONF/hermes.json"; chmod 0600 "$CONF/hermes.json"; }
+  local f
+  install -d -m 0700 "$CONF"
+  for f in hermes.json hermes-research.json; do
+    [ -s "$CONF/$f" ] || { printf '{}\n' > "$CONF/$f"; chmod 0600 "$CONF/$f"; }
+  done
 }
-cmd_config() { # torhaus config apply | show
+
+# torhaus.yaml is what a human edits; config.env and the files next to it are
+# made from it. An installation without one gets its first here.
+settings_write() {
+  [ -x "$BIN/torhaus-admin" ] || return 0
+  local out
+  out="$("$BIN/torhaus-admin" config write -conf "$CONF" 2>&1)" || { printf '%s\n' "$out" >&2; die "torhaus.yaml has a problem; nothing was changed"; }
+  [ -z "$out" ] || ok "torhaus.yaml: $out"
+  hermes_settings_file
+}
+
+# Restarts a unit when it, or a file it reads at its start, is not what it was
+# started with; starts it when it is down. Nothing else is disturbed.
+unit_refresh() { # unit_refresh NAME [FILE…]
+  local u="$1" stamp="$DATA/applied/$1" now; shift
+  [ -f "$UNITS/$u.service" ] || return 0
+  now="$(cat "$UNITS/$u.service" "$@" 2>/dev/null | sha256sum | cut -d' ' -f1)"
+  if [ "$(cat "$stamp" 2>/dev/null)" = "$now" ] && sysd is-active -q "$u.service"; then return 0; fi
+  [ "${ONLY_ASK:-}" = 1 ] && return 7
+  sysd daemon-reload
+  sysd restart "$u.service" || return 1
+  install -d -m 0700 "$DATA/applied"; printf '%s\n' "$now" > "$stamp"
+  REFRESHED="${REFRESHED:-} ${u#torhaus-}"
+}
+
+cmd_config() { # torhaus config apply | show | check
   case "${1:-}" in
-    show) [ -f "$CONF/torhaus.yaml" ] && cat "$CONF/torhaus.yaml" || say "no torhaus.yaml yet: the admin page's settings view writes the first one" ;;
+    show) [ -f "$CONF/torhaus.yaml" ] && cat "$CONF/torhaus.yaml" || say "no torhaus.yaml yet: 'config apply' writes the first one" ;;
+    check) "$BIN/torhaus-admin" config check -conf "$CONF" && ok "torhaus.yaml has no problems" ;;
     apply)
-      # What config.env pins on the units, and a restart of what reads it. The
-      # admin page itself is not restarted: it is the one asking.
-      gateway_pins
-      hermes_settings_file
-      sysd daemon-reload
-      local u restarted=""
-      # The git gateway reads its rules at start; the keystore's policy follows the secrets git.json names.
-      [ -S "$KS_DIR/run/bao.sock" ] && keystore_gateway_token
-      for u in torhaus-gateway torhaus-harness-proxy torhaus-git torhaus-research torhaus-harness; do
-        [ -f "$UNITS/$u.service" ] || continue
-        sysd restart "$u.service" && restarted="$restarted $u"
-      done
-      ok "applied; restarted:${restarted:- nothing}"
-      say "  Settings marked 'reinstall' (model address, VM size, research sites, admin buttons) take effect when that part is installed again." ;;
-    *) die "config apply | show" ;;
+      REFRESHED=""
+      settings_write
+      trusted_unit
+      if [ -f "$HDIR/state/harness.json" ]; then
+        gateway_unit; firewall_unit
+        dev_image
+        agent_tools
+        worker_unit; research_unit
+        sysd daemon-reload
+        # A sandbox mounts the sockets its doors make, and systemd restarts it
+        # with them. So when a door has to change, the sandboxes stop first and
+        # come back when the new sockets are there.
+        if ! ONLY_ASK=1 unit_refresh torhaus-gateway || ! ONLY_ASK=1 unit_refresh torhaus-harness-proxy; then
+          sysd stop torhaus-research.service torhaus-harness.service 2>/dev/null || true
+          rm -f "$HDIR/run/agents.sock" "$HDIR/run/model.sock" "$DATA/gateway/research.sock"
+          rm -f "$DATA/applied/torhaus-gateway" "$DATA/applied/torhaus-harness-proxy"
+          unit_refresh torhaus-gateway
+          unit_refresh torhaus-harness-proxy
+          local i
+          for i in $(seq 1 150); do
+            [ -S "$HDIR/run/agents.sock" ] && [ -S "$HDIR/run/model.sock" ] && break
+            sleep 0.1
+          done
+        fi
+        unit_refresh torhaus-harness "$CONF/hermes.json" "$HDIR/state/harness.json"
+        unit_refresh torhaus-research "$CONF/hermes-research.json"
+      fi
+      admin_open_flag
+      ok "applied; restarted:${REFRESHED:- nothing, nothing changed}" ;;
+    *) die "config apply | show | check" ;;
   esac
+}
+
+# The admin page asks for this itself, so it restarts a moment later.
+admin_refresh() {
+  local u="$UNITS/torhaus-admin.service" stamp="$DATA/applied/torhaus-admin" now
+  [ -f "$u" ] || return 0
+  now="$(sha256sum < "$u" | cut -d' ' -f1)"
+  [ "$(cat "$stamp" 2>/dev/null)" = "$now" ] && return 0
+  install -d -m 0700 "$DATA/applied"; printf '%s\n' "$now" > "$stamp"
+  sysd daemon-reload
+  systemd-run --user --quiet --collect --on-active=3 systemctl --user restart torhaus-admin.service 2>/dev/null \
+    || sysd restart torhaus-admin.service
+  REFRESHED="${REFRESHED:-} admin"
+}
+admin_open_flag() {
+  local u="$UNITS/torhaus-admin.service"
+  [ -f "$u" ] || return 0
+  sed -i -E '/^ExecStart=/s/ -open-actions//; /^ExecStart=/s/ -log-days [0-9]+//' "$u"
+  local days; days="$(conf_get TORHAUS_LOG_KEEP_DAYS)"
+  [ -n "$days" ] && sed -i "/^ExecStart=/s/\$/ -log-days $days/" "$u"
+  [ "$(conf_get TORHAUS_ADMIN_ACTIONS)" = open ] && sed -i '/^ExecStart=/s/$/ -open-actions/' "$u"
+  admin_refresh
 }
 
 cmd_admin() { # torhaus admin actions open|login
@@ -2302,6 +2545,7 @@ cmd_admin() { # torhaus admin actions open|login
   else
     printf '\nTORHAUS_ADMIN_ACTIONS=%s\n' "$want" >> "$CONF/config.env"
   fi
+  [ -f "$CONF/torhaus.yaml" ] && { "$BIN/torhaus-admin" config set -conf "$CONF" admin.actions "$want" || die "torhaus.yaml could not take it"; }
   # Only this one line of this one unit changes. Nothing is rebuilt, and the
   # rooms stay as they are.
   sed -i '/^ExecStart=/s/ -open-actions//' "$unit"
@@ -2408,6 +2652,7 @@ torhaus $TORHAUS_SCRIPT_VERSION — install and update a Torhaus installation
   torhaus secret list|delete NAME     the names in the keystore; delete one
   torhaus keystore status             the keystore and the names of its secrets
   torhaus keystore login              the address and login of the keystore's page
+  torhaus review login                the address and login of the review server
   torhaus admin actions [open|login]  whether the admin view's buttons ask for a login (open: showroom only)
   torhaus element install|uninstall|status  a Matrix web client at the door's /element/ (test installations)
   torhaus build                  build the Torhaus services with a pinned Go
@@ -2472,6 +2717,12 @@ case "${1:-}" in
   admin)       shift; cmd_admin "$@" ;;
   config)      shift; cmd_config "$@" ;;
   keystore)    shift; cmd_keystore "$@" ;;
+  review)      [ "${2:-}" = login ] || { usage; exit 1; }
+               [ -s "$FJ_DIR/ui-password" ] || die "there is no review server"
+               matrix_ports
+               say "  page:     https://<this machine>:$PORT_EDGE_TLS/git/"
+               say "  user:     $(cat "$FJ_DIR/ui-user")"
+               say "  password: $(cat "$FJ_DIR/ui-password")" ;;
   secret)      shift; cmd_secret "$@" ;;
   element)     shift; cmd_element "$@" ;;
   constitution) shift; cmd_constitution "$@" ;;

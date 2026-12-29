@@ -18,6 +18,7 @@ import { RoleIcon, roleOf, ROLE_LABEL, KIND_LABEL, ROLE_HUE } from "./icons.jsx"
 import { t, lang, locale, switchTo } from "./i18n.js";
 // The editor and the YAML language service load only when the settings open.
 const Settings = lazy(() => import("./settings/Settings.jsx"));
+const Log = lazy(() => import("./log/Log.jsx"));
 // The review view and its diff renderer load only when it opens.
 const Reviews = lazy(() => import("./reviews/Reviews.jsx"));
 
@@ -344,7 +345,8 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [watch, setWatch] = useState(null);
   const [asking, setAsking] = useState(null); // the action a human is about to confirm
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState(null); // null: closed; otherwise the place to open at ("" is the top)
+  const [log, setLog] = useState(null); // null: closed; otherwise the parts to show ([] is all)
   const [reviews, setReviews] = useState(false);
   const [waiting, setWaiting] = useState(0); // pushes and packages that wait for a human
   useEffect(() => {
@@ -416,8 +418,11 @@ export default function App() {
           {t("REVIEWS")}
           {waiting > 0 && <span className="waiting-count">{waiting}</span>}
         </button>
-        <button className="look-switch" onClick={() => setSettings(true)} title={t("the installation's settings as one file, checked before it is saved")}>
+        <button className="look-switch" onClick={() => setSettings("")} title={t("the installation's settings as one file, checked before it is saved")}>
           {t("SETTINGS")}
+        </button>
+        <button className="look-switch" onClick={() => setLog([])} title={t("everything every part has written, searchable")}>
+          {t("LOG")}
         </button>
         {(snap?.nodes ?? []).filter((n) => n.id === "keystore").map((n) => (
           <a key={n.id} className="look-switch" href={n.open} target="_blank" rel="noopener" title={t("tokens and logins for the outside, in OpenBao")}>
@@ -476,6 +481,12 @@ export default function App() {
                   {t("Open its page")}
                 </a>
               )}
+              {(shown.settings || shown.unit) && (
+                <div className="node-ways">
+                  {shown.settings && <button onClick={() => setSettings(shown.settings)}>{t("Settings of this part")}</button>}
+                  {shown.unit && <button onClick={() => setLog([originOf(shown.unit)])}>{t("Log of this part")}</button>}
+                </div>
+              )}
               {watch && <NodeActions node={shown} ask={setAsking} />}
               <button onClick={() => setSelected(null)}>{t("back to events")}</button>
             </section>
@@ -519,9 +530,14 @@ export default function App() {
           )}
         </aside>
       </main>
-      {settings && (
+      {settings !== null && (
         <Suspense fallback={<div className="settings">…</div>}>
-          <Settings close={() => setSettings(false)} />
+          <Settings at={settings} close={() => setSettings(null)} />
+        </Suspense>
+      )}
+      {log !== null && (
+        <Suspense fallback={<div className="settings">…</div>}>
+          <Log origins={log} close={() => setLog(null)} />
         </Suspense>
       )}
       {reviews && (
@@ -533,6 +549,9 @@ export default function App() {
     </div>
   );
 }
+
+// What the log calls a part: its unit without the frame.
+const originOf = (unit) => unit.replace(/^torhaus-/, "").replace(/\.service$/, "");
 
 // The machine's state in one line, from the watchman: the three things that
 // fill up, and the two things that must answer.

@@ -4,10 +4,11 @@
 // this package refuses whatever it refuses, before anything is written.
 //
 // Two kinds of setting live in the file. Those the schema marks with x-env are
-// written to config.env, where the installer has always read them. The hermes
-// section becomes Hermes' own config when the agent starts; the harness writes
-// the fence (model, providers, toolsets, telemetry) after it, so nothing here
-// can move the agent's way out.
+// written to config.env, where the installer has always read them; the model of
+// each agent is put together first (resolve.go). An agent's harness section
+// becomes Hermes' own config when the agent starts; the harness writes the
+// fence (model, providers, toolsets, telemetry) after it, so nothing here can
+// move the agent's way out.
 package config
 
 import (
@@ -115,13 +116,18 @@ func Check(text []byte) (*Config, []Problem) {
 	data, _ := inst.(map[string]any)
 	c := &Config{data: data, lines: lines}
 	if len(problems) == 0 {
+		problems = c.references()
+	}
+	if len(problems) == 0 {
 		// config.env is read by a shell: a value can be checked by the schema
 		// and still be a command there. What cannot be said plainly is refused.
+		env := c.Env()
 		for _, s := range EnvSettings() {
-			if v, ok := c.Env()[s.Env]; ok && !envSafe.MatchString(strings.Trim(v, `"`)) {
+			if v, ok := env[s.Env]; ok && !envSafe.MatchString(strings.Trim(v, `"`)) {
+				at := s.where(c)
 				problems = append(problems, Problem{
-					Line:    c.line("/" + strings.ReplaceAll(s.Path, ".", "/")),
-					Path:    "/" + strings.ReplaceAll(s.Path, ".", "/"),
+					Line:    c.line(at),
+					Path:    at,
 					Message: "only letters, digits and . _ : / @ , + = - are allowed here",
 				})
 			}
@@ -241,10 +247,29 @@ func (c *Config) line(path string) int { return lineAt(c.lines, path+"#key", pat
 
 // Setting is one value the schema sends to config.env.
 type Setting struct {
-	Path    string // dotted, e.g. model.temperature
-	Env     string // e.g. TORHAUS_MODEL_TEMPERATURE
+	Path    string // dotted, e.g. packages.enabled; for a model "agents.worker: temperature"
+	Env     string // e.g. TORHAUS_PACKAGES
 	Type    string
-	Applies string // "apply": torhaus config apply; "reinstall": when the part is installed again
+	Applies string // "apply": torhaus config apply
+	user    string // whose model this belongs to: agents.worker, agents.research, trusted; "" for all others
+	key     string // for a model: base_url, model, or one of its settings
+}
+
+// where is the place in the file a value comes from, as a JSON pointer.
+func (s Setting) where(c *Config) string {
+	if s.user != "" {
+		_, at := c.modelValue(s.user, s.key)
+		return at
+	}
+	return "/" + strings.ReplaceAll(s.Path, ".", "/")
+}
+
+func (s Setting) value(c *Config) (any, bool) {
+	if s.user != "" {
+		v, at := c.modelValue(s.user, s.key)
+		return v, at != ""
+	}
+	return c.at(s.Path)
 }
 
 // EnvSettings are read from the schema, in its order.
@@ -284,6 +309,7 @@ var EnvSettings = func() func() []Setting {
 			}
 		}
 	}
+	out = append(out, modelSettings(root.Content[0])...)
 	walk(root.Content[0], "")
 	return func() []Setting { return out }
 }()
@@ -306,7 +332,7 @@ func (c *Config) at(dotted string) (any, bool) {
 func (c *Config) Env() map[string]string {
 	env := map[string]string{}
 	for _, s := range EnvSettings() {
-		v, ok := c.at(s.Path)
+		v, ok := s.value(c)
 		if !ok {
 			continue
 		}
@@ -375,79 +401,41 @@ func WriteEnv(text string, env map[string]string) string {
 // changed by hand or by the installer since the file was saved.
 func (c *Config) Drift(env map[string]string) []string {
 	mine := c.Env()
+	// Before agents had models of their own, the research agent used the
+	// worker's, and config.env said nothing about it.
+	_, own := env["TORHAUS_RESEARCH_MODEL_NAME"]
 	var d []string
 	for _, s := range EnvSettings() {
+		if s.user == "agents.research" && !own {
+			continue
+		}
 		a, inFile := mine[s.Env]
 		b, inEnv := env[s.Env]
-		if inFile != inEnv || strings.Trim(a, `"`) != strings.Trim(b, `"`) {
+		if inFile != inEnv || !Same(a, b) {
 			d = append(d, s.Path)
 		}
 	}
 	return d
 }
 
-// FromEnv writes a first torhaus.yaml from config.env, for an installation
-// that has none yet. Sections come in the schema's order.
-func FromEnv(env map[string]string) string {
-	root := &yaml.Node{Kind: yaml.MappingNode}
-	section := func(name string) *yaml.Node {
-		for i := 0; i+1 < len(root.Content); i += 2 {
-			if root.Content[i].Value == name {
-				return root.Content[i+1]
-			}
-		}
-		m := &yaml.Node{Kind: yaml.MappingNode}
-		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: name}, m)
-		return m
+// Same says whether two values of config.env mean the same: 1.0 is 1.
+func Same(a, b string) bool {
+	a, b = strings.Trim(a, `"'`), strings.Trim(b, `"'`)
+	if a == b {
+		return true
 	}
-	for _, s := range EnvSettings() {
-		v, ok := env[s.Env]
-		if !ok {
-			continue
-		}
-		v = strings.Trim(v, `"'`)
-		parts := strings.Split(s.Path, ".")
-		parent := root
-		if len(parts) == 2 {
-			parent = section(parts[0])
-		}
-		var val *yaml.Node
-		switch s.Type {
-		case "array":
-			val = &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
-			for _, p := range strings.Split(v, ",") {
-				if p = strings.TrimSpace(p); p != "" {
-					val.Content = append(val.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: p})
-				}
-			}
-		case "integer", "number":
-			val = &yaml.Node{Kind: yaml.ScalarNode, Value: v}
-		default:
-			val = &yaml.Node{Kind: yaml.ScalarNode, Value: v, Tag: "!!str"}
-			if v == "on" || v == "off" || v == "" {
-				val.Style = yaml.DoubleQuotedStyle // YAML 1.1 readers take on/off for booleans
-			}
-		}
-		parent.Content = append(parent.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: parts[len(parts)-1]}, val)
-	}
-	section("hermes").Content = append(section("hermes").Content,
-		&yaml.Node{Kind: yaml.ScalarNode, Value: "extra"}, &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle})
-	var b bytes.Buffer
-	b.WriteString("# The settings of this Torhaus installation, checked against its schema.\n")
-	enc := yaml.NewEncoder(&b)
-	enc.SetIndent(2)
-	if err := enc.Encode(root); err != nil {
-		panic(err)
-	}
-	return b.String()
+	x, err1 := strconv.ParseFloat(a, 64)
+	y, err2 := strconv.ParseFloat(b, 64)
+	return err1 == nil && err2 == nil && x == y
 }
 
 // ---- Hermes -------------------------------------------------------------------
 
-// Hermes is the hermes section as Hermes reads it: extra first, the named
-// settings over it. The harness puts the fence over both.
-func (c *Config) Hermes() map[string]any {
-	h, _ := c.data["hermes"].(map[string]any)
+// Hermes is an agent's harness section as Hermes reads it: extra first, the
+// named settings over it. The harness puts the fence over both.
+func (c *Config) Hermes(agent string) map[string]any {
+	v, _ := c.at("agents." + agent + ".harness")
+	h, _ := v.(map[string]any)
 	out := map[string]any{}
 	if extra, ok := h["extra"].(map[string]any); ok {
 		merge(out, extra)
@@ -487,22 +475,26 @@ func Merge(dst, src map[string]any) { merge(dst, src) }
 // it is given, so a hand-edited file cannot set them either.
 var FenceKeys = func() func() []string {
 	var s struct {
-		Properties map[string]struct {
-			Properties map[string]struct {
-				PropertyNames struct {
-					Not struct {
-						Enum []string `json:"enum"`
-					} `json:"not"`
-				} `json:"propertyNames"`
-			} `json:"properties"`
-		} `json:"properties"`
+		Definitions struct {
+			Harness struct {
+				Properties struct {
+					Extra struct {
+						PropertyNames struct {
+							Not struct {
+								Enum []string `json:"enum"`
+							} `json:"not"`
+						} `json:"propertyNames"`
+					} `json:"extra"`
+				} `json:"properties"`
+			} `json:"harness"`
+		} `json:"definitions"`
 	}
 	if err := json.Unmarshal(SchemaJSON, &s); err != nil {
 		panic(err)
 	}
-	keys := s.Properties["hermes"].Properties["extra"].PropertyNames.Not.Enum
+	keys := s.Definitions.Harness.Properties.Extra.PropertyNames.Not.Enum
 	if len(keys) == 0 {
-		panic("torhaus.schema.json: hermes.extra lists no fence keys")
+		panic("torhaus.schema.json: harness.extra lists no fence keys")
 	}
 	return func() []string { return keys }
 }()

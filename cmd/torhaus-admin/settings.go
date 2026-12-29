@@ -17,23 +17,25 @@ import (
 
 // settings is the advanced view's file: torhaus.yaml, checked against the
 // schema before a byte is written. Reading it needs only the page; saving it
-// needs a Matrix login of an approver every time, also in a showroom, because
-// the file can open what the buttons cannot.
+// needs a Matrix login of an approver every time, unless the installation is
+// open (admin.actions: open), which is for tests only.
 type settings struct {
 	conf      string // ~/.config/torhaus: torhaus.yaml, config.env, hermes.json
 	verify    func(user, password string) (string, error)
 	approvers func() map[string]bool
 	apply     func() (string, error) // torhaus config apply; nil: not offered
+	open      bool                   // an open installation asks nobody who they are
 }
 
 const keepVersions = 20
+
+// openUser is who decided on an installation that asks nobody.
+const openUser = "somebody at the open admin page"
 
 var versionName = regexp.MustCompile(`^torhaus-[0-9]{8}-[0-9]{6}(-[0-9]+)?\.yaml$`)
 
 func (s *settings) file() string     { return filepath.Join(s.conf, "torhaus.yaml") }
 func (s *settings) env() string      { return filepath.Join(s.conf, "config.env") }
-func (s *settings) hermes() string   { return filepath.Join(s.conf, "hermes.json") }
-func (s *settings) gitFile() string  { return filepath.Join(s.conf, "git.json") }
 func (s *settings) versions() string { return filepath.Join(s.conf, "config-versions") }
 
 func (s *settings) routes(mux *http.ServeMux, prefix string) {
@@ -46,14 +48,18 @@ func (s *settings) routes(mux *http.ServeMux, prefix string) {
 func (s *settings) get(w http.ResponseWriter, r *http.Request) {
 	envText, _ := os.ReadFile(s.env())
 	env := config.ReadEnv(string(envText))
-	out := map[string]any{"schema": json.RawMessage(config.SchemaJSON), "versions": s.list(), "can_apply": s.apply != nil}
+	out := map[string]any{"schema": json.RawMessage(config.SchemaJSON), "versions": s.list(), "can_apply": s.apply != nil, "open": s.open}
 	text, err := os.ReadFile(s.file())
 	if err != nil {
-		out["text"], out["new"] = config.FromEnv(env), true
+		out["text"], out["new"] = config.First(env, config.ReadTexts(s.conf)), true
 	} else {
-		out["text"] = string(text)
-		if c, problems := config.Check(text); c != nil {
-			out["drift"] = c.Drift(env)
+		now, converted := config.Migrate(string(text), config.ReadTexts(s.conf))
+		out["text"] = now
+		if c, problems := config.Check([]byte(now)); c != nil {
+			if converted {
+				out["converted"] = true
+			}
+			out["drift"] = append(c.Drift(env), textDrift(c, s.conf)...)
 		} else {
 			out["problems"] = problems
 		}
@@ -64,6 +70,31 @@ func (s *settings) get(w http.ResponseWriter, r *http.Request) {
 	}
 	out["applies"] = applies
 	writeJSON(w, out)
+}
+
+// fileMeans says in the settings' words what a generated file holds.
+var fileMeans = map[string]string{
+	"constitution.md":          "constitution",
+	"agent-prompt.md":          "agents.worker: prompt",
+	"agent-prompt-research.md": "agents.research: prompt",
+	"hermes.json":              "agents.worker: harness",
+	"hermes-research.json":     "agents.research: harness",
+	"git.json":                 "git",
+}
+
+// textDrift names the texts that were changed in their own file since the save.
+func textDrift(c *config.Config, dir string) []string {
+	var d []string
+	files := c.Files()
+	for _, f := range config.Texts {
+		want, ok := files[f]
+		b, err := os.ReadFile(filepath.Join(dir, f))
+		if ok && err == nil && string(b) != want {
+			d = append(d, fileMeans[f])
+		}
+	}
+	sort.Strings(d)
+	return d
 }
 
 func readText(r *http.Request) (map[string]any, string, bool) {
@@ -108,21 +139,27 @@ func (s *settings) save(w http.ResponseWriter, r *http.Request) {
 		refuseJSON(w, http.StatusBadRequest, "the request is not JSON with a text")
 		return
 	}
-	user, _ := req["user"].(string)
-	password, _ := req["password"].(string)
-	if user == "" || password == "" {
-		refuseJSON(w, http.StatusForbidden, "saving the settings needs your Matrix name and password, also on a showroom installation")
-		return
-	}
-	id, err := s.verify(user, password)
-	if err != nil {
-		logEvent("admin_config_refused", "user", user, "reason", "login failed")
-		refuseJSON(w, http.StatusForbidden, "that name and password were not accepted")
-		return
-	}
-	if !s.approvers()[id] {
-		logEvent("admin_config_refused", "user", id, "reason", "not an approver")
-		refuseJSON(w, http.StatusForbidden, "this account may not change the settings")
+	id := openUser
+	if !s.open {
+		user, _ := req["user"].(string)
+		password, _ := req["password"].(string)
+		if user == "" || password == "" {
+			refuseJSON(w, http.StatusForbidden, "saving the settings needs your Matrix name and password")
+			return
+		}
+		var err error
+		if id, err = s.verify(user, password); err != nil {
+			logEvent("admin_config_refused", "user", user, "reason", "login failed")
+			refuseJSON(w, http.StatusForbidden, "that name and password were not accepted")
+			return
+		}
+		if !s.approvers()[id] {
+			logEvent("admin_config_refused", "user", id, "reason", "not an approver")
+			refuseJSON(w, http.StatusForbidden, "this account may not change the settings")
+			return
+		}
+	} else if !sameOrigin(r) {
+		refuseJSON(w, http.StatusForbidden, "this request does not come from the admin page")
 		return
 	}
 	c, problems := config.Check([]byte(text))
@@ -136,53 +173,37 @@ func (s *settings) save(w http.ResponseWriter, r *http.Request) {
 	// What it was, to say what changed.
 	envText, _ := os.ReadFile(s.env())
 	before := config.ReadEnv(string(envText))
-	oldHermes, _ := os.ReadFile(s.hermes())
-	hermes, _ := json.MarshalIndent(c.Hermes(), "", "  ")
-	oldGit, _ := os.ReadFile(s.gitFile())
-	var gitJSON []byte
-	if g := c.Git(); g != nil {
-		gitJSON, _ = json.MarshalIndent(g, "", "  ")
-		gitJSON = append(gitJSON, '\n')
-	}
-
-	if old, err := os.ReadFile(s.file()); err == nil {
+	if old, err := os.ReadFile(s.file()); err == nil && string(old) != text {
 		if err := s.keep(old); err != nil {
 			refuseJSON(w, http.StatusInternalServerError, "the previous version could not be kept: "+err.Error())
 			return
 		}
 	}
-	for _, f := range []struct {
-		path string
-		data []byte
-	}{
-		{s.file(), []byte(text)},
-		{s.env(), []byte(config.WriteEnv(string(envText), c.Env()))},
-		{s.hermes(), append(hermes, '\n')},
-	} {
-		if err := writeAtomic(f.path, f.data); err != nil {
-			refuseJSON(w, http.StatusInternalServerError, "not saved: "+err.Error())
-			return
-		}
-	}
-	// No git section: no git gateway, so no file for it.
-	if gitJSON == nil {
-		_ = os.Remove(s.gitFile())
-	} else if err := writeAtomic(s.gitFile(), gitJSON); err != nil {
+	if err := config.WriteFile(s.file(), []byte(text)); err != nil {
 		refuseJSON(w, http.StatusInternalServerError, "not saved: "+err.Error())
 		return
 	}
-
+	files, err := c.Write(s.conf)
+	if err != nil {
+		refuseJSON(w, http.StatusInternalServerError, "saved, but not everything could be written from it: "+err.Error())
+		return
+	}
 	after := c.Env()
-	next := map[string]any{"apply": []string{}, "reinstall": []string{}, "hermes": strings.TrimSpace(string(oldHermes)) != strings.TrimSpace(string(hermes)),
-		"git": strings.TrimSpace(string(oldGit)) != strings.TrimSpace(string(gitJSON))}
+	changed := []string{}
 	for _, st := range config.EnvSettings() {
 		a, inA := before[st.Env]
 		b, inB := after[st.Env]
-		if inA != inB || strings.Trim(a, `"`) != strings.Trim(b, `"`) {
-			next[st.Applies] = append(next[st.Applies].([]string), st.Path)
+		if inA != inB || !config.Same(a, b) {
+			changed = append(changed, st.Path)
 		}
 	}
-	logEvent("admin_config_saved", "user", id, "apply", strings.Join(next["apply"].([]string), ","), "reinstall", strings.Join(next["reinstall"].([]string), ","))
+	for _, f := range files {
+		if f != "config.env" {
+			changed = append(changed, fileMeans[f])
+		}
+	}
+	next := map[string]any{"apply": changed}
+	logEvent("admin_config_saved", "user", id, "changed", strings.Join(changed, ","))
 	out := map[string]any{"saved": true, "next": next}
 	if apply, _ := req["apply"].(bool); apply && s.apply != nil {
 		res, err := s.apply()
@@ -262,24 +283,4 @@ func (s *settings) version(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"name": name, "text": string(b)})
-}
-
-func writeAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

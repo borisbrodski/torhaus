@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +46,10 @@ type gateway struct {
 	notify      func(text string)
 	anyUpstream bool // tests only: file:// upstreams
 	syncMu      sync.Mutex
+	sendMu      sync.Mutex // one push goes out at a time, and each only once
+	forge       *forge     // where a human reads pushes; nil: only the admin page
+	lookEvery   time.Duration
+	sums        summaries
 	synced      map[string]time.Time
 	syncEvery   time.Duration
 	maxPush     int64
@@ -65,6 +70,9 @@ func main() {
 	room := flag.String("room", "", "the room of the agent that pushes")
 	reviewURL := flag.String("review-url", "", "the trusted model, OpenAI-compatible, for review.trusted_model")
 	reviewModel := flag.String("review-model", "", "the trusted model's name")
+	forgeSock := flag.String("forge", "", "socket of the review server (Forgejo), where a human reads held pushes")
+	forgeToken := flag.String("forge-token", "", "file with the gateway's token there")
+	forgeHuman := flag.String("forge-human", "", "the reader's account there")
 	flag.Parse()
 	if *socket == "" || *control == "" || *confPath == "" || *dir == "" {
 		fmt.Fprintln(os.Stderr, "usage: torhaus-git -socket PATH -control PATH -config git.json -dir DIR")
@@ -80,6 +88,7 @@ func main() {
 		pushes:    &store{dir: filepath.Join(*dir, "pushes")},
 		synced:    map[string]time.Time{},
 		syncEvery: 20 * time.Second,
+		lookEvery: 3 * time.Second,
 		maxPush:   500 << 20,
 		notify:    func(string) {},
 	}
@@ -100,6 +109,13 @@ func main() {
 		b := newBao(*keystore, *keystoreToken)
 		g.secrets = b
 		go b.keepAlive()
+	}
+	if *forgeSock != "" {
+		f, err := newForge(*forgeSock, *forgeToken, *forgeHuman)
+		if err != nil {
+			log.Fatalf("the review server: %v", err)
+		}
+		g.forge = f
 	}
 	if *matrixSock != "" && *setupFile != "" && *room != "" {
 		g.notify = roomNotifier(*matrixSock, *setupFile, *room)
@@ -245,6 +261,13 @@ func (g *gateway) sync(r *remote, force bool) error {
 		if _, ok := upstream[b]; !ok && g.pushes.openOn(r.Name, b) == nil {
 			_, _ = git(dir, "update-ref", "-d", "refs/heads/"+b)
 		}
+	}
+	if g.forge != nil {
+		go func() { // a fetch of the sandbox does not wait for the picture of it
+			if err := g.forge.mirror(dir, r.Name); err != nil {
+				logJSON("forge_mirror_failed", "remote", r.Name, "error", err.Error())
+			}
+		}()
 	}
 	// HEAD follows the upstream's default branch, so that a clone checks out something.
 	if def := defaultBranch(upstream); def != "" {
@@ -451,6 +474,7 @@ func (g *gateway) step() {
 			g.send(p.ID)
 		}
 	}
+	g.reviews(all)
 }
 
 func (g *gateway) diff(p *push) (string, error) {
@@ -530,6 +554,10 @@ func (g *gateway) decide(id int, allow bool, by, text string) (*push, error) {
 
 // send pushes an approved push upstream, with a token asked for just now.
 func (g *gateway) send(id int) {
+	// The decision sends at once, and the worker sends what is approved. The
+	// second one waits here and then finds the push gone out.
+	g.sendMu.Lock()
+	defer g.sendMu.Unlock()
 	p, err := g.pushes.get(id)
 	if err != nil || p.Status != "approved" {
 		return
@@ -566,6 +594,13 @@ func (g *gateway) send(id int) {
 	_ = g.sync(rm, true)
 	if status != "pushed" {
 		g.resetBranch(q)
+	}
+	if g.forge != nil && q != nil {
+		g.forge.forget(rm.Name) // a merge over there moved its branch, whatever came of it
+		if err := g.forge.mirror(dir, rm.Name); err != nil {
+			logJSON("forge_mirror_failed", "remote", rm.Name, "error", err.Error())
+		}
+		g.forge.after(q)
 	}
 	g.tell(q)
 }
@@ -655,6 +690,15 @@ func (g *gateway) controlHandler() http.Handler {
 		}
 		writeJSON(w, map[string]any{"push": p, "diff": d})
 	})
+	mux.HandleFunc("/summary", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.URL.Query().Get("id"))
+		s, err := g.summary(r.URL.Query().Get("remote"), r.URL.Query().Get("sha"), id)
+		if err != nil {
+			http.Error(w, err.Error(), 502)
+			return
+		}
+		writeJSON(w, map[string]string{"summary": s})
+	})
 	mux.HandleFunc("/decide", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST", 405)
@@ -681,6 +725,8 @@ func (g *gateway) controlHandler() http.Handler {
 	})
 	return mux
 }
+
+var isSHA = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")

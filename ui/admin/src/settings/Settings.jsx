@@ -8,7 +8,7 @@ const WHO = "torhaus.admin.who";
 // The advanced view: the installation's settings as one YAML file. The editor
 // helps (problems, hover help and completion from the schema); the admin
 // service decides, and saving always asks who is saving.
-export default function Settings({ close }) {
+export default function Settings({ close, at }) {
   const box = useRef(null);
   const ed = useRef(null);
   const server = useRef([]);
@@ -42,6 +42,7 @@ export default function Settings({ close }) {
       serverProblems: () => server.current,
     });
     server.current = info.problems ?? [];
+    if (at) ed.current.go(at);
     return () => {
       ed.current?.destroy();
       ed.current = null;
@@ -92,6 +93,7 @@ export default function Settings({ close }) {
       </div>
       {error && <p className="err settings-note">{error}</p>}
       {info?.new && <p className="settings-note">{t("This installation has no torhaus.yaml yet. This one is made from config.env; saving writes it.")}</p>}
+      {info?.converted && <p className="settings-note">{t("Your file is shown in today's form: models under inference, one section per agent, the constitution in the file. Saving keeps the old one under earlier versions.")}</p>}
       {drift.length > 0 && (
         <p className="settings-note warn">
           {t("Changed outside this page since the last save: {list}. Saving writes the values shown here.", { list: drift.join(", ") })}
@@ -102,15 +104,8 @@ export default function Settings({ close }) {
         <div className="settings-editor" ref={box} />
         <aside className="settings-side">
           <h3>{t("How a change takes effect")}</h3>
-          <p>
-            <b>{t("apply")}</b> — {t("the parts that read it restart (temperature, thinking, limits).")}
-          </p>
-          <p>
-            <b>{t("reinstall")}</b> — {t("when that part is installed again (model address, VM size, research sites, admin buttons).")}
-          </p>
-          <p>
-            <b>hermes</b> — {t("written into Hermes' own config when the agents start. The fence is written over it.")}
-          </p>
+          <p>{t("Save and apply: parts that are switched on appear, parts that are switched off disappear, and only what changed restarts. The constitution and the prompts count from the next message and the next task.")}</p>
+          <p>{t("Models stand under inference. An agent names one of them, and what it writes under model is its own.")}</p>
           <p className="muted">{t("Hover a setting for what it does. Ctrl+Space lists what can stand where the cursor is.")}</p>
           <h3>{t("Earlier versions")}</h3>
           {(info?.versions ?? []).length === 0 && <p className="muted">{t("none yet")}</p>}
@@ -129,6 +124,7 @@ export default function Settings({ close }) {
         <Save
           text={ed.current.text()}
           canApply={info?.can_apply}
+          open={info?.open}
           close={() => setSaving(false)}
           done={(j) => {
             setResult(j);
@@ -151,7 +147,7 @@ export default function Settings({ close }) {
   );
 }
 
-function Save({ text, canApply, close, done, failed }) {
+function Save({ text, canApply, open, close, done, failed }) {
   const [user, setUser] = useState(() => {
     try {
       return localStorage.getItem(WHO) ?? "";
@@ -160,7 +156,7 @@ function Save({ text, canApply, close, done, failed }) {
     }
   });
   const [password, setPassword] = useState("");
-  const [apply, setApply] = useState(false);
+  const [apply, setApply] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const submit = (e) => {
@@ -183,19 +179,19 @@ function Save({ text, canApply, close, done, failed }) {
     <div className="veil" onClick={close}>
       <form className="confirm" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
         <h2>{t("Save the settings?")}</h2>
-        <p>{t("The file is checked again, the previous version is kept, and config.env and Hermes' settings are written from it.")}</p>
-        <label>
+        <p>{t("The file is checked again, and the previous version is kept.")}</p>
+        {!open && <><label>
           {t("Your Matrix name")}
           <input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="username" autoFocus={!user} />
         </label>
         <label>
           {t("Your password")}
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus={!!user} />
-        </label>
+        </label></>}
         {canApply && (
           <label className="check">
             <input type="checkbox" checked={apply} onChange={(e) => setApply(e.target.checked)} />
-            {t("Apply now: the agents, their gateway and the firewall restart. A task in progress stops.")}
+            {t("Apply now. What changed restarts; if that is an agent, its task in progress stops.")}
           </label>
         )}
         {error && <p className="err">{error}</p>}
@@ -203,7 +199,7 @@ function Save({ text, canApply, close, done, failed }) {
           <button type="button" onClick={close}>
             {t("cancel")}
           </button>
-          <button type="submit" className="act-start" disabled={busy || !user || !password}>
+          <button type="submit" className="act-start" autoFocus={open} disabled={busy || (!open && (!user || !password))}>
             {busy ? "…" : t("Save")}
           </button>
         </div>
@@ -218,18 +214,13 @@ function Saved({ result, close }) {
     <div className="veil" onClick={close}>
       <div className="confirm" onClick={(e) => e.stopPropagation()}>
         <h2>{t("Saved")}</h2>
-        {(n.apply ?? []).length > 0 && (
+        {(n.apply ?? []).length > 0 ? (
           <p>
             {result.applied != null ? t("Applied:") : t("Takes effect with “apply”:")} <code>{n.apply.join(", ")}</code>
           </p>
+        ) : (
+          <p>{t("Nothing that is applied changed.")}</p>
         )}
-        {n.hermes && <p>{result.applied != null ? t("The agents restarted with the new Hermes settings.") : t("Hermes' settings take effect when the agents restart.")}</p>}
-        {(n.reinstall ?? []).length > 0 && (
-          <p>
-            {t("Takes effect when the part is installed again:")} <code>{n.reinstall.join(", ")}</code>
-          </p>
-        )}
-        {(n.apply ?? []).length === 0 && !n.hermes && (n.reinstall ?? []).length === 0 && <p>{t("Nothing that is applied changed.")}</p>}
         {result.apply_error && <p className="err">{result.apply_error}</p>}
         {result.applied && <pre className="applied">{result.applied}</pre>}
         <div className="confirm-row">

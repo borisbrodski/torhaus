@@ -13,6 +13,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"torhaus/internal/eventlog"
 	"torhaus/internal/mtls"
 )
 
@@ -56,6 +58,8 @@ type node struct {
 	Since string `json:"since,omitempty"`
 	// Open is the address of the part's own page, if it has one.
 	Open string `json:"open,omitempty"`
+	// Settings is where the part's settings stand in torhaus.yaml.
+	Settings string `json:"settings,omitempty"`
 }
 
 type link struct {
@@ -133,6 +137,9 @@ var (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "config" {
+		os.Exit(configCommand(os.Args[2:]))
+	}
 	listen := flag.String("listen", "127.0.0.1:18443", "address to listen on")
 	base := flag.String("base-path", "/admin", "path this service is reached under")
 	static := flag.String("static", "", "directory with the built UI")
@@ -144,6 +151,7 @@ func main() {
 	trustedSock := flag.String("trusted", "", "socket of the gateway to the trusted model; with it the views carry short summaries")
 	trustedModel := flag.String("trusted-model", "", "model name for -trusted")
 	holdSock := flag.String("hold-control", "", "the firewall's control socket (default: proxy-harness.sock next to -watch)")
+	logDays := flag.Int("log-days", 30, "how many days of the parts' logs are kept searchable; 0: none")
 	installer := flag.String("installer", "", "install/torhaus: with it, saved settings can be applied from the page (torhaus config apply)")
 	gitControl := flag.String("git-control", "", "the git gateway's control socket; with it the page shows held pushes and decides them")
 	packagesDir := flag.String("packages", "", "the package mirror's folder; with it the page shows held packages and decides them")
@@ -181,8 +189,17 @@ func main() {
 		// The firewall's control socket lies next to the watchman's.
 		in.hold = filepath.Join(filepath.Dir(*watchSock), "proxy-harness.sock")
 	}
+	if *logDays > 0 {
+		l, err := eventlog.Open(filepath.Join(dataDir, "log", "events.db"))
+		if err != nil {
+			logEvent("event_log_failed", "error", err.Error())
+		} else {
+			in.log = l
+			go l.Follow(context.Background(), time.Duration(*logDays)*24*time.Hour, func(s string) { logEvent("event_log_failed", "error", s) })
+		}
+	}
 	in.routes(mux, prefix)
-	set := &settings{conf: conf, verify: act.verify, approvers: act.approvers}
+	set := &settings{conf: conf, open: *openActions, verify: act.verify, approvers: act.approvers}
 	if *installer != "" {
 		set.apply = func() (string, error) {
 			out, err := exec.Command(*installer, "config", "apply").CombinedOutput()
@@ -191,7 +208,7 @@ func main() {
 	}
 	set.routes(mux, prefix)
 	mux.HandleFunc(prefix+"/api/keystore/open", (&keystore{dir: filepath.Join(dataDir, "keystore"), open: *openActions}).enter)
-	rv := &reviews{gitControl: *gitControl, packages: *packagesDir, verify: act.verify, approvers: act.approvers}
+	rv := &reviews{open: *openActions, who: in.who, forge: &forgeDoor{dir: filepath.Join(dataDir, "review"), open: *openActions}, gitControl: *gitControl, packages: *packagesDir, verify: act.verify, approvers: act.approvers}
 	rv.routes(mux, prefix)
 	mux.HandleFunc(prefix+"/api/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, collect())
@@ -471,6 +488,7 @@ func collect() snapshot {
 	s.Counts["stopped"] = 0
 	for i := range s.Nodes {
 		n := &s.Nodes[i]
+		n.Settings = settingsOf(n.ID)
 		if n.Agent != "" {
 			dir := map[string]string{"hermes": hrnsDir, "research": rschDir}[n.Agent]
 			n.Activity, n.Since = activityOf(filepath.Join(dir, "home", ".torhaus", "activity.json"), n.State, s.TakenAt)

@@ -7,22 +7,27 @@ import (
 )
 
 const good = `# the settings of one installation
-model:
-  name: general
-  temperature: 0.3
-  thinking: "on"
-research:
-  allow: [wikipedia.org, go.dev]
-  lookups: 8
-hermes:
-  agent:
-    max_turns: 40
-  timezone: Europe/Berlin
-  extra:
-    agent:
-      max_turns: 999
-      gateway_timeout: 600
-    some_new_option: true
+inference:
+  general:
+    base_url: http://127.0.0.1:27010/v1
+    model: general
+    temperature: 0.3
+    thinking: "on"
+agents:
+  worker:
+    inference: general
+    harness:
+      agent:
+        max_turns: 40
+      timezone: Europe/Berlin
+      extra:
+        agent:
+          max_turns: 999
+          gateway_timeout: 600
+        some_new_option: true
+  research:
+    sites: [wikipedia.org, go.dev]
+    lookups: 8
 `
 
 func TestAGoodFileHasNoProblems(t *testing.T) {
@@ -42,24 +47,24 @@ func lineOf(problems []Problem, part string) int {
 }
 
 func TestAnUnknownKeyIsNamedWithItsLine(t *testing.T) {
-	_, problems := Check([]byte("model:\n  name: general\n  temprature: 0.3\n"))
+	_, problems := Check([]byte("inference:\n  m:\n    base_url: http://x/v1\n    model: m\n    temprature: 0.3\n"))
 	if len(problems) == 0 {
 		t.Fatal("a misspelt key passed")
 	}
-	if l := lineOf(problems, "temprature"); l != 3 {
-		t.Fatalf("misspelt key reported at line %d, want 3: %+v", l, problems)
+	if l := lineOf(problems, "temprature"); l != 5 {
+		t.Fatalf("misspelt key reported at line %d, want 5: %+v", l, problems)
 	}
 }
 
 func TestAWrongTypeIsNamedWithItsLine(t *testing.T) {
-	_, problems := Check([]byte("vm:\n  vcpus: 2\n  memory_mb: lots\n"))
-	if l := lineOf(problems, "/vm/memory_mb"); l != 3 {
-		t.Fatalf("wrong type reported at line %d, want 3: %+v", l, problems)
+	_, problems := Check([]byte("agents:\n  worker:\n    sandbox:\n      cpus: 2\n      memory_gb: lots\n"))
+	if l := lineOf(problems, "/agents/worker/sandbox/memory_gb"); l != 5 {
+		t.Fatalf("wrong type reported at line %d, want 5: %+v", l, problems)
 	}
 }
 
 func TestBrokenYAMLIsAProblemNotAPanic(t *testing.T) {
-	_, problems := Check([]byte("model:\n  name: [general\n"))
+	_, problems := Check([]byte("inference:\n  m: [general\n"))
 	if len(problems) == 0 || problems[0].Line == 0 {
 		t.Fatalf("broken YAML: %+v", problems)
 	}
@@ -67,15 +72,15 @@ func TestBrokenYAMLIsAProblemNotAPanic(t *testing.T) {
 
 func TestExtraCannotReachTheFence(t *testing.T) {
 	for _, key := range []string{"model", "providers", "toolsets", "telemetry", "mcp", "auxiliary"} {
-		_, problems := Check([]byte("hermes:\n  extra:\n    " + key + ": {}\n"))
-		if l := lineOf(problems, "/hermes/extra"); l != 3 {
-			t.Errorf("extra.%s: reported at line %d, want a refusal at line 3: %+v", key, l, problems)
+		_, problems := Check([]byte("agents:\n  worker:\n    harness:\n      extra:\n        " + key + ": {}\n"))
+		if l := lineOf(problems, "/agents/worker/harness/extra"); l != 5 {
+			t.Errorf("extra.%s: reported at line %d, want a refusal at line 5: %+v", key, l, problems)
 		}
 	}
 }
 
 func TestOnlyOneDocument(t *testing.T) {
-	_, problems := Check([]byte("model: {}\n---\nvm: {}\n"))
+	_, problems := Check([]byte("firewall: {}\n---\nadmin: {}\n"))
 	if len(problems) == 0 {
 		t.Fatal("a second document passed unnoticed")
 	}
@@ -99,7 +104,7 @@ func TestEnvValuesComeFromTheSchema(t *testing.T) {
 			t.Errorf("%s = %q, want %q", k, env[k], v)
 		}
 	}
-	if _, ok := env["TORHAUS_VM_MEM_MB"]; ok {
+	if _, ok := env["TORHAUS_AGENT_MEMORY_GB"]; ok {
 		t.Error("a setting the file does not name was written")
 	}
 }
@@ -117,7 +122,7 @@ func TestEveryEnvKeyHasAnApplyNote(t *testing.T) {
 
 func TestHermesExtraIsUnderTheNamedSettings(t *testing.T) {
 	c, _ := Check([]byte(good))
-	h := c.Hermes()
+	h := c.Hermes("worker")
 	agent := h["agent"].(map[string]any)
 	if agent["max_turns"] != json.Number("40") && agent["max_turns"] != float64(40) && agent["max_turns"] != 40 {
 		t.Errorf("max_turns = %v (%T): the named setting must win over extra", agent["max_turns"], agent["max_turns"])
@@ -138,22 +143,24 @@ TORHAUS_VM_MEM_MB=2048
 TORHAUS_MODEL_TEMPERATURE=0
 TORHAUS_GUEST_MODEL_BASE_URL=http://10.0.0.1:8080/v1
 TORHAUS_RESEARCH_ALLOW="wikipedia.org,arxiv.org"
+TORHAUS_REJECT_LIMIT=7
 `
 
 func TestWriteEnvChangesOnlyWhatTheSchemaOwns(t *testing.T) {
-	c, _ := Check([]byte("model:\n  temperature: 0.3\n  name: general\n"))
+	c, _ := Check([]byte("inference:\n  general:\n    base_url: http://127.0.0.1:27010/v1\n    model: general\n    temperature: 0.3\nagents:\n  worker:\n    inference: general\n"))
 	out := WriteEnv(envFile, c.Env())
 	for _, want := range []string{
 		"# Torhaus installation config.",
 		"TORHAUS_MODEL_TEMPERATURE=0.3\n",
 		"TORHAUS_MODEL_NAME=general\n",
 		"TORHAUS_GUEST_MODEL_BASE_URL=http://10.0.0.1:8080/v1\n", // not in the schema: kept
+		"TORHAUS_VM_MEM_MB=2048\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}
 	}
-	for _, gone := range []string{"TORHAUS_VM_MEM_MB", "TORHAUS_RESEARCH_ALLOW"} {
+	for _, gone := range []string{"TORHAUS_REJECT_LIMIT", "TORHAUS_RESEARCH_ALLOW"} {
 		if strings.Contains(out, gone) {
 			t.Errorf("%s is in the schema but not in the file: it must go, so the installer's default applies\n%s", gone, out)
 		}
@@ -161,36 +168,38 @@ func TestWriteEnvChangesOnlyWhatTheSchemaOwns(t *testing.T) {
 }
 
 func TestAnEnvValueCannotInjectALine(t *testing.T) {
-	_, problems := Check([]byte("model:\n  name: \"general\\nTORHAUS_ADMIN_ACTIONS=open\"\n"))
+	_, problems := Check([]byte("inference:\n  m:\n    base_url: http://x/v1\n    model: \"general\\nTORHAUS_ADMIN_ACTIONS=open\"\nagents:\n  worker:\n    inference: m\n"))
 	if len(problems) == 0 {
 		t.Fatal("a value with a line break passed")
 	}
 }
 
-func TestFromEnvMakesAFileThatChecks(t *testing.T) {
-	text := FromEnv(ReadEnv(envFile))
+func TestFirstMakesAFileThatChecks(t *testing.T) {
+	text := First(ReadEnv(envFile), nil)
 	c, problems := Check([]byte(text))
 	if len(problems) != 0 {
 		t.Fatalf("%+v\n%s", problems, text)
 	}
 	env := c.Env()
-	if env["TORHAUS_VM_MEM_MB"] != "2048" || env["TORHAUS_MODEL_TEMPERATURE"] != "0" || env["TORHAUS_RESEARCH_ALLOW"] != `"wikipedia.org,arxiv.org"` {
+	if env["TORHAUS_REJECT_LIMIT"] != "7" || env["TORHAUS_MODEL_TEMPERATURE"] != "0" || env["TORHAUS_RESEARCH_ALLOW"] != `"wikipedia.org,arxiv.org"` {
 		t.Fatalf("round trip lost values: %v\n%s", env, text)
 	}
 }
 
 func TestDriftNamesWhatChangedOutsideTheEditor(t *testing.T) {
-	c, _ := Check([]byte("model:\n  temperature: 0.3\n"))
+	c, _ := Check([]byte("inference:\n  m:\n    base_url: http://x/v1\n    model: m\n    temperature: 0.3\nagents:\n  worker:\n    inference: m\n"))
 	d := c.Drift(ReadEnv(envFile))
 	got := strings.Join(d, ",")
-	if !strings.Contains(got, "model.temperature") || !strings.Contains(got, "vm.memory_mb") {
+	if !strings.Contains(got, "agents.worker: temperature") || !strings.Contains(got, "firewall.reject_limit") {
 		t.Fatalf("drift = %v", d)
 	}
 }
 
-const tester = `agent:
-  task_hours: 12
-  image: developer
+const tester = `agents:
+  worker:
+    task_hours: 12
+    sandbox:
+      image: developer
 packages:
   enabled: true
   cooldown_days: 14
@@ -267,7 +276,7 @@ func TestGitRulesAreChecked(t *testing.T) {
 // The model's own generation_config.json is the recommendation for its
 // sampling; an installation must be able to pin all three values.
 func TestTopKAndTopPReachTheGateway(t *testing.T) {
-	c, problems := Check([]byte("model:\n  temperature: 1.0\n  top_k: 20\n  top_p: 0.95\n"))
+	c, problems := Check([]byte("inference:\n  m:\n    base_url: http://x/v1\n    model: m\n    temperature: 1.0\n    top_k: 20\n    top_p: 0.95\nagents:\n  worker:\n    inference: m\n"))
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
@@ -276,14 +285,14 @@ func TestTopKAndTopPReachTheGateway(t *testing.T) {
 		t.Fatalf("%v", env)
 	}
 	for _, bad := range []string{"1.5", "0"} {
-		if _, problems := Check([]byte("model:\n  top_p: " + bad + "\n")); len(problems) == 0 {
+		if _, problems := Check([]byte("inference:\n  m:\n    base_url: http://x/v1\n    model: m\n    top_p: " + bad + "\n")); len(problems) == 0 {
 			t.Fatalf("top_p %s passed", bad)
 		}
 	}
 }
 
 func TestPreserveThinkingAndParallelToolCallsReachTheGateway(t *testing.T) {
-	c, problems := Check([]byte("model:\n  preserve_thinking: true\n  parallel_tool_calls: false\n"))
+	c, problems := Check([]byte("inference:\n  m:\n    base_url: http://x/v1\n    model: m\n    preserve_thinking: true\n    parallel_tool_calls: false\nagents:\n  worker:\n    inference: m\n"))
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
@@ -297,7 +306,7 @@ func TestPreserveThinkingAndParallelToolCallsReachTheGateway(t *testing.T) {
 // names, whatever its own threshold says, for every model under 512k. The
 // installation sets how much of the model's context the sandbox may fill.
 func TestTheContextTheSandboxMayFillReachesTheGateway(t *testing.T) {
-	c, problems := Check([]byte("model:\n  context_length: 88000\n"))
+	c, problems := Check([]byte("inference:\n  m:\n    base_url: http://x/v1\n    model: m\n    context_length: 88000\nagents:\n  worker:\n    inference: m\n"))
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
@@ -305,7 +314,7 @@ func TestTheContextTheSandboxMayFillReachesTheGateway(t *testing.T) {
 		t.Fatalf("%v", env)
 	}
 	for _, bad := range []string{"0", "-5", "1000", "\"big\""} {
-		if _, problems := Check([]byte("model:\n  context_length: " + bad + "\n")); len(problems) == 0 {
+		if _, problems := Check([]byte("inference:\n  m:\n    base_url: http://x/v1\n    model: m\n    context_length: " + bad + "\n")); len(problems) == 0 {
 			t.Errorf("context_length %s was taken", bad)
 		}
 	}

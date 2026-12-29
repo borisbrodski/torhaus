@@ -28,6 +28,13 @@ export default function Reviews({ close }) {
     return () => clearInterval(id);
   }, []);
 
+  // With a review server, a push is read and decided there.
+  const show = (id) => {
+    const p = (data?.pushes ?? []).find((x) => x.id === id);
+    if (data?.server && p?.review_url) window.open("/admin/api/reviews/open?at=" + encodeURIComponent(p.review_url), "_blank", "noopener");
+    else setOpen(id);
+  };
+
   const waiting = (data?.pushes ?? []).filter((p) => p.status === "held" || p.status === "reviewing");
   const others = (data?.pushes ?? []).filter((p) => !(p.status === "held" || p.status === "reviewing"));
 
@@ -40,7 +47,7 @@ export default function Reviews({ close }) {
         <button onClick={close}>{t("Close")}</button>
       </div>
       {open ? (
-        <PushView id={open} close={() => { setOpen(null); load(); }} />
+        <PushView id={open} free={data?.open} close={() => { setOpen(null); load(); }} />
       ) : (
         <div className="reviews-body">
           {!data ? (
@@ -49,18 +56,25 @@ export default function Reviews({ close }) {
             <>
               <section>
                 <h3>{t("Pushes")}</h3>
+                {data.server && (
+                  <p>
+                    <a className="act-open review-server" href="/admin/api/reviews/open" target="_blank" rel="noopener">
+                      {t("Open the review server")}
+                    </a>
+                  </p>
+                )}
                 {!data.git ? (
                   <p className="muted">{t("This installation has no git gateway.")}</p>
                 ) : waiting.length === 0 ? (
                   <p className="muted">{t("No push waits for a decision.")}</p>
                 ) : (
-                  <PushTable pushes={waiting} onOpen={setOpen} />
+                  <PushTable pushes={waiting} onOpen={show} />
                 )}
                 {data.git_error && <p className="settings-note err">{t(data.git_error)}</p>}
                 {others.length > 0 && (
                   <>
                     <h4>{t("Earlier pushes")}</h4>
-                    <PushTable pushes={others.slice(0, 30)} onOpen={setOpen} />
+                    <PushTable pushes={others.slice(0, 30)} onOpen={show} />
                   </>
                 )}
               </section>
@@ -106,6 +120,7 @@ export default function Reviews({ close }) {
           title={t("Package {name}@{version}", { name: pkg.name, version: pkg.version })}
           note={t("It is {n} days old. Allowed, the mirror hands it out at once; refused, it is never held again.", { n: pkg.age_days })}
           withComment={false}
+          open={data?.open}
           send={(allow, comment, user, password) =>
             post(API + "/package", { ecosystem: pkg.ecosystem, name: pkg.name, version: pkg.version, allow, user, password })
           }
@@ -162,7 +177,7 @@ function PushTable({ pushes, onOpen }) {
   );
 }
 
-function PushView({ id, close }) {
+function PushView({ id, free, close }) {
   const [d, setD] = useState(null);
   const [error, setError] = useState(null);
   const [deciding, setDeciding] = useState(null); // true = allow, false = refuse
@@ -248,6 +263,7 @@ function PushView({ id, close }) {
           note={deciding ? t("It goes upstream at once, with a token of the keystore.") : t("It does not go out. The agent is told, with your comment.")}
           withComment
           allow={deciding}
+          open={free}
           send={(allow, comment, user, password) => post(API + "/decide", { id: p.id, allow, comment, user, password })}
           done={() => { setDeciding(null); load(); }}
           cancel={() => setDeciding(null)}
@@ -266,7 +282,7 @@ function post(url, body) {
 }
 
 // Decide asks for the comment and the login, and sends the verdict.
-function Decide({ title, note, withComment, allow, send, done, cancel }) {
+function Decide({ title, note, withComment, allow, open, send, done, cancel }) {
   const [user, setUser] = useState(() => {
     try {
       return localStorage.getItem(WHO) || "";
@@ -302,24 +318,24 @@ function Decide({ title, note, withComment, allow, send, done, cancel }) {
             <textarea rows={5} value={comment} onChange={(e) => setComment(e.target.value)} placeholder={t("What should it change? It reads this in its room.")} />
           </label>
         )}
-        <label>
+        {!open && <><label>
           {t("Your Matrix name")}
           <input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="username" autoFocus={!user} />
         </label>
         <label>
           {t("Your password")}
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus={!!user} />
-        </label>
+        </label></>}
         {error && <p className="err">{t(error)}</p>}
         <div className="confirm-row">
           <button type="button" onClick={cancel || done}>{t("cancel")}</button>
           {allow === undefined ? (
             <>
-              <button type="button" className="act-stop" disabled={busy || !user || !password} onClick={() => go(false)}>{t("Refuse")}</button>
-              <button type="button" className="act-start" disabled={busy || !user || !password} onClick={() => go(true)}>{t("Allow")}</button>
+              <button type="button" className="act-stop" disabled={busy || (!open && (!user || !password))} onClick={() => go(false)}>{t("Refuse")}</button>
+              <button type="button" className="act-start" disabled={busy || (!open && (!user || !password))} onClick={() => go(true)}>{t("Allow")}</button>
             </>
           ) : (
-            <button type="submit" className={allow ? "act-start" : "act-stop"} disabled={busy || !user || !password}>
+            <button type="submit" className={allow ? "act-start" : "act-stop"} disabled={busy || (!open && (!user || !password))}>
               {busy ? "…" : allow ? t("Allow") : t("Refuse")}
             </button>
           )}

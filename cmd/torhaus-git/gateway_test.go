@@ -663,3 +663,32 @@ func TestAWaitingPushIsOfferedWhileTheUpstreamStands(t *testing.T) {
 		t.Fatalf("head %s, waiting tip %s", head, all[0].Tip)
 	}
 }
+
+// Push #63 of 2026-12-29: the decision and the background worker sent it at
+// the same time. It was upstream, and the agent was told that it was not.
+func TestAnApprovedPushIsSentOnce(t *testing.T) {
+	for i := 0; i < 5; i++ {
+		w := newWorld(t, findingsRules(), nil)
+		w.commit("vault/findings/one.md", "x\n", "Finding: one")
+		if out, err := w.push("candidate"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		w.g.step()
+		all, _ := w.g.pushes.list()
+		id := all[0].ID
+		if _, err := w.g.pushes.update(id, func(p *push) error { p.Status = "approved"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan bool)
+		for n := 0; n < 4; n++ {
+			go func() { w.g.send(id); done <- true }()
+		}
+		for n := 0; n < 4; n++ {
+			<-done
+		}
+		p, _ := w.g.pushes.get(id)
+		if p.Status != "pushed" || len(w.told) != 1 {
+			t.Fatalf("status %s (%s), told %d times: %q", p.Status, p.Error, len(w.told), w.told)
+		}
+	}
+}

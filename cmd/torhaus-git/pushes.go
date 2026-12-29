@@ -28,6 +28,8 @@ type push struct {
 	ReviewMS  int64     `json:"review_ms,omitempty"`
 	DecidedBy string    `json:"decided_by,omitempty"`
 	Error     string    `json:"error,omitempty"`
+	ReviewNo  int       `json:"review_no,omitempty"`  // its pull request on the review server
+	ReviewURL string    `json:"review_url,omitempty"` // and where that is, below the server's own address
 	Created   time.Time `json:"created"`
 	Updated   time.Time `json:"updated"`
 }

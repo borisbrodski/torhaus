@@ -293,18 +293,22 @@ export function settings(note) {
     body.append(view, row);
     row.append(edit);
     const extra = h("div");
-    extra.append(h("h3", "", t("INSTRUCTIONS FOR THE AGENTS")), h("p", "note", t("Added to the prompt of both agents, after the constitution. May be empty.")));
-    if (d.prompt) extra.append(h("pre", "", d.prompt));
+    extra.append(h("h3", "", t("INSTRUCTIONS FOR THE AGENTS")), h("p", "note", t("Added to the prompt of each agent, after the constitution. May be empty.")));
+    const agents = [["prompt", t("THE AGENT")], ["prompt_research", t("THE RESEARCH AGENT")]];
+    for (const [k, name] of agents) extra.append(h("h4", "", name), d[k] ? h("pre", "", d[k]) : h("p", "note", t("nothing yet")));
     body.append(extra);
     edit.onclick = () => {
       const ta = h("textarea", "long");
       ta.value = d.constitution;
       ta.spellcheck = false;
-      const tb = h("textarea");
-      tb.value = d.prompt;
+      const fields = {};
+      for (const [k] of agents) {
+        fields[k] = h("textarea");
+        fields[k].value = d[k] ?? "";
+      }
       view.replaceWith(ta);
-      extra.querySelector("pre")?.remove();
-      extra.append(tb);
+      extra.replaceChildren(h("h3", "", t("INSTRUCTIONS FOR THE AGENTS")));
+      for (const [k, name] of agents) extra.append(h("h4", "", name), fields[k]);
       const err = h("p", "err");
       const save = h("button", "act start", t("SAVE"));
       const cancel = h("button", "act", t("CANCEL"));
@@ -312,7 +316,7 @@ export function settings(note) {
       save.onclick = async () => {
         save.disabled = true;
         try {
-          await api("settings", { constitution: ta.value, prompt: tb.value, was: d.constitution });
+          await api("settings", { constitution: ta.value, prompt: fields.prompt.value, prompt_research: fields.prompt_research.value, was: d.constitution });
           settings(t("Saved. It counts from the next message and the next task. A copy of the old text is kept."));
         } catch (e) {
           err.textContent = t(e.message);

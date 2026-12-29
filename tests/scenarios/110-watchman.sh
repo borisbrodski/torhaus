@@ -119,7 +119,7 @@ assert_contains "and the watchman's record names the human" "$out" "@boris:"
 out="$(as_user "$ADMIN https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot")"
 assert_contains "the picture has the trusted model in it"        "$out" '"id": "trusted-model"'
 assert_contains "and the watchman"                               "$out" '"id": "watchman"'
-assert_contains "the demo scripts are drawn as scripts"          "$out" '"kind": "script"'
+assert_missing  "no demo script is drawn as a part"           "$out" '"kind": "script"'
 assert_contains "an agent carries the name it is stopped by"     "$out" '"agent": "research"'
 assert_missing  "and never the password"                 "$out" "$PW"
 

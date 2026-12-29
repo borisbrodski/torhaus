@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"torhaus/internal/eventlog"
 )
 
 // The inside views show content: what the agents said, what they read, what
@@ -36,6 +38,8 @@ type inside struct {
 	modelURL  string
 	ask       func(system, user string, max int) (string, error) // the trusted model; nil when there is none
 	hold      string                                             // the firewall's control socket: what waits, and deciding it
+
+	log *eventlog.Log // everything every part said; nil when there is none
 
 	mu       sync.Mutex
 	sessions map[string]session
@@ -104,6 +108,7 @@ func (in *inside) routes(mux *http.ServeMux, prefix string) {
 	mux.HandleFunc(prefix+"/api/agent", guard(in.agent))
 	mux.HandleFunc(prefix+"/api/settings", guard(in.settings))
 	mux.HandleFunc(prefix+"/api/held", guard(in.held))
+	mux.HandleFunc(prefix+"/api/log", guard(in.events))
 	mux.HandleFunc(prefix+"/api/decide", guard(in.decide))
 }
 
@@ -702,14 +707,14 @@ func checkConstitution(text string) error {
 }
 
 func (in *inside) settings(w http.ResponseWriter, r *http.Request, who string) {
-	cf, pf := filepath.Join(in.conf, "constitution.md"), filepath.Join(in.conf, "agent-prompt.md")
+	cf, pf, rf := filepath.Join(in.conf, "constitution.md"), filepath.Join(in.conf, "agent-prompt.md"), filepath.Join(in.conf, "agent-prompt-research.md")
 	read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
 	if r.Method == http.MethodGet {
 		changed := ""
 		if st, err := os.Stat(cf); err == nil {
 			changed = st.ModTime().Format(time.RFC3339)
 		}
-		writeJSON(w, map[string]any{"constitution": read(cf), "prompt": read(pf), "changed": changed,
+		writeJSON(w, map[string]any{"constitution": read(cf), "prompt": read(pf), "prompt_research": read(rf), "changed": changed,
 			"statements": len(statementLine.FindAllString(read(cf), -1))})
 		return
 	}
@@ -720,7 +725,8 @@ func (in *inside) settings(w http.ResponseWriter, r *http.Request, who string) {
 	var req struct {
 		Constitution *string `json:"constitution"`
 		Prompt       *string `json:"prompt"`
-		Was          string  `json:"was"` // the text the human started from
+		Research     *string `json:"prompt_research"` // nil: leave it
+		Was          string  `json:"was"`             // the text the human started from
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 128<<10)).Decode(&req) != nil || req.Constitution == nil || req.Prompt == nil {
 		refuse(w, http.StatusBadRequest, "the request is not complete")
@@ -730,7 +736,7 @@ func (in *inside) settings(w http.ResponseWriter, r *http.Request, who string) {
 		refuse(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(*req.Prompt) > 8000 {
+	if len(*req.Prompt) > 8000 || (req.Research != nil && len(*req.Research) > 8000) {
 		refuse(w, http.StatusBadRequest, "the instructions are longer than 8000 characters")
 		return
 	}
@@ -755,7 +761,14 @@ func (in *inside) settings(w http.ResponseWriter, r *http.Request, who string) {
 		}
 		return os.Rename(path+".new", path)
 	}
-	if err := errors.Join(save(pf, *req.Prompt), save(cf, *req.Constitution)); err != nil {
+	texts := map[string]string{"constitution": *req.Constitution, "agents.worker.prompt": *req.Prompt}
+	errs := []error{save(pf, *req.Prompt), save(cf, *req.Constitution)}
+	if req.Research != nil {
+		texts["agents.research.prompt"] = *req.Research
+		errs = append(errs, save(rf, *req.Research))
+	}
+	if err := errors.Join(append(errs, setTexts(in.conf, texts))...); err != nil {
+		logEvent("constitution_not_saved", "error", err.Error())
 		refuse(w, http.StatusInternalServerError, "could not be written")
 		return
 	}

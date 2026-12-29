@@ -43,6 +43,7 @@ type pushRules struct {
 type reviewConfig struct {
 	TrustedModel bool `json:"trusted_model"` // the trusted model reads every push; its address comes from the installer
 	MaxChars     int  `json:"max_chars"`     // longest diff the model is shown; 0 = 60000
+	Server       bool `json:"server"`        // a review server is installed; the installer reads this
 }
 
 func loadConfig(path string) (*config, error) {

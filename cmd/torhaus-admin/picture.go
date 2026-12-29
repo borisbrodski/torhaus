@@ -19,6 +19,15 @@ func toolParts(units map[string]string, harness bool) ([]node, []link) {
 		}
 		links = append(links, link{ID: "git-repositories", From: "git", To: "repositories", Kind: "plain", Label: "https, with the token from the password store"})
 	}
+	if has("torhaus-review.service") {
+		nodes = append(nodes, node{ID: "review", Unit: "torhaus-review.service", Kind: "page", Zone: "hold", Label: "Review server",
+			State: unitState(units, "torhaus-review.service"), Open: "/admin/api/reviews/open",
+			Detail: "Forgejo: here a human reads what an agent wants to push, and decides"})
+		links = append(links, link{ID: "edge-review", From: "edge", To: "review", Kind: "internal", Label: "its page, for the human"})
+		if has("torhaus-git.service") {
+			links = append(links, link{ID: "git-review", From: "git", To: "review", Kind: "internal", Label: "shows held pushes, asks for the decision"})
+		}
+	}
 	if has("torhaus-packages.service") {
 		nodes = append(nodes,
 			node{ID: "packages", Unit: "torhaus-packages.service", Kind: "door", Zone: "way-out", Label: "Package mirror",

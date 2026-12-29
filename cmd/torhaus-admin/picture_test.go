@@ -14,9 +14,9 @@ func ids(nodes []node, links []link) map[string]bool {
 }
 
 func TestThePictureShowsTheAgentsToolsThatRun(t *testing.T) {
-	units := map[string]string{"torhaus-git.service": "active", "torhaus-packages.service": "active", "torhaus-keystore.service": "active"}
+	units := map[string]string{"torhaus-git.service": "active", "torhaus-packages.service": "active", "torhaus-keystore.service": "active", "torhaus-review.service": "active"}
 	got := ids(toolParts(units, true))
-	for _, id := range []string{"git", "repositories", "packages", "registries", "keystore", "harness-git", "git-repositories", "harness-packages", "packages-registries", "git-keystore", "edge-keystore"} {
+	for _, id := range []string{"git", "repositories", "packages", "registries", "keystore", "harness-git", "git-repositories", "harness-packages", "packages-registries", "git-keystore", "edge-keystore", "review", "edge-review", "git-review"} {
 		if !got[id] {
 			t.Errorf("%s is missing", id)
 		}
