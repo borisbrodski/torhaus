@@ -64,7 +64,7 @@ func (h *harness) writeToolConfig() error {
 				"registry=" + base + "/npm/\naudit=false\nfund=false\nupdate-notifier=false\n",
 			".gradle/init.d/torhaus-mirror.gradle": gradleInit(base),
 			".m2/settings.xml": `<settings><!-- Written by Torhaus: the package mirror is the only repository. -->
-  <mirrors><mirror><id>torhaus</id><mirrorOf>*</mirrorOf><url>` + base + `/maven/</url></mirror></mirrors>
+  <mirrors><mirror><id>torhaus</id><mirrorOf>external:*</mirrorOf><url>` + base + `/maven/</url></mirror></mirrors>
 </settings>
 `,
 			".gradle/gradle.properties": "# Written by Torhaus.\norg.gradle.daemon.idletimeout=900000\n",
@@ -120,13 +120,15 @@ func writeFile(path, text string, mode os.FileMode) error {
 }
 
 // gradleInit points every repository of a build, its plugins included, at the
-// mirror. Gradle refuses plain HTTP unless told; the mirror is on loopback.
+// mirror, except folders. Gradle refuses plain HTTP unless told; the mirror is on loopback.
 func gradleInit(base string) string {
 	return `// Written by Torhaus: the package mirror is the only repository.
 def torhausMirror = '` + base + `/maven/'
 def redirect = { repos ->
     repos.configureEach { repo ->
         if (repo instanceof MavenArtifactRepository) {
+            // A folder (a staging repository in the workspace) needs no network.
+            if (repo.url?.scheme == 'file') return
             repo.url = torhausMirror
             repo.allowInsecureProtocol = true
         } else if (repo instanceof IvyArtifactRepository) {

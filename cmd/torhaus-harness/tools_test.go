@@ -50,9 +50,15 @@ func TestMirrorPointsNpmGradleAndMavenAtIt(t *testing.T) {
 			t.Errorf("init script lacks %q", want)
 		}
 	}
+	// Regression, 2026-12-29 on t1: a sample's own staging repository, a
+	// folder in the workspace, was turned into the mirror, and the plugin
+	// built there could not be found. A folder needs no network.
+	if !strings.Contains(string(gradle), "scheme == 'file'") {
+		t.Errorf("init script redirects folders too:\n%s", gradle)
+	}
 	m2, _ := os.ReadFile(filepath.Join(h.home, ".m2", "settings.xml"))
-	if !strings.Contains(string(m2), "<mirrorOf>*</mirrorOf>") {
-		t.Errorf("settings.xml:\n%s", m2)
+	if !strings.Contains(string(m2), "<mirrorOf>external:*</mirrorOf>") {
+		t.Errorf("settings.xml mirrors folders too:\n%s", m2)
 	}
 	seed := filepath.Join(h.home, "bin", "torhaus-gradle-seed")
 	if fi, err := os.Stat(seed); err != nil || fi.Mode()&0o100 == 0 {
