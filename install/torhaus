@@ -2049,15 +2049,18 @@ keystore_routes() {
   sysd restart torhaus-edge.service
 }
 
-# The human's login to the page. It may store, list and delete secrets, and not
-# read a value: the page shares its address with a chat client that shows what
-# agents write, so a stolen session must not be able to take a secret away.
+# The human's login to the page. It may store, list and delete secrets. It reads
+# a value back only where the admin pages are open (a test installation): the page
+# shares its address with a chat client that shows what agents write, so elsewhere
+# a stolen session must not be able to take a secret away.
 keystore_human() {
-  local pw="$KS_DIR/ui-password"
+  local pw="$KS_DIR/ui-password" read=""
+  [ "$(conf_get TORHAUS_ADMIN_ACTIONS)" = open ] && read='"read", '
   export BAO_TOKEN; BAO_TOKEN="$(bao_root)"
   bao auth list -format=json | grep -q '"userpass/"' || bao auth enable userpass >/dev/null
   printf '%s\n' '# Written by torhaus: what the human may do on the page.' \
-    'path "secret/data/*" { capabilities = ["create", "update", "patch", "delete"] }' \
+    "path \"secret/data/*\" { capabilities = [$read\"create\", \"update\", \"patch\", \"delete\"] }" \
+    'path "secret/config" { capabilities = ["read"] }' \
     'path "secret/metadata" { capabilities = ["list"] }' \
     'path "secret/metadata/*" { capabilities = ["list", "read", "delete"] }' \
     | bao policy write torhaus-human - >/dev/null
@@ -2305,6 +2308,7 @@ cmd_admin() { # torhaus admin actions open|login
   [ "$want" = open ] && sed -i '/^ExecStart=/s/$/ -open-actions/' "$unit"
   sysd daemon-reload
   sysd restart torhaus-admin.service
+  [ -S "$KS_DIR/run/bao.sock" ] && keystore_human
   if [ "$want" = open ]; then
     warn "stop and start in the admin view now need no login: anyone who reaches the page can use them"
   else

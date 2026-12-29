@@ -3,7 +3,7 @@
 #
 # Asked for 2026-12-29: a human stores a token in a browser, without a shell.
 # The page shares its address with a chat client that shows what agents write,
-# so its login may store a secret and never read one back.
+# so its login may store a secret, and reads one back only where the admin pages are open.
 . "$(dirname "$0")/../lib.sh"
 
 CA="/home/$TEST_USER/.local/share/torhaus/ca"
@@ -31,6 +31,10 @@ H="-H \"X-Vault-Token: \$(cat ~/.ks-test)\""
 assert_contains "it stores"        "$(as_user "$C $H -o /dev/null -w 'http=%{http_code}' $DOOR/v1/secret/data/test/one -d '{\"data\":{\"token\":\"x\"}}'")" "http=200"
 assert_contains "it lists names"   "$(as_user "$C $H '$DOOR/v1/secret/metadata/test?list=true'")" "one"
 assert_contains "it reads no value" "$(as_user "$C $H -w 'http=%{http_code}' $DOOR/v1/secret/data/test/one")" "http=403"
+torhaus admin actions open >/dev/null
+assert_contains "where the admin pages are open, it reads" "$(as_user "$C $H -w 'http=%{http_code}' $DOOR/v1/secret/data/test/one")" "http=200"
+torhaus admin actions login >/dev/null
+assert_contains "and not any more when they ask for a login" "$(as_user "$C $H -w 'http=%{http_code}' $DOOR/v1/secret/data/test/one")" "http=403"
 assert_contains "it changes no policy" "$(as_user "$C $H -o /dev/null -w 'http=%{http_code}' $DOOR/v1/sys/policies/acl/torhaus-human -X DELETE")" "http=403"
 
 head1 "a second install keeps the login, and switching it off closes the page"
