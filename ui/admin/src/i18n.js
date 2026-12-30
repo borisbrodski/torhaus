@@ -319,7 +319,7 @@ export const DE = {
   "Nothing that is applied changed.": "Nichts geändert, was übernommen wird.",
   // reviews: held pushes and packages
   "REVIEWS": "PRÜFUNGEN", "Reviews": "Prüfungen", "pushes and packages that wait for a human": "Pushes und Pakete, die auf einen Menschen warten",
-  "Close": "Schließen", "Pushes": "Pushes", "Packages": "Pakete", "Earlier pushes": "Frühere Pushes",
+  "Close": "Schließen", "Reviews of pushes": "Prüfungen von Pushes", "Packages": "Pakete", "Earlier reviews": "Frühere Prüfungen",
   "This installation has no git gateway.": "Diese Installation hat keine Git-Schleuse.",
   "This installation has no package mirror.": "Diese Installation hat keinen Paketspiegel.",
   "No push waits for a decision.": "Kein Push wartet auf eine Entscheidung.", "No package is held.": "Kein Paket wird zurückgehalten.",
@@ -330,7 +330,7 @@ export const DE = {
   "Repository": "Repository", "Branch": "Branch", "Commits": "Commits", "Model": "Modell", "State": "Zustand", "Open": "Öffnen",
   "reading…": "liest…", "no concerns": "keine Bedenken", "1 concern": "1 Bedenken", "{n} concerns": "{n} Bedenken",
   "held": "zurückgehalten", "reviewing": "wird gelesen", "approved": "freigegeben", "pushed": "hochgeladen", "refused": "abgelehnt",
-  "superseded": "überholt", "outdated": "veraltet", "failed": "gescheitert",
+  "superseded": "überholt", "withdrawn": "zurückgenommen", "outdated": "veraltet", "failed": "gescheitert",
   "high": "hoch", "medium": "mittel", "low": "niedrig",
   "All reviews": "Alle Prüfungen", "Push #{id}": "Push #{id}", "by {who}": "von {who}", "Allow…": "Erlauben…", "Refuse…": "Ablehnen…",
   "{n} files": "{n} Dateien", "Comments": "Kommentare", "trusted model": "vertrautes Modell",

@@ -198,9 +198,12 @@
       new MutationObserver(rename).observe(form, { childList: true, subtree: true, characterData: true });
     }
     const meta = document.querySelector(".issue-title-meta");
-    const push = /^\s*Push (\d+) /.exec(document.querySelector("#issue-title-display h1, .issue-title h1")?.textContent ?? "")?.[1];
-    if (!meta || !push) return;
-    meta.append(summariser(new URLSearchParams({ id: push }), "Summarise this push", (box) => meta.after(box)));
+    if (!meta) return;
+    // The newest version of this review; the list has the newest first.
+    const all = await fetch("/admin/api/reviews", { cache: "no-store" }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+    const push = (all.pushes ?? []).find((p) => p.remote === repo && String(p.review_no) === arg);
+    if (!push) return;
+    meta.append(summariser(new URLSearchParams({ id: push.id }), "Summarise these commits", (box) => meta.after(box)));
   };
 
   if (kind === "graph") graph();

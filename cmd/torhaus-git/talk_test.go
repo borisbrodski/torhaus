@@ -62,6 +62,8 @@ func newRoom(t *testing.T) (*reviewRoom, *homeserver) {
 			var m map[string]string
 			json.Unmarshal(b, &m)
 			hs.sent = append(hs.sent, m)
+			fmt.Fprintf(w, `{"event_id":"$%d"}`, len(hs.sent))
+			return
 		}
 		fmt.Fprint(w, "{}")
 	})}
@@ -109,7 +111,7 @@ func TestTheConversationOnTheRealServer(t *testing.T) {
 	if len(hs.made) != 1 || hs.joins != 1 {
 		t.Fatalf("rooms %d, joins %d", len(hs.made), hs.joins)
 	}
-	if m := hs.sent[0]; m["msgtype"] != "m.text" || !strings.Contains(m["body"], "Push #1 waits for your review") || !strings.Contains(m["body"], "https://house:1/admin/api/reviews/open?at=/torhaus/proj/pulls/1") ||
+	if m := hs.sent[0]; m["msgtype"] != "m.text" || !strings.Contains(m["body"], "Review #1 waits for you: 1 commit") || !strings.Contains(m["body"], "https://house:1/admin/api/reviews/open?at=/torhaus/proj/pulls/1") ||
 		!strings.Contains(m["formatted_body"], "Finding: &lt;one&gt;") {
 		t.Errorf("news: %v", m)
 	}
@@ -161,7 +163,7 @@ func TestTheConversationOnTheRealServer(t *testing.T) {
 		t.Errorf("the reply: %+v %+v", last, words)
 	}
 	w.g.step()
-	if !strings.Contains(hs.last(), "The agent wrote in push #1") || !strings.Contains(hs.last(), "A leftover.") {
+	if !strings.Contains(hs.last(), "The agent wrote in review #1") || !strings.Contains(hs.last(), "A leftover.") {
 		t.Errorf("the humans were told: %s", hs.last())
 	}
 	if len(w.told) != 1 {
@@ -257,7 +259,7 @@ func TestTheReviewRoomIsReadOnlyAndComesBack(t *testing.T) {
 	// A room that comes later begins with what waits already.
 	g.pushes.put(&push{ID: 7, Remote: "proj", Branch: "candidate", Status: "held", ReviewNo: 2})
 	g.sendNews()
-	if !strings.Contains(hs.last(), "Push #7 waits for your review") {
+	if !strings.Contains(hs.last(), "Review #2 waits for you") {
 		t.Fatalf("the new room says %q", hs.last())
 	}
 	g.pushes.put(&push{ID: 7, Remote: "proj", Branch: "candidate", Status: "pushed", ReviewNo: 2})

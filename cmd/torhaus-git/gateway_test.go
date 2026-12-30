@@ -219,19 +219,6 @@ func TestOtherBranchesAndTagsAreRefused(t *testing.T) {
 	}
 }
 
-func TestForcePushIsRefused(t *testing.T) {
-	w := newWorld(t, findingsRules(), nil)
-	w.commit("vault/findings/a.md", "a\n", "a")
-	if out, err := w.push("candidate"); err != nil {
-		t.Fatal(out)
-	}
-	run(t, w.clone, "git", "commit", "--quiet", "--amend", "-m", "a, reworded")
-	out, err := w.push("--force", "candidate")
-	if err == nil || !strings.Contains(out, "rewrites history") {
-		t.Errorf("force push: %v\n%s", err, out)
-	}
-}
-
 func TestSecretIsRefusedWithoutRepeatingIt(t *testing.T) {
 	w := newWorld(t, findingsRules(), nil)
 	tok := "ghp_" + strings.Repeat("A1b2C3d4", 5)

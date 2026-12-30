@@ -468,8 +468,13 @@
                     "description": "Files every commit may touch; patterns with * and **, a pattern ending in / means everything below. Empty: any path."
                   },
                   "force": {
-                    "description": "Allow pushes that rewrite history.",
+                    "description": "Allow pushes that rewrite history, also history that is upstream already.",
                     "type": "boolean"
+                  },
+                  "replace_waiting": {
+                    "description": "The agent may replace commits that wait for review: combine, reword or drop them, or take them all back. Nothing that is upstream can be changed this way, and the review says what became of the commits and whether the files are the same.",
+                    "type": "boolean",
+                    "default": true
                   },
                   "delete": {
                     "description": "Allow deleting a branch.",

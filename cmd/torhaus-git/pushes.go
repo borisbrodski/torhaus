@@ -22,7 +22,7 @@ type push struct {
 	Base      string    `json:"base"` // the upstream tip the push builds on; zero for a new branch
 	Tip       string    `json:"tip"`
 	Commits   []commit  `json:"commits"`
-	Status    string    `json:"status"` // reviewing | held | approved | pushed | refused | superseded | outdated | failed
+	Status    string    `json:"status"` // reviewing | held | approved | pushed | refused | superseded | withdrawn | outdated | failed
 	Hold      string    `json:"hold"`
 	Comments  []comment `json:"comments"`
 	ReviewMS  int64     `json:"review_ms,omitempty"`
@@ -32,6 +32,11 @@ type push struct {
 	ReviewURL string    `json:"review_url,omitempty"` // and where that is, below the server's own address
 	Moved     int       `json:"moved,omitempty"`      // the push whose commits the gateway put on a newer upstream
 	Stuck     string    `json:"stuck,omitempty"`      // the upstream commit it conflicts with
+	Version   int       `json:"version,omitempty"`    // of its review: each push of the agent makes one
+	Added     int       `json:"added,omitempty"`      // commits the version before did not have; the first ones of Commits
+	Replaced  int       `json:"replaced,omitempty"`   // the version before had this many commits, and some of them are gone
+	Changed   *int      `json:"changed,omitempty"`    // with Replaced: files that differ from the version before; nil when it stood on another upstream
+	Closed    bool      `json:"closed,omitempty"`     // withdrawn, and the review server knows it
 	Created   time.Time `json:"created"`
 	Updated   time.Time `json:"updated"`
 }
@@ -122,6 +127,13 @@ func (s *store) add(p *push) error {
 		return err
 	}
 	next := 1
+	p.Version = 1
+	for _, o := range all { // the newest first
+		if o.Remote == p.Remote && o.Branch == p.Branch {
+			p.Version = o.next(p)
+			break
+		}
+	}
 	for _, o := range all {
 		if o.ID >= next {
 			next = o.ID + 1
@@ -137,6 +149,43 @@ func (s *store) add(p *push) error {
 	p.ID = next
 	p.Created = time.Now().UTC()
 	return s.put(p)
+}
+
+// next is the version of the push that comes after p on the same branch.
+func (p *push) next(q *push) int {
+	switch {
+	case p.Status == "pushed" || p.Status == "withdrawn":
+		return 1 // a new review
+	case q.Moved > 0:
+		return max(p.Version, 1) // the gateway moved it; the agent did nothing
+	}
+	return max(p.Version, 1) + 1
+}
+
+// number gives pushes from before there were versions their numbers.
+func (s *store) number() {
+	unlock, err := s.lock()
+	if err != nil {
+		return
+	}
+	defer unlock()
+	all, _ := s.list()
+	last := map[string]*push{}
+	for i := len(all) - 1; i >= 0; i-- {
+		p := all[i]
+		key := p.Remote + " " + p.Branch
+		if p.Version == 0 {
+			p.Version = 1
+			if o := last[key]; o != nil {
+				p.Version = o.next(p)
+			}
+			b, _ := json.MarshalIndent(p, "", "  ")
+			if os.WriteFile(s.path(p.ID)+".tmp", b, 0o600) == nil {
+				_ = os.Rename(s.path(p.ID)+".tmp", s.path(p.ID)) // not put: when it was last touched stays true
+			}
+		}
+		last[key] = p
+	}
 }
 
 // openOn returns the open push of a branch, if there is one.

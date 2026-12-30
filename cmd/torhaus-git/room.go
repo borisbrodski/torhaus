@@ -85,8 +85,12 @@ func (m *matrix) call(method, path string, in, out any) error {
 	return nil
 }
 
-func (m *matrix) send(room string, content map[string]any) error {
-	return m.call("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(room)+"/send/m.room.message/g"+strconv.FormatInt(time.Now().UnixNano(), 36), content, nil)
+func (m *matrix) send(room string, content map[string]any) (id string, err error) {
+	var out struct {
+		ID string `json:"event_id"`
+	}
+	err = m.call("PUT", "/_matrix/client/v3/rooms/"+url.PathEscape(room)+"/send/m.room.message/g"+strconv.FormatInt(time.Now().UnixNano(), 36), content, &out)
+	return out.ID, err
 }
 
 // ---- the humans' room about reviews -------------------------------------------
@@ -98,6 +102,7 @@ type news struct {
 	Remote string // with No: the review it is about
 	No     int
 	Quiet  bool // shown, but nobody's phone rings
+	Update bool // written into the last message, if that is about the same review
 }
 
 // reviewRoom is a room only the humans are in, and only this account writes
@@ -109,8 +114,26 @@ type reviewRoom struct {
 	base string // the installation's address for a browser
 	id   string
 	line []news // what is not sent yet
+	last said   // the last message there
 
 	failed time.Time
+}
+
+// said is a message in the room, and the review it is about.
+type said struct {
+	Event  string `json:"event_id"`
+	Remote string `json:"remote"`
+	No     int    `json:"no"`
+}
+
+type roomFile struct {
+	Room string `json:"room_id"`
+	Last said   `json:"last"`
+}
+
+func (r *reviewRoom) keep() error {
+	b, _ := json.Marshal(roomFile{r.id, r.last})
+	return os.WriteFile(r.file, b, 0o600)
 }
 
 // ensure finds the room, or makes it; made says that it is new.
@@ -118,11 +141,9 @@ func (r *reviewRoom) ensure() (made bool, err error) {
 	if r.id != "" {
 		return false, nil
 	}
-	var kept struct {
-		Room string `json:"room_id"`
-	}
+	var kept roomFile
 	if b, err := os.ReadFile(r.file); err == nil && json.Unmarshal(b, &kept) == nil && kept.Room != "" {
-		r.id = kept.Room
+		r.id, r.last = kept.Room, kept.Last
 		return false, nil
 	}
 	s, err := r.m.account()
@@ -147,11 +168,11 @@ func (r *reviewRoom) ensure() (made bool, err error) {
 		// In the room at once. If that fails, the invitation is waiting.
 		_ = r.m.call("POST", "/_synapse/admin/v1/join/"+url.PathEscape(room.Room), map[string]string{"user_id": u}, nil)
 	}
-	b, _ := json.Marshal(map[string]string{"room_id": room.Room})
-	if err := os.WriteFile(r.file, b, 0o600); err != nil {
+	r.id, r.last = room.Room, said{}
+	if err := r.keep(); err != nil {
+		r.id = ""
 		return false, err
 	}
-	r.id = room.Room
 	logJSON("review_room_made", "room", room.Room)
 	return true, nil
 }
@@ -222,7 +243,7 @@ func (g *gateway) sendNews() {
 		all, _ := g.pushes.list()
 		for i := len(all) - 1; i >= 0; i-- {
 			if p := all[i]; p.Status == "held" && p.ReviewNo > 0 {
-				g.tellHumans(shown(p, p.ReviewNo, false))
+				g.tellHumans(shown(p, p.ReviewNo, false, true))
 			}
 		}
 	}
@@ -234,7 +255,14 @@ func (g *gateway) sendNews() {
 		}
 		n := r.line[0]
 		g.newsMu.Unlock()
-		if err := r.m.send(r.id, r.content(n, g.forge.owner)); err != nil {
+		content := r.content(n, g.forge.owner)
+		edit := n.Update && n.No > 0 && r.last.Event != "" && r.last.No == n.No && r.last.Remote == n.Remote
+		if edit {
+			content = map[string]any{"msgtype": content["msgtype"], "body": "* " + content["body"].(string), "m.new_content": content,
+				"m.relates_to": map[string]any{"rel_type": "m.replace", "event_id": r.last.Event}}
+		}
+		id, err := r.m.send(r.id, content)
+		if err != nil {
 			var me *matrixError
 			if errors.As(err, &me) && (me.code == 403 || me.code == 404) && r.id != "" {
 				_ = os.Remove(r.file) // the homeserver was set up again: this room is gone
@@ -242,6 +270,12 @@ func (g *gateway) sendNews() {
 			}
 			r.fails(err)
 			return
+		}
+		if !edit {
+			r.last = said{id, n.Remote, n.No}
+			if err := r.keep(); err != nil {
+				logJSON("review_room_not_kept", "error", err.Error())
+			}
 		}
 		g.newsMu.Lock()
 		r.line = r.line[1:]

@@ -237,9 +237,9 @@ func (f *forge) show(dir string, p *push) (no int, again bool, at string, err er
 	if err := f.push(dir, p.Remote, "+"+p.Tip+":refs/heads/"+head); err != nil {
 		return 0, false, "", err
 	}
-	title := fmt.Sprintf("Push %d for %s: %s", p.ID, p.Branch, count(len(p.Commits), "commit"))
+	title := p.Branch + ": " + count(len(p.Commits), "commit")
 	if len(p.Commits) == 1 {
-		title = fmt.Sprintf("Push %d for %s: %s", p.ID, p.Branch, p.Commits[0].Subject)
+		title = p.Branch + ": " + p.Commits[0].Subject
 	}
 	body := f.describe(p)
 	var open []pull
@@ -306,6 +306,9 @@ func (f *forge) describe(p *push) string {
 		if c.By == "model" {
 			model = append(model, c)
 		}
+	}
+	if p.Version > 1 {
+		fmt.Fprintf(&b, "**Version %d.** %s\n\n", p.Version, p.versionWords())
 	}
 	if len(model) == 0 {
 		b.WriteString("The trusted model has no concerns.\n")
@@ -433,9 +436,10 @@ func (f *forge) after(p *push) {
 	}
 	path := fmt.Sprintf("%s/pulls/%d", f.repo(p.Remote), p.ReviewNo)
 	say := map[string]string{
-		"pushed":   "These commits are upstream now.",
-		"outdated": "Not sent: the branch moved upstream meanwhile. The agent was told to rebase and push again.",
-		"failed":   "Not sent: " + p.Error,
+		"pushed":    "These commits are upstream now.",
+		"outdated":  "Not sent: the branch moved upstream meanwhile. The agent was told to rebase and push again.",
+		"failed":    "Not sent: " + p.Error,
+		"withdrawn": "The agent took these commits back. Nothing was sent.",
 	}[p.Status]
 	if say != "" {
 		_ = f.call("POST", fmt.Sprintf("%s/issues/%d/comments", f.repo(p.Remote), p.ReviewNo), map[string]string{"body": say}, nil)
@@ -462,6 +466,13 @@ func (g *gateway) reviews(all []*push) {
 	}
 	defer g.deliver()
 	for _, p := range all {
+		if p.Status == "withdrawn" && p.ReviewNo > 0 && !p.Closed {
+			f.after(p)
+			if _, err := g.pushes.update(p.ID, func(q *push) error { q.Closed = true; return nil }); err == nil {
+				g.tellHumans(news{Text: fmt.Sprintf("Review #%d is closed: the agent took everything back. Nothing was sent to %s %s.", p.ReviewNo, p.Remote, p.Branch), Remote: p.Remote, No: p.ReviewNo, Quiet: true})
+			}
+			continue
+		}
 		if p.Status != "held" {
 			continue
 		}
@@ -477,7 +488,7 @@ func (g *gateway) reviews(all []*push) {
 			}
 			if _, err := g.pushes.update(p.ID, func(q *push) error { q.ReviewNo, q.ReviewURL = n, at; return nil }); err == nil {
 				logJSON("forge_review_opened", "id", fmt.Sprint(p.ID), "at", at)
-				g.tellHumans(shown(p, n, again))
+				g.tellHumans(shown(p, n, again, !again || g.awaited(all, p, n)))
 			}
 			continue
 		}
@@ -508,16 +519,26 @@ func (g *gateway) reviews(all []*push) {
 	}
 }
 
-// shown is the news that a push waits, or that a waiting one has changed.
-func shown(p *push, no int, again bool) news {
-	n := news{Remote: p.Remote, No: no}
-	n.Text = fmt.Sprintf("Push #%d waits for your review: %s for %s, branch %s.", p.ID, count(len(p.Commits), "commit"), p.Remote, p.Branch)
-	if again {
-		n.Text = fmt.Sprintf("The agent pushed again to a review that is open: push #%d, now %s for %s, branch %s.", p.ID, count(len(p.Commits), "commit"), p.Remote, p.Branch)
+// awaited says whether a human wrote or decided something in a review since
+// its version before: then the new one is an answer, and worth a sound.
+func (g *gateway) awaited(all []*push, p *push, no int) bool {
+	for _, o := range all { // the newest first
+		if o.ID >= p.ID || o.Remote != p.Remote || o.Branch != p.Branch || o.Moved > 0 {
+			continue
+		}
+		t := g.thread(fmt.Sprintf("%s#%d", p.Remote, no))
+		return o.DecidedBy != "" || (t != nil && t.Last.After(o.Created))
 	}
-	if p.Moved > 0 && again {
-		// Nothing new to read: said without a sound.
-		return news{Remote: p.Remote, No: no, Quiet: true, Text: fmt.Sprintf("%s %s moved upstream. The same changes now stand on top of it, as push #%d; nothing else changed.", p.Remote, p.Branch, p.ID)}
+	return false
+}
+
+// shown is the news that a review waits, or that a waiting one has changed. A
+// change is written into the message that is there already, unless it is loud.
+func shown(p *push, no int, again, loud bool) news {
+	n := news{Remote: p.Remote, No: no, Quiet: !loud, Update: again && !loud}
+	n.Text = fmt.Sprintf("Review #%d waits for you: %s for %s, branch %s.", no, count(len(p.Commits), "commit"), p.Remote, p.Branch)
+	if again {
+		n.Text += fmt.Sprintf(" Version %d, %s: %s", max(p.Version, 1), p.Created.Local().Format("15:04"), p.versionWords())
 	}
 	remarks := 0
 	for _, c := range p.Comments {
@@ -528,9 +549,13 @@ func shown(p *push, no int, again bool) news {
 	if remarks > 0 {
 		n.Text += " The trusted model has " + count(remarks, "remark") + "."
 	}
-	for i, c := range p.Commits {
+	cs := p.Commits
+	if again && p.Moved == 0 && p.Replaced == 0 && p.Added > 0 && p.Added < len(cs) {
+		cs = cs[:p.Added] // the rest was there before
+	}
+	for i, c := range cs {
 		if i == 8 {
-			n.Quote = append(n.Quote, fmt.Sprintf("… and %d more", len(p.Commits)-i))
+			n.Quote = append(n.Quote, fmt.Sprintf("… and %d more", len(cs)-i))
 			break
 		}
 		n.Quote = append(n.Quote, cut(c.Subject, 120))

@@ -511,7 +511,7 @@ func (g *gateway) reply(id string, to int64, text string) (int, error) {
 		return http.StatusBadGateway, errors.New("the review server did not take the reply")
 	}
 	logJSON("agent_replied", "review", id, "chars", strconv.Itoa(len(text)))
-	g.tellHumans(news{Text: "The agent wrote in push #" + strconv.Itoa(t.Push) + ":", Quote: []string{cut(text, 600)}, Remote: t.Remote, No: t.No})
+	g.tellHumans(news{Text: "The agent wrote in review #" + strconv.Itoa(t.No) + ":", Quote: []string{cut(text, 600)}, Remote: t.Remote, No: t.No})
 	return http.StatusOK, nil
 }
 

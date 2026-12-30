@@ -125,7 +125,8 @@ func main() {
 		g.notify = func(text string) error {
 			// The mark lets the hold proxy pass it on; everything else this
 			// account says in that room is for the humans.
-			return m.send(*room, map[string]any{"msgtype": "m.text", "body": text, "org.torhaus.for_agent": true})
+			_, err := m.send(*room, map[string]any{"msgtype": "m.text", "body": text, "org.torhaus.for_agent": true})
+			return err
 		}
 		// Without the address there would be news without a way there.
 		if g.forge != nil && *publicURL != "" && (conf.Review.Room == nil || *conf.Review.Room) {
@@ -186,7 +187,6 @@ func (g *gateway) prepare(r *remote) error {
 	settings := [][2]string{
 		{"http.receivepack", strconv.FormatBool(r.Push != nil)},
 		{"http.uploadpack", strconv.FormatBool(r.Fetch || r.Push != nil)},
-		{"uploadpack.hideRefs", "refs/upstream"},
 		{"receive.hideRefs", "refs/upstream"},
 		{"receive.denyDeletes", strconv.FormatBool(r.Push == nil || !r.Push.Delete)},
 		{"receive.fsckObjects", "true"},
@@ -198,6 +198,9 @@ func (g *gateway) prepare(r *remote) error {
 			return err
 		}
 	}
+	// Hidden until 2026-12-30. The sandbox reads there what is upstream without
+	// its waiting commits, to put them together anew on top of it.
+	_, _ = git(dir, "config", "--unset-all", "uploadpack.hideRefs")
 	hooks := filepath.Join(dir, "torhaus-hooks")
 	if err := os.MkdirAll(hooks, 0o700); err != nil {
 		return err
@@ -209,6 +212,7 @@ func (g *gateway) prepare(r *remote) error {
 		}
 	}
 	g.keepPushes(r.Name)
+	g.pushes.number()
 	return g.sync(r, true)
 }
 
@@ -443,11 +447,24 @@ func runHook(which string, args []string) int {
 				base = zero
 			}
 			p := &push{Remote: rm.Name, Branch: branch, Base: base, Tip: u.New, Status: "reviewing", Hold: rm.Push.Hold, Commits: commitsOf(cwd, u.New)}
+			before := st.openOn(rm.Name, branch)
+			if before != nil && len(p.Commits) == 0 {
+				if err := st.withdraw(before.ID); err != nil {
+					fmt.Fprintln(os.Stderr, "torhaus: the push arrived, but could not be recorded: "+err.Error())
+					continue
+				}
+				fmt.Fprintf(os.Stderr, "torhaus: push #%d is taken back: nothing of it waits any more. Your commits are kept: git fetch origin %s\n", before.ID, keptRef(before.ID))
+				continue
+			}
+			p.compare(cwd, before)
 			if err := st.add(p); err != nil {
 				fmt.Fprintln(os.Stderr, "torhaus: the push arrived, but could not be recorded: "+err.Error())
 				continue
 			}
 			_, _ = git(cwd, "update-ref", keptRef(p.ID), p.Tip)
+			if p.Replaced > 0 {
+				fmt.Fprintf(os.Stderr, "torhaus: %s\n", p.replacedWords())
+			}
 			switch rm.Push.Hold {
 			case "never":
 				fmt.Fprintf(os.Stderr, "torhaus: push #%d passed the rules. It goes upstream after the model's review.\n", p.ID)
@@ -640,9 +657,9 @@ func (g *gateway) send(id int) {
 		g.forge.after(q)
 		if q.ReviewNo > 0 {
 			what := map[string]string{
-				"pushed":   fmt.Sprintf("Push #%d is upstream now, on %s %s.", q.ID, q.Remote, q.Branch),
-				"outdated": fmt.Sprintf("Push #%d was not sent: %s %s moved upstream meanwhile. The agent is told to rebase and push again.", q.ID, q.Remote, q.Branch),
-				"failed":   fmt.Sprintf("Push #%d was not sent: %s", q.ID, q.Error),
+				"pushed":   fmt.Sprintf("Review #%d is done: %s upstream now, on %s %s.", q.ReviewNo, map[bool]string{true: "its commit is", false: "its " + count(len(q.Commits), "commit") + " are"}[len(q.Commits) == 1], q.Remote, q.Branch),
+				"outdated": fmt.Sprintf("Review #%d was not sent: %s %s moved upstream meanwhile. The agent is told to rebase and push again.", q.ReviewNo, q.Remote, q.Branch),
+				"failed":   fmt.Sprintf("Review #%d was not sent: %s", q.ReviewNo, q.Error),
 			}[q.Status]
 			g.tellHumans(news{Text: what, Remote: q.Remote, No: q.ReviewNo})
 		}

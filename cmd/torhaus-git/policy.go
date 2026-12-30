@@ -28,18 +28,23 @@ type remote struct {
 }
 
 type pushRules struct {
-	Branches     []string `json:"branches"`       // patterns; a push to any other branch is refused
-	Paths        []string `json:"paths"`          // patterns; every file a commit touches must match one
-	Force        bool     `json:"force"`          // allow a push that rewrites history
-	Delete       bool     `json:"delete"`         // allow deleting a branch
-	Create       bool     `json:"create"`         // allow a branch that is not upstream yet
-	Tags         bool     `json:"tags"`           // allow pushing tags
-	Merges       bool     `json:"merges"`         // allow merge commits; off: the history stays a line
-	Symlinks     bool     `json:"symlinks"`       // allow symbolic links
-	MaxFileBytes int64    `json:"max_file_bytes"` // largest file; 0 = 5 MB
-	MaxCommits   int      `json:"max_commits"`    // most commits in one push; 0 = 200
-	Hold         string   `json:"hold"`           // always | on_comments | never
+	Branches []string `json:"branches"` // patterns; a push to any other branch is refused
+	Paths    []string `json:"paths"`    // patterns; every file a commit touches must match one
+	Force    bool     `json:"force"`    // allow a push that rewrites history
+	Delete   bool     `json:"delete"`   // allow deleting a branch
+	// Commits that wait for review may be replaced by others: combined,
+	// reworded, dropped. Nothing that is upstream can be. nil = yes.
+	ReplaceWaiting *bool  `json:"replace_waiting"`
+	Create         bool   `json:"create"`         // allow a branch that is not upstream yet
+	Tags           bool   `json:"tags"`           // allow pushing tags
+	Merges         bool   `json:"merges"`         // allow merge commits; off: the history stays a line
+	Symlinks       bool   `json:"symlinks"`       // allow symbolic links
+	MaxFileBytes   int64  `json:"max_file_bytes"` // largest file; 0 = 5 MB
+	MaxCommits     int    `json:"max_commits"`    // most commits in one push; 0 = 200
+	Hold           string `json:"hold"`           // always | on_comments | never
 }
+
+func (r *pushRules) replaceWaiting() bool { return r.ReplaceWaiting == nil || *r.ReplaceWaiting }
 
 type reviewConfig struct {
 	TrustedModel bool        `json:"trusted_model"` // the trusted model reads every push; its address comes from the installer
@@ -91,6 +96,8 @@ func loadConfig(path string) (*config, error) {
 			default:
 				return nil, fmt.Errorf("remote %s: hold is always, on_comments or never, not %q", r.Name, r.Push.Hold)
 			}
+			yes := r.Push.replaceWaiting() // said outright, for the agent's briefing
+			r.Push.ReplaceWaiting = &yes
 			if r.Push.MaxFileBytes == 0 {
 				r.Push.MaxFileBytes = 5 << 20
 			}
@@ -219,7 +226,7 @@ func checkPush(dir string, r *remote, ups []update) []problem {
 			continue
 		}
 		if !rules.Force {
-			if u.Old != zero {
+			if u.Old != zero && !rules.replaceWaiting() {
 				if _, err := git(dir, "merge-base", "--is-ancestor", u.Old, u.New); err != nil {
 					ps = append(ps, problem(fmt.Sprintf("branch %s: the push rewrites history. Force pushes are refused; run 'git fetch' and 'git rebase origin/%s', then push again.", branch, branch)))
 					continue
@@ -227,7 +234,7 @@ func checkPush(dir string, r *remote, ups []update) []problem {
 			}
 			if hasUpstream {
 				if _, err := git(dir, "merge-base", "--is-ancestor", upstream, u.New); err != nil {
-					ps = append(ps, problem(fmt.Sprintf("branch %s has new commits upstream. Run 'git fetch' and 'git rebase origin/%s', then push again.", branch, branch)))
+					ps = append(ps, problem(fmt.Sprintf("branch %s has commits upstream that this push does not contain. Only commits that wait for review may be replaced. Run 'git fetch' and 'git rebase origin/%s', then push again; 'git fetch origin refs/upstream/%s' shows what is upstream without your waiting commits.", branch, branch, branch)))
 					continue
 				}
 			}

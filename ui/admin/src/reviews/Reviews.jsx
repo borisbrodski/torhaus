@@ -36,7 +36,9 @@ export default function Reviews({ close }) {
   };
 
   const waiting = (data?.pushes ?? []).filter((p) => p.status === "held" || p.status === "reviewing");
-  const others = (data?.pushes ?? []).filter((p) => !(p.status === "held" || p.status === "reviewing"));
+  // A version that a later one took the place of is no review of its own: all
+  // of them are one pull request.
+  const others = (data?.pushes ?? []).filter((p) => !["held", "reviewing", "superseded"].includes(p.status));
 
   return (
     <div className="settings reviews">
@@ -55,7 +57,7 @@ export default function Reviews({ close }) {
           ) : (
             <>
               <section>
-                <h3>{t("Pushes")}</h3>
+                <h3>{t("Reviews of pushes")}</h3>
                 {data.server && (
                   <p>
                     <a className="act-open review-server" href="/admin/api/reviews/open" target="_blank" rel="noopener">
@@ -73,7 +75,7 @@ export default function Reviews({ close }) {
                 {data.git_error && <p className="settings-note err">{t(data.git_error)}</p>}
                 {others.length > 0 && (
                   <>
-                    <h4>{t("Earlier pushes")}</h4>
+                    <h4>{t("Earlier reviews")}</h4>
                     <PushTable pushes={others.slice(0, 30)} onOpen={show} />
                   </>
                 )}
@@ -137,6 +139,7 @@ function PushTable({ pushes, onOpen }) {
       <thead>
         <tr>
           <th>#</th>
+          <th>{t("Version")}</th>
           <th>{t("Repository")}</th>
           <th>{t("Branch")}</th>
           <th>{t("Commits")}</th>
@@ -151,7 +154,8 @@ function PushTable({ pushes, onOpen }) {
           const worst = model.some((c) => c.severity === "high") ? "high" : model.length ? "medium" : "";
           return (
             <tr key={p.id}>
-              <td>{p.id}</td>
+              <td title={t("Push #{id}", { id: p.id })}>{p.review_no || "–"}</td>
+              <td>{p.version || 1}</td>
               <td>{p.remote}</td>
               <td><code>{p.branch}</code></td>
               <td>

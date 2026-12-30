@@ -75,6 +75,7 @@ func TestMirrorPointsNpmGradleAndMavenAtIt(t *testing.T) {
 }
 
 func TestGitGatewayRemotesBecomeInsteadOfAndBriefing(t *testing.T) {
+	replace := true
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/torhaus/remotes" {
 			http.NotFound(w, r)
@@ -82,7 +83,7 @@ func TestGitGatewayRemotesBecomeInsteadOfAndBriefing(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"remotes": []map[string]any{{
 			"name": "proj", "url": "https://github.com/example/proj.git", "fetch": true,
-			"push": map[string]any{"branches": []string{"candidate"}, "paths": []string{"vault/findings/**", "tests/field/"}, "hold": "always"},
+			"push": map[string]any{"branches": []string{"candidate"}, "paths": []string{"vault/findings/**", "tests/field/"}, "hold": "always", "replace_waiting": replace},
 		}}})
 	}))
 	defer gw.Close()
@@ -99,10 +100,18 @@ func TestGitGatewayRemotesBecomeInsteadOfAndBriefing(t *testing.T) {
 		t.Errorf(".gitconfig lets a rebase drop the agent's commits:\n%s", gc)
 	}
 	b := h.briefing("x")
-	for _, s := range []string{"git gateway", "https://github.com/example/proj.git", "candidate", "vault/findings/**", "held for a human"} {
+	for _, s := range []string{"git gateway", "https://github.com/example/proj.git", "candidate", "vault/findings/**", "held for a human", "refs/upstream/<branch>", "git push --force origin HEAD:<branch>"} {
 		if !strings.Contains(b, s) {
 			t.Errorf("briefing lacks %q:\n%s", s, b)
 		}
+	}
+	// It is told what holds here, not what could be.
+	replace = false
+	if err := h.writeToolConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if b := h.briefing("x"); !strings.Contains(b, "no force push") || strings.Contains(b, "--force") {
+		t.Errorf("replacing is off, but the briefing says:\n%s", b)
 	}
 }
 

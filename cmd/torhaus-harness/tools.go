@@ -18,15 +18,21 @@ import (
 // gitRemote is what the git gateway says about one remote: its rules are not
 // secret, and an agent that knows them wastes fewer pushes.
 type gitRemote struct {
-	Name  string `json:"name"`
-	URL   string `json:"url"`
-	Fetch bool   `json:"fetch"`
-	Push  *struct {
-		Branches []string `json:"branches"`
-		Paths    []string `json:"paths"`
-		Hold     string   `json:"hold"`
-	} `json:"push"`
+	Name  string   `json:"name"`
+	URL   string   `json:"url"`
+	Fetch bool     `json:"fetch"`
+	Push  *gitPush `json:"push"`
 }
+
+type gitPush struct {
+	Branches []string `json:"branches"`
+	Paths    []string `json:"paths"`
+	Hold     string   `json:"hold"`
+	Replace  *bool    `json:"replace_waiting"`
+}
+
+// replaces: the gateway says it outright; one that does not cannot do it.
+func (p *gitPush) replaces() bool { return p.Replace != nil && *p.Replace }
 
 // systemMark starts every message of the system account that is meant for the
 // agent: the result of a review. Nothing else from that account is a task.
@@ -295,8 +301,13 @@ func (h *harness) toolLines() []string {
 					"on_comments": "a push goes out unless the reviewing model has concerns; then it is held for a human",
 					"never":       "a push goes out after the checks",
 				}[r.Push.Hold]
-				lines = append(lines, fmt.Sprintf("  %s: clone and pull; push only to %s, only changes to %s; no force push, no merge commits (git fetch, then git rebase origin/<branch>; not git pull --rebase, which can drop your commits that wait for review), no secrets. %s.",
-					r.URL, strings.Join(r.Push.Branches, ", "), paths, hold))
+				lines = append(lines, fmt.Sprintf("  %s: clone and pull; push only to %s, only changes to %s; %s, no merge commits (git fetch, then git rebase origin/<branch>; not git pull --rebase, which can drop your commits that wait for review), no secrets. %s.",
+					r.URL, strings.Join(r.Push.Branches, ", "), paths, map[bool]string{true: "a force push only to replace commits that wait for review", false: "no force push"}[r.Push.replaces()], hold))
+				if r.Push.replaces() && r.Push.Hold != "never" {
+					lines = append(lines,
+						"  Commits that wait can be combined, reworded or dropped: git fetch origin refs/upstream/<branch> (what is upstream without them, in FETCH_HEAD), put your commits together anew on top of FETCH_HEAD, then git push --force origin HEAD:<branch>.",
+						"  The answer to the push says whether the files are the same as before. Every push of yours changes what the reviewer is reading: push when a piece of work is done, not after each commit.")
+				}
 			}
 		}
 		lines = append(lines,

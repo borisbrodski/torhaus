@@ -81,7 +81,7 @@ func (g *gateway) moveOn(rm *remote, p *push, up string) {
 		if g.forge != nil && p.ReviewNo > 0 {
 			g.outcome(q, text)
 			_ = g.forge.call("POST", fmt.Sprintf("%s/issues/%d/comments", g.forge.repo(p.Remote), p.ReviewNo), map[string]string{"body": "`" + p.Branch + "` moved upstream, and these commits conflict with it, so they cannot be merged now. The agent was asked to solve it and push again."}, nil)
-			g.tellHumans(news{Text: fmt.Sprintf("Push #%d conflicts with what is new on %s %s. The agent was asked to solve it.", p.ID, p.Remote, p.Branch), Remote: p.Remote, No: p.ReviewNo})
+			g.tellHumans(news{Text: fmt.Sprintf("Review #%d conflicts with what is new on %s %s. The agent was asked to solve it.", p.ReviewNo, p.Remote, p.Branch), Remote: p.Remote, No: p.ReviewNo})
 		} else if err := g.notify("🔁 " + text); err != nil {
 			logJSON("git_notify_failed", "error", err.Error())
 		}
