@@ -217,7 +217,7 @@ func (p *proxy) reasonWords(hit *rule) string {
 func (p *proxy) request(agent, body, link string, hit *rule) (plain, rich string) {
 	why, head := p.reasonWords(hit), p.in("Held message from ", "Angehaltene Nachricht von ")
 	reason, open := p.in("Reason: ", "Grund: "), p.in("Open in the room", "Im Raum öffnen")
-	ask := p.in("React here with ✅ to deliver it or ❌ to delete it.", "Hier mit ✅ freigeben oder mit ❌ ablehnen.")
+	ask := p.in("Tap ✅ below to deliver it or ❌ to delete it.", "Unten antippen: ✅ freigeben oder ❌ ablehnen.")
 	plain = "⚠️ " + head + agent + "\n" + reason + why + " (" + hit.ID + ")\n\n> " + strings.ReplaceAll(body, "\n", "\n> ") +
 		"\n\n" + open + ": " + link + "\n" + ask
 	rich = "⚠️ <b>" + head + "</b>" + html.EscapeString(agent) + "<br>" + reason + strings.ReplaceAll(html.EscapeString(why), "\n", "<br>") +
@@ -262,7 +262,11 @@ func (p *proxy) agentAsks(w http.ResponseWriter, r *http.Request, agent string) 
 			b, _ := os.ReadFile(filepath.Join(filepath.Dir(p.constitutionFile), promptFile(agent)))
 			prompt = string(b)
 		}
-		json.NewEncoder(w).Encode(map[string]string{"text": p.constitution(), "prompt": prompt})
+		answer := map[string]any{"text": p.constitution(), "prompt": prompt}
+		if room := r.URL.Query().Get("room"); room != "" && p.roomAllowed(agent, room) {
+			answer["unchecked"] = p.onlyReviewersRead(agent, room)
+		}
+		json.NewEncoder(w).Encode(answer)
 	default:
 		mxDeny(w, 403, "M_FORBIDDEN", "this call is not allowed for agents")
 	}

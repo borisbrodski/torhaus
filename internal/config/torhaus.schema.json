@@ -330,6 +330,13 @@
           "maximum": 100,
           "x-env": "TORHAUS_AGENT_QUESTIONS",
           "x-applies": "apply"
+        },
+        "check_human_rooms": {
+          "description": "Whether messages are checked in a room that nobody reads but the humans who decide about held messages, such as the room of your tasks. Off: they arrive at once, since you would read them anyway before you decide. A room that another agent or any other human can read is always checked, and so is every question to the research agent.",
+          "type": "boolean",
+          "default": false,
+          "x-env": "TORHAUS_CHECK_HUMAN_ROOMS",
+          "x-applies": "apply"
         }
       }
     },

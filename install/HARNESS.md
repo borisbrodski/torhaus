@@ -75,9 +75,17 @@ for another model, and a different one answered.
 The harness works in a room called **Torhaus harness**, with the human in it.
 Anything the human writes is a task. The harness answers with what it did, and
 while it works it can post a line of its own with `torhaus-say`, which goes the
-same way as everything else — through the hold proxy, where a message that looks
-like a credential is held until the human approves it. The agent's own narration
-is checked like anyone else's.
+same way as everything else — through the hold proxy.
+
+**Nothing is held in this room** as long as nobody reads it but the humans who
+decide about held messages: they would have to read a message before approving
+it, so holding it back from them protects nobody (decided 2026-12-30). The proxy
+asks for the members with every message. Once another agent or any other human is
+in the room, invited ones included, a message that looks like a credential is
+held until a human approves it. `firewall: check_human_rooms: true` in
+`torhaus.yaml` checks this room always. Each message that was not checked is
+marked so in the record (`"unchecked": true`) and in the log (`"checked":"no"`).
+What goes to the research agent is always checked.
 
 Two words are commands rather than tasks: `!stop` ends the task that runs, and
 `!fresh` forgets the conversation so far. Everything else is work.
@@ -156,7 +164,8 @@ properties above from outside and from inside the sandbox: that the sandbox has
 no interface and no DNS, that the model's real address is unreachable from in
 there, that a request for another model is answered by the pinned one and the
 audit line says so, that the harness's Matrix surface is still those two calls,
-that the agent's own `torhaus-say` reaches the room and that a line of its own
-which looks like a credential is held and waits for a decision — and then gives
+that the agent's own `torhaus-say` reaches the room, that a line of its own
+which looks like a credential arrives there at once while only its reviewer
+reads the room, and is held with `check_human_rooms` on — and then gives
 it a task through the human listener and waits for the work to appear in the
 workspace and the answer in the room.

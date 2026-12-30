@@ -114,3 +114,16 @@ assert_no_file() {
 
 scenario_result() { [ "$_t_fail" -eq 0 ]; }
 scenario_counts() { printf '%d %d' "$_t_pass" "$_t_fail"; }
+
+# The firewall section of torhaus.yaml, replaced and applied. Waits until the
+# harness sandbox is back: applying restarts it with the hold proxy.
+firewall() { # firewall <yaml lines, or nothing>: what the firewall section says
+  as_user "$X python3 - '$1' <<'PY'
+import re,sys
+p='/home/$TEST_USER/.config/torhaus/torhaus.yaml'; s=open(p).read()
+s=re.sub(r'(?m)^firewall:\n(?:[ \t].*\n|\n)*', '', s).rstrip('\n')+'\n'
+if sys.argv[1]: s+='\nfirewall:\n  '+sys.argv[1]+'\n'
+open(p,'w').write(s)
+PY
+  ./install/torhaus config apply 2>&1 | tail -3; for i in \$(seq 60); do podman exec torhaus-harness test -x /home/agent/bin/torhaus-say 2>/dev/null && break; sleep 1; done; sleep 3"
+}

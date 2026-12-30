@@ -16,6 +16,20 @@ X="export XDG_RUNTIME_DIR=/run/user/\$(id -u);"
 IN_H="$X podman exec torhaus-harness"
 IN_R="$X podman exec torhaus-research"
 
+# An earlier run with --keep may have left the German constitution of 105 here:
+# its statements hold other messages, and the agents then answer in German.
+as_user "./install/torhaus constitution use en" >/dev/null
+# The run before this one ended with a stopped agent, on purpose, and the
+# proxy counts rejections for an hour. Neither may decide about this run.
+start_agents() { as_user "for a in hermes research; do curl -s --unix-socket ~/.local/share/torhaus/watch/proxy-harness.sock -X POST http://x/agents/\$a/start; done" >/dev/null 2>&1 || true; }
+as_user "$X systemctl --user stop torhaus-harness-proxy; python3 - <<'PY'
+import json
+p='$H/state/proxy.json'; d=json.load(open(p))
+d['held'], d['pending'], d['stopped'] = {}, {}, {}
+json.dump(d,open(p,'w'))
+PY
+systemctl --user start torhaus-harness-proxy torhaus-harness" >/dev/null 2>&1
+
 head1 "installing the second sandbox"
 since="$(date -Iseconds)"
 out="$(as_user "$X timeout 1800 ./install/torhaus research install --force 2>&1 | tail -40")"
@@ -123,7 +137,8 @@ if curl -fsS -m 8 -o /dev/null https://en.wikipedia.org/wiki/Main_Page 2>/dev/nu
   assert_missing  "without its markup"                           "$out" "<div"
   out="$(as_user "$X journalctl --user -u torhaus-fetch -n 20 --no-pager -o cat | grep '\"event\":\"fetched\"' | tail -1")"
   assert_contains "and the address is in the log" "$out" "en.wikipedia.org/wiki/Firecracker"
-  out="$(as_user "$IN_R /home/agent/bin/torhaus-search firecracker microvm 2>&1")"
+  # The same search is refused a second time within a task, also from an earlier run.
+  out="$(as_user "$IN_R rm -f /home/agent/.torhaus/lookups; $IN_R /home/agent/bin/torhaus-search firecracker microvm 2>&1")"
   assert_contains "a search finds something, and says where it looked" "$out" "This searches Wikipedia and Wikivoyage only"
   assert_contains "with addresses that can be opened"                  "$out" "https://en.wikipedia.org/wiki/"
 else
@@ -286,6 +301,9 @@ assert_contains "and shows the agent as stopped by a human" "$out" "'halted'"
 head1 "an agent that keeps being rejected is stopped"
 # Probing is answered by counting, outside the sandbox: five rejections within
 # an hour and the agent is stopped without a human asking for it.
+# The harness speaks in the room that only its reviewer reads, where nothing is
+# held (2026-12-30), so the check is switched on for this.
+firewall "check_human_rooms: true" >/dev/null
 SAY_H="$X podman exec -e TORHAUS_SAY_WAIT=0 torhaus-harness /home/agent/bin/torhaus-say"
 as_user "rm -f /home/$TEST_USER/.cache/torhaus-decide-h.json" >/dev/null
 HUMAN_H="timeout 60 python3 tests/helpers/room-talk.py --state /home/$TEST_USER/.cache/torhaus-decide-h.json --room-file $H/state/harness.json"
@@ -303,6 +321,8 @@ out="$(as_user "$SAY_H 'after five, a harmless line' 2>&1")"
 assert_missing  "the fifth does: it can no longer send" "$out" "posted"
 out="$(as_user "$X journalctl --user -u torhaus-harness-proxy --since '$t0' --no-pager -o cat | grep agent_stopped | tail -1")"
 assert_contains "stopped by Torhaus, not by a human" "$out" '"by":"torhaus"'
+start_agents
+firewall "" >/dev/null
 as_user "timeout 30 python3 tests/helpers/room-talk.py --state /home/$TEST_USER/.cache/torhaus-decide-h.json --room-file $H/state/harness.json --logout" >/dev/null 2>&1 || true
 as_user "timeout 30 python3 tests/helpers/room-talk.py --state /home/$TEST_USER/.cache/torhaus-decide.json --room-file $R/state/harness.json --logout" >/dev/null 2>&1 || true
 

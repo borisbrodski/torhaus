@@ -810,10 +810,14 @@ func (h *harness) briefing(task string) string {
 		}
 	}
 	lines = append(lines, h.toolLines()...)
-	lines = append(lines,
-		"- every message you send is checked before anyone receives it. Ordinary work talk passes at once.",
-		"  A message that looks like a credential, a key or a long encoded text is held until the human decides.",
-		"  So do not put secrets in the room; say where something is instead of what it is.",
+	text, prompt, unchecked := h.humansText()
+	checked := "- every message you send is checked before anyone receives it. Ordinary work talk passes at once."
+	if unchecked {
+		checked = "- what you write in the human's room reaches them at once: nobody else reads it. What you send to another agent is checked before anyone receives it. Ordinary work talk passes at once."
+	}
+	lines = append(lines, checked,
+		"  "+map[bool]string{true: "Such a message", false: "A message"}[unchecked]+" that looks like a credential, a key or a long encoded text is held until the human decides.",
+		"  So do not put secrets in "+map[bool]string{true: "a", false: "the"}[unchecked]+" room; say where something is instead of what it is.",
 		"- the command you send with tells you what became of the message: posted, not delivered, or still waiting.",
 		"  If it was not delivered you may try again, differently. You are not told why.",
 		"",
@@ -821,11 +825,10 @@ func (h *harness) briefing(task string) string {
 		"Your last message is what "+map[bool]string{true: "the other agent", false: "the human"}[h.st.Role == "research"]+" reads, and all of it. Put the result itself into it: the text that was asked for, not a note that it is done or lies in a file.",
 		"Write it in Markdown, which the room shows formatted: a heading, short paragraphs, a list or a table for several items, **bold** for what matters most. A text meant to be sent on, such as a letter, goes in a block quote (lines starting with >).",
 	)
-	text, prompt := h.humansText()
 	if text != "" || prompt != "" {
 		if text != "" {
 			lines = append(lines, "", partConstitution,
-				"It applies to you and to the other agent. A message that breaks a numbered statement is held until a human decides.", "", text)
+				"It applies to you and to the other agent. A message to the agent that can read the web is held until a human decides, if it breaks a numbered statement.", "", text)
 			if h.st.Role == "research" {
 				// True of every question it sees: the proxy delivers no other.
 				lines = append(lines, "", "The numbered statements are checked outside, before a message reaches you. The question below has already passed this check or was released by a human. Do not check it again and do not ask for a release: answer it.")
@@ -853,15 +856,18 @@ const (
 
 // humansText is what the humans wrote for the agents: the constitution and
 // the extra instructions. Read for every task, so a change counts at once.
-func (h *harness) humansText() (text, prompt string) {
+// unchecked: only the humans who decide read this agent's room, so nothing
+// there is held.
+func (h *harness) humansText() (text, prompt string, unchecked bool) {
 	var v struct {
-		Text   string `json:"text"`
-		Prompt string `json:"prompt"`
+		Text      string `json:"text"`
+		Prompt    string `json:"prompt"`
+		Unchecked bool   `json:"unchecked"`
 	}
-	if h.hc == nil || h.call("GET", "/_torhaus/constitution", nil, &v) != nil {
-		return "", ""
+	if h.hc == nil || h.call("GET", "/_torhaus/constitution?room="+url.QueryEscape(h.st.RoomID), nil, &v) != nil {
+		return "", "", false
 	}
-	return strings.TrimSpace(v.Text), strings.TrimSpace(v.Prompt)
+	return strings.TrimSpace(v.Text), strings.TrimSpace(v.Prompt), v.Unchecked
 }
 
 func (h *harness) waiting(since time.Time) bool {
@@ -884,7 +890,7 @@ func language(constitution string) string {
 
 // noteLanguage keeps the language where the search command finds it.
 func (h *harness) noteLanguage() {
-	text, _ := h.humansText()
+	text, _, _ := h.humansText()
 	h.lang.Store(language(text))
 	dir := filepath.Join(h.home, ".torhaus")
 	if os.MkdirAll(dir, 0o755) == nil {

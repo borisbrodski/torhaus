@@ -7,7 +7,7 @@
 #   - can it reach anything but its two sockets?        (it must not)
 #   - can it choose its own model?                      (it must not)
 #   - can it do more Matrix than say things and listen? (it must not)
-#   - are its words checked like everyone else's?       (they are)
+#   - are its words checked where somebody else reads?  (they are)
 #   - and with all that in place, can it actually work? (it must)
 #
 # The last question is the one that needs a model, so it is the only part that
@@ -88,7 +88,20 @@ assert_contains "it may not list its rooms"            "$out" "http=403"
 out="$(as_user "$IN bash -c 'curl -s -m 10 -o /dev/null -w http=%{http_code} -X PUT -H \"authorization: Bearer $tok\" -H content-type:application/json -d {\\\"msgtype\\\":\\\"m.text\\\",\\\"body\\\":\\\"x\\\"} http://127.0.0.1:8081/_matrix/client/v3/rooms/%21nosuch%3Atorhaus/send/m.room.message/t1; echo'")"
 assert_contains "and it may not write in another room" "$out" "http=403"
 
-head1 "its words are checked like everyone else's"
+holds() { as_user "python3 -c 'import json;h=json.load(open(\"$H/state/proxy.json\"))[\"held\"];print(sorted((v[\"state\"],v[\"rule\"]) for v in h.values() if v[\"state\"]==\"held\" and v[\"room_id\"]==\"$room_now\"))'"; }
+
+# Decided 2026-12-30: the human who would decide about a held message reads it
+# in the room anyway. Where nobody else reads, nothing is held.
+head1 "in the room that only its reviewer reads, nothing is held"
+firewall "" >/dev/null
+out="$(as_user "$X podman exec -e TORHAUS_SAY_WAIT=2 torhaus-harness /home/agent/bin/torhaus-say 'For the reviewer the password is hunter1-demo'; echo exit=\$?")"
+assert_contains "a line that looks like a credential arrives at once" "$out" "posted"
+assert_missing  "and nothing waits for a decision" "$(holds)" "held"
+out="$(as_user "$X journalctl --user -u torhaus-harness-proxy -n 20 --no-pager -o cat | grep message_passed | tail -1")"
+assert_contains "the log says that it was not checked" "$out" '"checked":"no"'
+
+head1 "with the setting on, its words are checked there too"
+firewall "check_human_rooms: true" >/dev/null
 # Where the human's timeline stands now, before anything is sent: a reaction
 # that arrives in between would otherwise be history by the time we look.
 as_user "rm -f /home/$TEST_USER/.cache/torhaus-room-talk.json; timeout 60 python3 tests/helpers/room-talk.py --mark >/dev/null 2>&1" || true
@@ -112,7 +125,7 @@ assert_contains "and the proxy holds it, because it looks like a credential" "$o
 # them; here there is one, so the hold is asserted where it is recorded.
 out="$(as_user "timeout 60 python3 tests/helpers/room-talk.py --watch 25 2>&1")"
 assert_contains "the human is told there is something to decide" "$out" "reacted ⚠️"
-out="$(as_user "python3 -c 'import json;h=json.load(open(\"$H/state/proxy.json\"))[\"held\"];print(sorted((v[\"state\"],v[\"rule\"]) for v in h.values())[-1:])'")"
+out="$(holds)"
 assert_contains "and it waits on the hold list for their decision" "$out" "'held', 'secret-pattern'"
 
 # The admin view is where a human notices there is something to decide without
@@ -122,6 +135,12 @@ eval "$(as_user "grep -E '^PORT_ADMIN' ~/.config/torhaus/ports.env | sed 's/ *#.
 CA="/home/$TEST_USER/.local/share/torhaus/ca"
 out="$(as_user "curl -sS --cacert $CA/ca.crt --cert $CA/clients/selftest/cert.pem --key $CA/clients/selftest/key.pem https://127.0.0.1:$PORT_ADMIN/admin/api/snapshot | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d[\"counts\"][\"held\"], [e[\"text\"] for e in d[\"events\"]])'")"
 assert_contains "and the admin view counts it too" "$out" "secret-pattern"
+
+head1 "with the setting off again, what waited is released"
+firewall "" >/dev/null
+assert_missing  "nothing waits any more" "$(holds)" "held"
+out="$(as_user "$X journalctl --user -u torhaus-harness-proxy -n 50 --no-pager -o cat | grep message_approved | tail -1")"
+assert_contains "and the log says why" "$out" "only its reviewers read the room"
 
 head1 "and with all that, it can work"
 if as_user "curl -fsS -m 5 $TORHAUS_MODEL_BASE_URL/models >/dev/null"; then

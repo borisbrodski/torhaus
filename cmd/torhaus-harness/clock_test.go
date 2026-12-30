@@ -25,6 +25,7 @@ type fakeProxy struct {
 	waiting atomic.Bool
 	text    string
 	prompt  string
+	open    string // the room whose messages nobody checks
 }
 
 func (f *fakeProxy) serve(t *testing.T) *httptest.Server {
@@ -33,7 +34,7 @@ func (f *fakeProxy) serve(t *testing.T) *httptest.Server {
 		case strings.HasPrefix(r.URL.Path, "/_torhaus/waiting"):
 			json.NewEncoder(w).Encode(map[string]bool{"waiting": f.waiting.Load()})
 		case strings.HasPrefix(r.URL.Path, "/_torhaus/constitution"):
-			json.NewEncoder(w).Encode(map[string]string{"text": f.text, "prompt": f.prompt})
+			json.NewEncoder(w).Encode(map[string]any{"text": f.text, "prompt": f.prompt, "unchecked": f.open != "" && r.URL.Query().Get("room") == f.open})
 		case strings.HasPrefix(r.URL.Path, "/_torhaus/verdict"):
 			json.NewEncoder(w).Encode(map[string]string{"state": "delivered"})
 		case strings.Contains(r.URL.Path, "/send/"):
@@ -111,6 +112,22 @@ func writeScript(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// Decided 2026-12-30: what only its reviewers read is not held. The agent is
+// told which of the two is true, not the rule of yesterday.
+func TestTheBriefingSaysTruthfullyWhatIsChecked(t *testing.T) {
+	f := &fakeProxy{}
+	h := harnessWith(t, f, "true", time.Second)
+	h.st.RoomID = "!tasks:test"
+	const always, open = "every message you send is checked", "reaches them at once: nobody else reads it. What you send to another agent is checked"
+	if b := h.briefing("x"); !strings.Contains(b, always) || strings.Contains(b, open) {
+		t.Fatalf("checked, but the briefing says:\n%s", b)
+	}
+	f.open = "!tasks:test"
+	if b := h.briefing("x"); strings.Contains(b, always) || !strings.Contains(b, open) {
+		t.Fatalf("not checked, but the briefing says:\n%s", b)
+	}
 }
 
 func TestTheBriefingCarriesTheConstitutionAndTheHumansInstructions(t *testing.T) {

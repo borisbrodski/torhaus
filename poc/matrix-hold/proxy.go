@@ -145,10 +145,12 @@ type proxy struct {
 
 	sentBy map[string]sentMsg // what agents sent since the start: event id -> who and where
 
-	decided     chan struct{} // closed and replaced whenever a held message is decided
-	statusMu    sync.Mutex    // one status update at a time
-	statusOn    bool          // this firewall keeps the status message (-status)
-	rejectLimit int           // this many rejections within an hour stop the agent; 0 switches it off
+	decided         chan struct{} // closed and replaced whenever a held message is decided
+	statusMu        sync.Mutex    // one status update at a time
+	statusOn        bool          // this firewall keeps the status message (-status)
+	checkHumanRooms bool          // check also what only the reviewers themselves can read (reviewed.go)
+
+	rejectLimit int // this many rejections within an hour stop the agent; 0 switches it off
 }
 
 func (p *proxy) save() {
@@ -175,6 +177,7 @@ func runProxy(args []string) error {
 	constitution := fs.String("constitution", "", "the constitution; its numbered statements are checked by the trusted model on what goes to the agent with the web")
 	statusOn := fs.Bool("status", false, "keep a status message of what waits in the approvals room; one firewall of an installation does")
 	questionLimit := fs.Int("questions", 10, "how many questions to the agent with the web one task of a human allows; 0 sets no limit")
+	checkHumanRooms := fs.Bool("check-human-rooms", false, "check also the messages in a room that nobody but the approvers reads")
 	fs.Parse(args)
 	if *dir == "" {
 		return errors.New("-dir is required")
@@ -182,6 +185,7 @@ func runProxy(args []string) error {
 	p := &proxy{stateFile: filepath.Join(*dir, "state", "proxy.json")}
 	p.rejectLimit = *rejectLimit
 	p.statusOn = *statusOn
+	p.checkHumanRooms = *checkHumanRooms
 	p.questionLimit = *questionLimit
 	p.constitutionFile = *constitution
 	p.recordFile = filepath.Join(*dir, "state", "messages.jsonl")
@@ -294,9 +298,9 @@ func runProxy(args []string) error {
 		// Reactions arrive in the decrypted log, so the proxy needs no sync of
 		// its own; it would see ciphertext anyway.
 		go p.tailCrypto()
-		go func() { p.backfillApprovals(); p.recheck(); p.postStatus() }()
+		go func() { p.releaseReviewed(); p.backfillApprovals(); p.recheck(); p.postStatus() }()
 	} else {
-		go func() { p.backfillApprovals(); p.recheck(); p.postStatus(); p.approvalLoop() }()
+		go func() { p.releaseReviewed(); p.backfillApprovals(); p.recheck(); p.postStatus(); p.approvalLoop() }()
 	}
 	logJSON("proxy_started", "room", p.setup.RoomID, "approvers", p.setup.Approvers, "encrypted", p.crypto != nil)
 	return <-errc
@@ -503,8 +507,12 @@ func (p *proxy) agentSend(w http.ResponseWriter, r *http.Request, agent, tok str
 			return
 		}
 	}
-	hit := check(body)
-	if hit == nil {
+	var hit *rule
+	open := p.onlyReviewersRead(agent, room)
+	if !open {
+		hit = check(body)
+	}
+	if hit == nil && !open {
 		// Asked before the lock is taken: the model needs seconds, and nobody
 		// else's sync has to wait for it. Nothing is posted until it answered.
 		hit = p.judgeMessage(agent, room, body)
@@ -564,12 +572,15 @@ func (p *proxy) agentSend(w http.ResponseWriter, r *http.Request, agent, tok str
 		return
 	}
 	rec := map[string]any{"id": out.EventID, "from": agent, "room": room, "text": body, "outcome": "passed"}
+	if open {
+		rec["unchecked"] = true // only its reviewers can read it
+	}
 	if hit != nil {
 		rec["outcome"], rec["rule"], rec["reason"] = "held", hit.ID, hit.Reason
 	}
 	p.record(rec)
 	if hit == nil {
-		logJSON("message_passed", "agent", agent, "event_id", out.EventID, "room", room)
+		logJSON("message_passed", "agent", agent, "event_id", out.EventID, "room", room, "checked", map[bool]string{true: "no", false: "yes"}[open])
 		return
 	}
 	logJSON("message_held", "agent", agent, "event_id", out.EventID, "rule", hit.ID, "room", room)
@@ -680,6 +691,7 @@ func (p *proxy) announceHold(eventID, room, agent, body string, hit *rule) {
 	if err != nil {
 		logJSON("approval_request_failed", "error", err.Error())
 	}
+	p.offerAnswers(approval)
 	p.mu.Lock()
 	if h := p.st.Held[eventID]; h != nil {
 		h.WarnReaction, h.NoticeID, h.ApprovalID = warn, notice, approval
@@ -730,6 +742,7 @@ func (p *proxy) backfillApprovals() {
 		if err != nil {
 			continue
 		}
+		p.offerAnswers(approval)
 		p.mu.Lock()
 		if h := p.st.Held[o.id]; h != nil {
 			h.ApprovalID = approval
