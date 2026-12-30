@@ -25,7 +25,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git ripgrep findutils nodejs python3 python3-venv \
       iproute2 iputils-ping procps less nano tini \
-      file jq zip unzip poppler-utils pandoc imagemagick ffmpeg \
+      file jq zip unzip patch poppler-utils pandoc imagemagick ffmpeg \
  && rm -rf /var/lib/apt/lists/*
 
 # The harness, in its own venv, pinned.
@@ -33,6 +33,14 @@ RUN python3 -m venv /opt/hermes \
  && /opt/hermes/bin/pip install --no-cache-dir "hermes-agent==${HERMES_VERSION}" \
  && ln -s /opt/hermes/bin/hermes /usr/local/bin/hermes \
  && /opt/hermes/bin/python -c "import importlib.metadata as m; print('hermes-agent', m.version('hermes-agent'))"
+
+# What Torhaus needs repaired in exactly this version; each patch says why. A
+# patch that does not fit, or does not do what it is for, ends the build. After a
+# change here, raise TORHAUS_HERMES_PATCHES in install/versions.env.
+COPY hermes-patches /opt/hermes-patches
+RUN cd "$(/opt/hermes/bin/python -c 'import agent, os; print(os.path.dirname(os.path.dirname(agent.__file__)))')" \
+ && for p in /opt/hermes-patches/*.patch; do patch -p1 --fuzz=0 < "$p" || exit 1; done \
+ && HERMES_HOME=/tmp/check /opt/hermes/bin/python /opt/hermes-patches/check.py && rm -rf /tmp/check
 
 # The agent runs as an ordinary user inside its own VM. The isolation comes from
 # the VM, not from this user, but there is no reason to hand it uid 0 as well.

@@ -41,6 +41,12 @@ assert_more_than "the harness came up inside the sandbox" "$out" 0
 out="$(as_user "$X journalctl --user -u torhaus-harness-proxy -n 200 --no-pager -o cat | grep -c message_passed")"
 assert_more_than "and said so in the room, through the hold proxy" "$out" 0
 
+# 2026-12-30: from its second compaction on, Hermes summarised nothing in a run
+# with one user message, and compacted before every step. The image is patched.
+out="$(as_user "$X podman exec -e HERMES_HOME=/tmp/check torhaus-harness /opt/hermes/bin/python /opt/hermes-patches/check.py")"
+assert_contains "Hermes gets smaller at every compaction" "$out" "ok   one task, compaction 6"
+assert_missing  "in every case that is known"             "$out" "FAIL"
+
 head1 "the sandbox has no network"
 out="$(as_user "$IN ip -o link show | awk '{print \$2}' | tr -d ':' | tr '\n' ' '")"
 assert_contains "it has a loopback"                "$out" "lo"

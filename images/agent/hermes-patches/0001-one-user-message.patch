@@ -1,0 +1,20 @@
+--- a/agent/context_compressor.py
++++ b/agent/context_compressor.py
+@@ -2923,7 +2923,16 @@
+         head = 0
+         if messages and messages[0].get("role") == "system":
+             head = 1
+-        return head + self._effective_protect_first_n()
++        head += self._effective_protect_first_n()
++        # Torhaus: a task here is ONE user message, the first, followed by
++        # hundreds of tool calls. From the second compaction on, head is 0, and
++        # _ensure_last_user_message_in_tail then keeps everything from that
++        # message on: nothing is summarised, and every step compacts again.
++        # The task belongs to the head; behind it, everything may go.
++        last = self._find_last_user_message_idx(messages, 0)
++        if head <= last < head + 4:
++            head = last + 1
++        return head
+ 
+     def _align_boundary_backward(self, messages: List[Dict[str, Any]], idx: int) -> int:
+         """Pull a compress-end boundary backward to avoid splitting a
