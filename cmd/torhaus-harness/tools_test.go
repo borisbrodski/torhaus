@@ -305,3 +305,28 @@ func TestRemotesArriveWithoutATask(t *testing.T) {
 		t.Errorf(".gitconfig: %s", gc)
 	}
 }
+
+// Seen 2026-12-30: a search that was too busy to answer was reported to the
+// agent as "No article matches these words". It must hear what happened.
+func TestABusySearchIsNotReportedAsNothingFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("url"), "wikipedia") {
+			io.WriteString(w, `{"error":{"code":"cirrussearch-too-busy-error","info":"Search is currently too busy."}}`)
+			return
+		}
+		io.WriteString(w, `{"query":{"search":[]}}`)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	script := filepath.Join(dir, "torhaus-search")
+	text := strings.NewReplacer("{{LISTEN}}", strings.TrimPrefix(srv.URL, "http://"), "{{LOOKUP}}", lookupPy).Replace(searchPy)
+	if err := os.WriteFile(script, []byte(text), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(script, "firecracker")
+	cmd.Env = append(os.Environ(), "HOME="+dir)
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "too busy") || strings.Contains(string(out), "No article matches") {
+		t.Fatalf("err=%v\n%s", err, out)
+	}
+}

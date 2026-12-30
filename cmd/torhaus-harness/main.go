@@ -1449,7 +1449,11 @@ for site, count in (("wikipedia", 6), ("wikivoyage", 4)):
     target = base + "/w/api.php?action=query&list=search&format=json&srlimit=" + str(count) + "&srsearch=" + urllib.parse.quote(q)
     try:
         with urllib.request.urlopen("http://{{LISTEN}}/fetch?url=" + urllib.parse.quote(target, safe=""), timeout=60) as r:
-            found = json.load(r).get("query", {}).get("search", [])
+            answer = json.load(r)
+        if "error" in answer:
+            errors.append("%s: no search, try again later: %s" % (site, answer["error"].get("info", "the site reports an error")))
+            continue
+        found = answer.get("query", {}).get("search", [])
     except urllib.error.HTTPError as e:
         try:
             why = json.load(e).get("error", "")

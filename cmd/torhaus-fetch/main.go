@@ -218,7 +218,9 @@ func (f *fetcher) ask(hc *http.Client, target string) (page, error) {
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 		resp.Body.Close()
-		if (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) && try < 3 {
+		failed, busy := apiError(resp.Header.Get("Content-Type"), body)
+		busy = busy || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable
+		if busy && try < 3 {
 			wait := time.Duration(1<<try) * 2 * time.Second
 			if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
 				wait = time.Duration(n) * time.Second
@@ -232,11 +234,26 @@ func (f *fetcher) ask(hc *http.Client, target string) (page, error) {
 		if pg.truncated = int64(len(body)) > limit; pg.truncated {
 			pg.body = body[:limit]
 		}
-		if pg.status == http.StatusOK {
+		if pg.status == http.StatusOK && !failed {
 			f.kept.put(target, pg)
 		}
 		return pg, nil
 	}
+}
+
+// apiError says whether a JSON answer is an error in spite of its status, the
+// way MediaWiki reports one, and whether it only asks to come back later.
+func apiError(ctype string, body []byte) (failed, busy bool) {
+	var a struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if !strings.Contains(ctype, "json") || json.Unmarshal(body, &a) != nil || a.Error.Code == "" {
+		return false, false
+	}
+	c := a.Error.Code
+	return true, strings.Contains(c, "busy") || c == "ratelimited" || c == "maxlag"
 }
 
 type page struct {

@@ -75,3 +75,30 @@ func TestAPageIsKeptForAWhileAndAnErrorIsNot(t *testing.T) {
 		t.Fatalf("got %d for a site that is not listed", code)
 	}
 }
+
+// Seen 2026-12-30: Wikipedia's search was too busy and said so with status
+// 200. That answer was kept, and for hours the agent was told that no article
+// matches its words.
+func TestABusySearchIsAskedAgainAndNeverKept(t *testing.T) {
+	const busy = `{"error":{"code":"cirrussearch-too-busy-error","info":"Search is currently too busy. Please try again later."}}`
+	n, quietAfter := 0, 2
+	f, base := patientFetcher(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		if n++; n <= quietAfter {
+			io.WriteString(w, busy)
+			return
+		}
+		io.WriteString(w, `{"query":{"search":[]}}`)
+	}, time.Hour)
+	if code, body := fetchFrom(t, f, base+"/w/api.php?a"); code != 200 || strings.Contains(body, "busy") || n != 3 {
+		t.Fatalf("%d %q after %d requests", code, body, n)
+	}
+	n, quietAfter = 0, 100
+	if _, body := fetchFrom(t, f, base+"/w/api.php?b"); !strings.Contains(body, "busy") || n != 4 {
+		t.Fatalf("%q after %d requests: what the site said goes on as it is", body, n)
+	}
+	n, quietAfter = 0, 0
+	if _, body := fetchFrom(t, f, base+"/w/api.php?b"); strings.Contains(body, "busy") {
+		t.Fatal("the refusal was kept")
+	}
+}
