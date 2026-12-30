@@ -96,6 +96,7 @@ type harness struct {
 	reviews        bool        // pushes are discussed on a review server
 	reviewReply    bool        // and this agent may write there
 
+	broken     int        // broken calls in a row
 	unfinished string     // the few words a task ended in, until the closing turn is through
 	lookups    int        // how many searches and pages one task may ask for
 	question   string     // the event the running task has to answer
@@ -657,6 +658,13 @@ func (h *harness) run(sender, task string) {
 	h.mu.Unlock()
 	finish := sender != "torhaus" && q == "" && err == nil && len([]rune(text)) < 500 && h.askedSince(start)
 	spent := sender != "torhaus" && q == "" && h.outOfSteps(start, err)
+	broken := err == nil && !spent && brokenCall(text) && h.broken < mostBroken
+	if broken {
+		h.broken++
+		finish = false
+	} else {
+		h.broken = 0
+	}
 	if finish {
 		h.unfinished = text
 	} else if sender == "torhaus" {
@@ -667,6 +675,8 @@ func (h *harness) run(sender, task string) {
 	}
 	// The answer is out before the next question starts, so the two cannot mix.
 	switch {
+	case broken:
+		logJSON("broken_call", "time", fmt.Sprint(h.broken), "chars", fmt.Sprint(len(text)))
 	case spent:
 		logJSON("out_of_steps", "steps", fmt.Sprint(h.maxTurns))
 		h.say(h.line("steps", fmt.Sprint(h.maxTurns)))
@@ -686,6 +696,8 @@ func (h *harness) run(sender, task string) {
 	h.mu.Lock()
 	var next func()
 	switch {
+	case broken:
+		next = func() { h.run("torhaus", brokenTurn) } // the question it answers stays open
 	case spent:
 		next = func() { h.run("torhaus", fmt.Sprintf(stepsTurn, h.maxTurns)) }
 	case finish:
