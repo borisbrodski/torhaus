@@ -1,0 +1,14 @@
+--- a/hermes_cli/main.py
++++ b/hermes_cli/main.py
+@@ -2589,6 +2589,11 @@
+             max_turns=getattr(args, "max_turns", None),
+             accept_hooks=getattr(args, "accept_hooks", False),
+         )
++    # Torhaus: "-q -" reads the query from stdin. As an argument the whole task
++    # stands in the process list, and an agent that ends a program by name
++    # ("pkill -f") hits itself when its task names that program.
++    if args.query == "-":
++        args.query = sys.stdin.read()
+ 
+     # Import and run the CLI
+     from cli import main as cli_main

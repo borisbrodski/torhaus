@@ -24,7 +24,7 @@ c.commit()`
 		report bool
 	}{{"20", true}, {"12", false}} { // 12 steps, each written twice, are not 20
 		f := &fakeProxy{}
-		h := harnessWith(t, f, `case "$*" in *"used all its 20 steps"*) echo "The report: play 3 is done."; exit 0;; esac
+		h := harnessWith(t, f, `case "$TASK" in *"used all its 20 steps"*) echo "The report: play 3 is done."; exit 0;; esac
 python3 -c '`+steps+`' "$HERMES_HOME/state.db" `+c.steps+`
 echo "(clarify timed out)"; exit 1`, 30*time.Second)
 		h.maxTurns = 20

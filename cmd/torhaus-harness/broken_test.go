@@ -30,7 +30,7 @@ func TestATaskGoesOnAfterABrokenCall(t *testing.T) {
 		f := &fakeProxy{}
 		n := filepath.Join(t.TempDir(), "n")
 		script := `echo x >> ` + n + `
-case "$*" in *"in a broken form"*) `
+case "$TASK" in *"in a broken form"*) `
 		if healed {
 			script += `echo "The report: all done."; echo "session_id: 20261230_010000_abc123" >&2; exit 0`
 		}

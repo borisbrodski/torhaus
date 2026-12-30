@@ -30,7 +30,7 @@ func TestACallThatHangsIsEndedAndTheTaskGoesOn(t *testing.T) {
 	}
 	f := &fakeProxy{}
 	dir := t.TempDir()
-	h := harnessWith(t, f, `case "$*" in *--resume*) printf '%s\n' "$@" > `+dir+`/second; echo "The report."; echo "session_id: 20261229_190000_abc123" >&2; exit 0;; esac
+	h := harnessWith(t, f, `case "$*" in *--resume*) printf '%s\n' "$@" "$TASK" > `+dir+`/second; echo "The report."; echo "session_id: 20261229_190000_abc123" >&2; exit 0;; esac
 python3 -c '`+recordCall+`' "$HERMES_HOME/state.db" process '{"action":"poll","session_id":"proc_1"}'
 sleep 60 & echo $! > `+dir+`/child
 wait`, 30*time.Second)

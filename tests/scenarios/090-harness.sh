@@ -45,6 +45,8 @@ assert_more_than "and said so in the room, through the hold proxy" "$out" 0
 # of an agent that works in silence, and compacted before every step. The image is patched.
 out="$(as_user "$X podman exec -e HERMES_HOME=/tmp/check torhaus-harness /opt/hermes/bin/python /opt/hermes-patches/check.py")"
 assert_contains "Hermes gets smaller at every compaction" "$out" "ok   a silent agent with a todo list"
+# 2026-12-31: the task stood in the process list, and "pkill -f" with a word of it ended Hermes.
+assert_contains "Hermes takes its task from stdin"        "$out" "ok   the task comes on stdin"
 assert_missing  "in every case that is known"             "$out" "FAIL"
 
 head1 "the sandbox has no network"

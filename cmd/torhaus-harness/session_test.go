@@ -96,3 +96,21 @@ func TestHermesStatusLinesStayOutOfTheRoom(t *testing.T) {
 		t.Fatalf("said: %q", got)
 	}
 }
+
+// Regression, 2026-12-31 on t1: the task was an argument of Hermes, so it stood
+// in the process list. The task named the jar of an application, the agent ended
+// that application with "kill $(pgrep -f <the jar>)", and that was Hermes too:
+// "exit status 130", the report was lost. A task is no part of a command line.
+func TestTheTaskIsNotInTheProcessList(t *testing.T) {
+	f := &fakeProxy{}
+	h := harnessWith(t, f, `echo "line: $(tr '\0' ' ' < /proc/$$/cmdline)"; echo "task: $(echo "$TASK" | tail -1)"`, 5*time.Second)
+	h.run("@boris:t", "start the-shop-1.3.0.jar")
+	got := f.all()
+	if !strings.Contains(got, "task: start the-shop-1.3.0.jar") {
+		t.Errorf("Hermes did not get its task: %s", got)
+	}
+	line, _, _ := strings.Cut(got[strings.Index(got, "line: "):], "\n")
+	if strings.Contains(line, "the-shop") {
+		t.Errorf("the task is in the command line: %s", line)
+	}
+}

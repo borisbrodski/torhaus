@@ -48,6 +48,32 @@ results = [
     rounds("an agent that talks", lambda i: i % 3 == 0),
     rounds("a silent agent with a todo list", lambda i: False, notes=True),
 ]
+
+
+def query_on_stdin():
+    """Patch 3: "hermes chat -q -" takes the task from stdin, not from its command line."""
+    import io
+    import types
+
+    from hermes_cli import main as hermes
+
+    got = {}
+    sys.modules["cli"] = types.SimpleNamespace(main=lambda **kw: got.update(kw))
+    hermes._has_any_provider_configured = lambda: True
+    sys.stdin, before, argv = io.StringIO("the task\nof two lines"), sys.stdin, sys.argv
+    sys.argv = ["hermes", "chat", "-Q", "-q", "-"]
+    try:
+        hermes.main()
+    except SystemExit:
+        pass
+    finally:
+        sys.stdin, sys.argv = before, argv
+    good = got.get("query") == "the task\nof two lines"
+    print("ok  " if good else "FAIL", "the task comes on stdin:", repr(got.get("query")))
+    return good
+
+
+results.append(query_on_stdin())
 for path in sys.argv[1:]:
     messages = json.load(open(path))
     c = ContextCompressor(model="general", config_context_length=131072, quiet_mode=True)

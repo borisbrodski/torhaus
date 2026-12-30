@@ -482,7 +482,9 @@ func sessionID(stderr string) string {
 // hermesRun prepares one run of Hermes: a new conversation, or one that goes on.
 func (h *harness) hermesRun(prompt, resume string) (*exec.Cmd, *bytes.Buffer, *bytes.Buffer) {
 	args := []string{
-		"chat", "-Q", "-q", prompt,
+		// "-": the prompt comes on stdin (patch 3 of the image). As an argument it
+		// stood in the process list, where "pkill -f <a word of the task>" hit it.
+		"chat", "-Q", "-q", "-",
 		"--yolo", // there is no human in the sandbox to ask; the fence is the answer
 		"--max-turns", fmt.Sprint(h.maxTurns),
 	}
@@ -490,6 +492,7 @@ func (h *harness) hermesRun(prompt, resume string) (*exec.Cmd, *bytes.Buffer, *b
 		args = append(args, "--resume", resume)
 	}
 	cmd := exec.Command(h.hermes, args...)
+	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Dir = h.workspace
 	cmd.Env = append(os.Environ(),
 		"HOME="+h.home,

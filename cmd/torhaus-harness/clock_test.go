@@ -71,7 +71,7 @@ func harnessWith(t *testing.T, f *fakeProxy, script string, timeout time.Duratio
 	u, _ := url.Parse(f.serve(t).URL)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "hermes")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nTASK=\"$(cat)\"\n"+script+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return &harness{st: state{Name: "hermes", Token: "t", RoomID: "!r", Model: "m"}, hermes: bin, home: dir, workspace: dir,
@@ -159,7 +159,7 @@ func TestTheLanguageIsALineInTheConstitution(t *testing.T) {
 // Refusing a question made the asking model repeat it every few seconds.
 func TestAQuestionToABusyAgentWaitsItsTurnAndEachAnswerNamesItsQuestion(t *testing.T) {
 	f := &fakeProxy{}
-	h := harnessWith(t, f, `for a in "$@"; do case "$a" in *"## The task"*) printf "re: "; echo "$a" | tail -1;; esac; done; sleep 0.3`, time.Minute)
+	h := harnessWith(t, f, `printf "re: "; echo "$TASK" | tail -1; sleep 0.3`, time.Minute)
 	h.onMessage("@peer", "first", "$1")
 	h.onMessage("@peer", "second", "$2")
 	h.onMessage("@peer", "second", "$3")
@@ -212,10 +212,10 @@ func TestAModelThatRepeatsALookupIsToldSoAndTheNumberIsLimited(t *testing.T) {
 // "I have to write the report now", and no report came.
 func TestAnAnnouncedReportIsAskedForOnce(t *testing.T) {
 	for name, c := range map[string]struct{ script, want, not string }{
-		"announced": {`mkdir -p .torhaus; case "$4" in *"ended your work"*) echo "The full report";; *) echo q > .torhaus/last-question; echo "I write it now.";; esac`,
+		"announced": {`mkdir -p .torhaus; case "$(cat)" in *"ended your work"*) echo "The full report";; *) echo q > .torhaus/last-question; echo "I write it now.";; esac`,
 			"The full report", "I write it now."},
-		"nothing more comes": {`mkdir -p .torhaus; case "$4" in *"ended your work"*) ;; *) echo q > .torhaus/last-question; echo "Four.";; esac`, "Four.", "no output"},
-		"no question asked":  {`case "$4" in *"ended your work"*) echo "asked again";; *) echo "Four.";; esac`, "Four.", "asked again"},
+		"nothing more comes": {`mkdir -p .torhaus; case "$(cat)" in *"ended your work"*) ;; *) echo q > .torhaus/last-question; echo "Four.";; esac`, "Four.", "no output"},
+		"no question asked":  {`case "$(cat)" in *"ended your work"*) echo "asked again";; *) echo "Four.";; esac`, "Four.", "asked again"},
 	} {
 		f := &fakeProxy{}
 		h := harnessWith(t, f, "", 5*time.Second)
