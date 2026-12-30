@@ -72,10 +72,11 @@ func shortWords(s string) string {
 	return s
 }
 
-// wordsPy reads the newest words from Hermes' own record, read only.
+// wordsPy reads the newest words from Hermes' own record, read only. Hermes
+// writes its summary of a compaction as words of the agent; those are left out.
 const wordsPy = `import json, sqlite3, sys
 c = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True, timeout=2)
-r = c.execute("select content from messages where role='assistant' and timestamp > ? and trim(coalesce(content,'')) <> '' and coalesce(tool_calls,'') not in ('','[]') order by id desc limit 1", (float(sys.argv[2]),)).fetchone()
+r = c.execute("select content from messages where role='assistant' and timestamp > ? and trim(coalesce(content,'')) <> '' and coalesce(tool_calls,'') not in ('','[]') and content not like '[PRIOR CONTEXT%' and content not like '[CONTEXT COMPACTION%' order by id desc limit 1", (float(sys.argv[2]),)).fetchone()
 print(json.dumps(r[0] if r else ""))
 `
 

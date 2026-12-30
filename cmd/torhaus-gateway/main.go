@@ -60,6 +60,7 @@ type gateway struct {
 	maxAnswer        int    // the longest answer in tokens; 0 sets no limit
 	caller           string // which sandbox this socket belongs to; set by the gateway, never by the caller
 	loopLimit        int    // ends a run whose last this-many steps made the same tool calls; 0 never
+	loopWord         int    // from this many on the model is told so, before the run is ended; 0 never
 	// the model's context in tokens, for /v1/models; 0 asks the upstream
 	contextLength int
 	known         *lengthCache // what the upstream said, shared by every socket's copy
@@ -94,6 +95,7 @@ func main() {
 	maxAnswer := flag.Int("max-answer", 8192, "longest answer in tokens, whatever the caller asks for; 0 sets no limit")
 	ctxLen := flag.Int("context-length", 0, "the model's context in tokens, told to the sandbox in /v1/models; 0 asks the upstream")
 	loopLimit := flag.Int("loop-limit", 12, "end a run whose last N steps all made the same tool calls; 0 never")
+	loopWord := flag.Int("loop-word", 4, "tell the model from the Nth step on that all its last steps made the same tool calls; 0 never")
 	record := flag.String("record", "", "directory for the last request and the usage of each caller, for the humans' view")
 	flag.Parse()
 
@@ -114,6 +116,7 @@ func main() {
 		maxAnswer:        *maxAnswer,
 		thinkMost:        *thinkMost,
 		loopLimit:        *loopLimit,
+		loopWord:         *loopWord,
 		contextLength:    *ctxLen,
 		known:            &lengthCache{},
 		hc: &http.Client{
@@ -243,12 +246,17 @@ func (g *gateway) completion(w http.ResponseWriter, r *http.Request, n uint64, s
 		deny(w, 400, "bad_json", "the request body is not JSON")
 		return
 	}
-	if n, what := repeatedCalls(body); g.loopLimit > 0 && n >= g.loopLimit {
+	same, what := repeatedCalls(body)
+	if g.loopLimit > 0 && same >= g.loopLimit {
 		// Asking again would bring the same call again: the run has stopped
 		// moving. A 403 ends it; Hermes does not retry one.
-		logJSON("loop_stopped", "n", fmt.Sprint(n), "caller", g.caller, "call", what)
-		deny(w, 403, "loop", fmt.Sprintf("Torhaus ended this run: its last %d steps all made the same tool call (%s), so its result could not change.", n, what))
+		logJSON("loop_stopped", "n", fmt.Sprint(same), "caller", g.caller, "call", what)
+		deny(w, 403, "loop", fmt.Sprintf("Torhaus ended this run: its last %d steps all made the same tool call (%s), so its result could not change.", same, what))
 		return
+	}
+	if g.loopWord > 0 && same >= g.loopWord {
+		g.tellRepeated(body, same)
+		logJSON("loop_warned", "n", fmt.Sprint(same), "caller", g.caller, "call", what)
 	}
 	asked, _ := body["model"].(string)
 	stream, _ := body["stream"].(bool)
@@ -317,6 +325,22 @@ func (g *gateway) completion(w http.ResponseWriter, r *http.Request, n uint64, s
 	}
 	logJSON("model_call", fields...)
 	g.rec.used(g.caller, usage, time.Since(start).Milliseconds(), resp.StatusCode == 200)
+}
+
+// tellRepeated says to the model what it does not see itself. A history of
+// steps without thinking makes the model answer without thinking, too, and then
+// it sends the same call again each time (tried on 2026-12-30 with the last
+// requests of three ended runs). A sentence from outside breaks that. It
+// stands in this request only; the agent's own history does not get it. It is
+// true, and it says who speaks: a user message is the only form in which a
+// chat has room for it, and the model must not take it for the human.
+func (g *gateway) tellRepeated(body map[string]any, n int) {
+	msgs, _ := body["messages"].([]any)
+	text := fmt.Sprintf("Note from Torhaus, the sandbox you run in, not from a human: your last %d steps all made the same tool call. Read what it has answered, decide what is left of your task, and take the next step.", n)
+	if g.loopLimit > n {
+		text += fmt.Sprintf(" After %d such steps in a row the run is ended.", g.loopLimit)
+	}
+	body["messages"] = append(msgs, map[string]any{"role": "user", "content": text})
 }
 
 // repeatedCalls counts how many of the last assistant turns, one after the

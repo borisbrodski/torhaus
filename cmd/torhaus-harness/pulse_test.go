@@ -62,6 +62,18 @@ c.commit()`
 	if got := h.lastWords(time.Unix(100, 0)); got != "Let me look:" {
 		t.Errorf("%q", got)
 	}
+	// Regression, 2026-12-30 on t1: Hermes' summary of a compaction is an
+	// assistant message with a call, and its first lines came into the room.
+	sum := `import sqlite3,sys
+c=sqlite3.connect(sys.argv[1])
+c.execute("insert into messages(role,content,tool_calls,timestamp) values('assistant','[PRIOR CONTEXT — for reference only; not a new message]\n\n[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns','[{}]',103)")
+c.commit()`
+	if out, err := exec.Command("python3", "-c", sum, filepath.Join(h.home, ".hermes", "state.db")).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if got := h.lastWords(time.Unix(100, 0)); got != "Let me look:" {
+		t.Errorf("the summary of a compaction: %q", got)
+	}
 	if got := h.lastWords(time.Unix(102, 0)); got != "" {
 		t.Errorf("words of before, or the report: %q", got)
 	}

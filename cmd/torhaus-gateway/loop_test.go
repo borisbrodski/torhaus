@@ -76,3 +76,54 @@ func TestTheSameToolCallOverAndOverEndsTheRun(t *testing.T) {
 		t.Errorf("limit 0 should leave it open: %d", w.Code)
 	}
 }
+
+// Regression, 2026-12-30 on t1: three runs of the tester ended here in one day.
+// A replay of their last requests showed why the model did not get out by
+// itself: with a history of steps without thinking it did not think either, 0
+// of 8 times, and sent the same call again. With one sentence from outside it
+// thought and went on. So it gets that sentence before the run is ended.
+func TestARepeatedCallGetsAWordBeforeTheRunEnds(t *testing.T) {
+	var got map[string]any
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = nil
+		json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	defer up.Close()
+	var buf bytes.Buffer
+	logOut = &buf
+	g := &gateway{upstream: up.URL, model: "m", maxBody: 1 << 20, hc: up.Client(), loopLimit: 6, loopWord: 4, caller: "harness"}
+	last := func(steps ...string) (string, string) {
+		w := httptest.NewRecorder()
+		g.handle(w, httptest.NewRequest("POST", "/v1/chat/completions", bytes.NewReader(conversation(steps))))
+		if w.Code != 200 {
+			t.Fatalf("%v: %d %s", steps, w.Code, w.Body)
+		}
+		msgs := got["messages"].([]any)
+		m := msgs[len(msgs)-1].(map[string]any)
+		return m["role"].(string), m["content"].(string)
+	}
+	if role, _ := last("a", "a", "a"); role != "tool" {
+		t.Errorf("a word after three: %s", role)
+	}
+	for _, steps := range [][]string{{"a", "a", "a", "a"}, {"b", "a", "a", "a", "a", "a"}} {
+		role, text := last(steps...)
+		if role != "user" || !strings.Contains(text, "Torhaus") || !strings.Contains(text, "not from a human") || !strings.Contains(text, "same tool call") {
+			t.Errorf("%v: no word: %s %q", steps, role, text)
+		}
+	}
+	if _, text := last("b", "a", "a", "a", "a", "a"); !strings.Contains(text, "last 5 steps") {
+		t.Errorf("the count is wrong: %q", text)
+	}
+	if !strings.Contains(buf.String(), `"event":"loop_warned"`) {
+		t.Errorf("not in the log: %s", buf.String())
+	}
+	if role, _ := last("a", "a", "a", "a", "b"); role != "tool" {
+		t.Error("the word goes on after the agent has moved on")
+	}
+	g.loopWord = 0
+	if role, _ := last("a", "a", "a", "a"); role != "tool" {
+		t.Error("0 should switch it off")
+	}
+}
