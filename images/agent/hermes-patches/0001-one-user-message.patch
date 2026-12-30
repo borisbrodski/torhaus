@@ -18,3 +18,14 @@
  
      def _align_boundary_backward(self, messages: List[Dict[str, Any]], idx: int) -> int:
          """Pull a compress-end boundary backward to avoid splitting a
+@@ -2971,6 +2980,10 @@
+             if msg.get("role") == "user" and not self._is_context_summary_content(
+                 msg.get("content")
+             ):
++                # Torhaus: a note that Hermes itself put there after an earlier
++                # compaction is no word of a human.
++                if str(msg.get("content") or "").startswith("[Your active task list was preserved"):
++                    continue
+                 return i
+         return -1
+ 

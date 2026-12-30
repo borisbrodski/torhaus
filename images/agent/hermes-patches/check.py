@@ -1,9 +1,11 @@
 """Run while the image is built: do the patches do what they are for?
 
-A run of Torhaus is one user message and many tool calls. Hermes has to get
-smaller at every compaction of it, not only at the first. Seen on 2026-12-30:
-from the second one on it kept everything, compacted before each step, and a
-night's work took hours longer. No model is needed here: the summary is a word.
+A run of Torhaus is one user message and hundreds of tool calls, and an agent
+that works does not talk. Hermes has to get smaller at every compaction of such
+a run. Seen on 2026-12-30: from the second one on it kept everything, first
+from the only user message on (patch 1), then from the last sentence the agent
+had written (patch 2), and compacted before each step for hours. No model is
+needed here: the summary is a word. A list of messages can be given as a file.
 """
 import json
 import sys
@@ -11,31 +13,46 @@ import sys
 from agent.context_compressor import ContextCompressor
 
 
-def run(lead, later=()):
-    messages = list(lead) + [{"role": "user", "content": "## The task\n" + "do it " * 1500}]
-    for i in range(300):
+def steps(first, count, talks):
+    out = []
+    for i in range(first, first + count):
         call = {"id": f"c{i}", "type": "function", "function": {"name": "terminal", "arguments": json.dumps({"command": f"step {i}"})}}
-        messages.append({"role": "assistant", "content": "", "tool_calls": [call], "reasoning_content": "thinking " * 40})
-        messages.append({"role": "tool", "tool_call_id": f"c{i}", "name": "terminal", "content": "output " * 80})
-        if i in later:
-            messages.append({"role": "user", "content": "[Your active task list was preserved across context compression]"})
-    return messages
+        out.append({"role": "assistant", "content": "I look at it." if talks(i) else "", "tool_calls": [call], "reasoning_content": "thinking " * 40})
+        out.append({"role": "tool", "tool_call_id": f"c{i}", "name": "terminal", "content": f"{i} " + "output " * 80})
+    return out
 
 
-bad = 0
-summary = {"role": "assistant", "content": "[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted."}
-for name, messages in (
-    ("one task", run([])),
-    ("a summary before the task", run([summary])),
-    ("a todo note in the middle", run([], later={150})),
-):
-    for before in (0, 1, 5):
-        c = ContextCompressor(model="general", config_context_length=131072, quiet_mode=True)
-        c.compression_count = before
-        c._generate_summary = lambda turns, **kw: "a summary"
-        out = c.compress([dict(m) for m in messages], current_tokens=99000)
-        task = any("## The task" in str(m.get("content")) for m in out)
-        ok = len(out) < len(messages) * 3 // 4 and (task or name == "a todo note in the middle")
-        bad += not ok
-        print("ok  " if ok else "FAIL", f"{name}, compaction {before + 1}: {len(messages)} -> {len(out)} messages, the task is {'there' if task else 'in the summary'}")
-sys.exit(1 if bad else 0)
+def rounds(name, talks, notes=False):
+    """Six compactions in one run, 200 steps between them, as one compressor sees them."""
+    c = ContextCompressor(model="general", config_context_length=131072, quiet_mode=True)
+    c._generate_summary = lambda turns, **kw: "[CONTEXT COMPACTION — REFERENCE ONLY] Earlier turns were compacted.\n" + "what was done " * 200
+    messages = [{"role": "user", "content": "## The task\n" + "do it " * 1500}]
+    sizes, good = [], True
+    for r in range(6):
+        messages = messages + steps(r * 200, 200, talks)
+        before = len(messages)
+        messages = c.compress([dict(m) for m in messages], current_tokens=99000)
+        # A summary takes the place of all but the tail, which has its budget.
+        good = good and len(messages) < 300 and any("## The task" in str(m.get("content")) for m in messages)
+        sizes.append(f"{before}->{len(messages)}")
+        if notes:  # as Hermes does while its todo list has open items
+            messages.append({"role": "user", "content": "[Your active task list was preserved across context compression]\n- [>] step"})
+    print("ok  " if good else "FAIL", f"{name}:", " ".join(sizes))
+    return good
+
+
+results = [
+    rounds("a silent agent", lambda i: False),
+    rounds("one sentence at the start", lambda i: i == 0),
+    rounds("one sentence in the second round", lambda i: i == 210),
+    rounds("an agent that talks", lambda i: i % 3 == 0),
+    rounds("a silent agent with a todo list", lambda i: False, notes=True),
+]
+for path in sys.argv[1:]:
+    messages = json.load(open(path))
+    c = ContextCompressor(model="general", config_context_length=131072, quiet_mode=True)
+    c.compression_count = 1
+    c._generate_summary = lambda turns, **kw: "a summary"
+    n = len(c.compress(messages, current_tokens=99000))
+    print("ok  " if n < len(messages) // 2 else "FAIL", f"{path}: {len(messages)}->{n}")
+sys.exit(0 if all(results) else 1)

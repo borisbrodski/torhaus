@@ -1,0 +1,15 @@
+--- a/agent/context_compressor.py
++++ b/agent/context_compressor.py
+@@ -3066,6 +3066,12 @@
+             # Already in the tail — the token-budget walk did the right
+             # thing on its own.
+             return cut_idx
++        # Torhaus: nobody reads this transcript in a chat window, and an agent
++        # that works in silence may have written its last sentence hundreds of
++        # tool calls ago. Keeping everything from there on leaves nothing to
++        # summarise. The summary carries what was said.
++        if last_asst_idx < cut_idx - 8:
++            return cut_idx
+         # Pull cut_idx back to the assistant message, then re-align so
+         # we don't split a tool group that immediately precedes it
+         # (e.g. an ``assistant(tool_calls)`` → ``tool(result)`` →

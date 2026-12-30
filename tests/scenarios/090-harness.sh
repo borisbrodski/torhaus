@@ -42,9 +42,9 @@ out="$(as_user "$X journalctl --user -u torhaus-harness-proxy -n 200 --no-pager 
 assert_more_than "and said so in the room, through the hold proxy" "$out" 0
 
 # 2026-12-30: from its second compaction on, Hermes summarised nothing in a run
-# with one user message, and compacted before every step. The image is patched.
+# of an agent that works in silence, and compacted before every step. The image is patched.
 out="$(as_user "$X podman exec -e HERMES_HOME=/tmp/check torhaus-harness /opt/hermes/bin/python /opt/hermes-patches/check.py")"
-assert_contains "Hermes gets smaller at every compaction" "$out" "ok   one task, compaction 6"
+assert_contains "Hermes gets smaller at every compaction" "$out" "ok   a silent agent with a todo list"
 assert_missing  "in every case that is known"             "$out" "FAIL"
 
 head1 "the sandbox has no network"
