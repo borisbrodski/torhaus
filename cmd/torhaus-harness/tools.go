@@ -274,6 +274,13 @@ func (h *harness) toolLines() []string {
 	h.toolsMu.Lock()
 	defer h.toolsMu.Unlock()
 	var lines []string
+	if b, err := os.ReadFile(h.debianList); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		lines = append(lines,
+			"- these Debian packages were added to this sandbox for your work: "+strings.Join(strings.Split(strings.TrimSpace(string(b)), "\n"), ", ")+".",
+			"  `dpkg -L <package>` lists its files. In here no service runs by itself: start what you need, with a configuration of your own in "+h.workspace+".",
+			"  You cannot install more. If something is missing for the task, name it in your report.",
+		)
+	}
 	if h.packagesListen != "" {
 		seed := filepath.Join(h.home, "bin", "torhaus-gradle-seed")
 		lines = append(lines,

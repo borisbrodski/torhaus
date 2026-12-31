@@ -339,3 +339,22 @@ func TestABusySearchIsNotReportedAsNothingFound(t *testing.T) {
 		t.Fatalf("err=%v\n%s", err, out)
 	}
 }
+
+// The image says itself what was added to it (images/agent-packages); the agent
+// must know, or it looks for the program, or tries to install it.
+func TestTheAgentIsToldWhichProgramsWereAdded(t *testing.T) {
+	list := filepath.Join(t.TempDir(), "debian-packages")
+	h := &harness{debianList: list}
+	if got := strings.Join(h.toolLines(), "\n"); strings.Contains(got, "Debian") {
+		t.Errorf("nothing was added, and yet: %s", got)
+	}
+	if err := os.WriteFile(list, []byte("haproxy 3.0.11-1+deb13u4\npgbouncer 1.24.1-1+deb13u2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(h.toolLines(), "\n")
+	for _, want := range []string{"haproxy 3.0.11-1+deb13u4, pgbouncer 1.24.1-1+deb13u2", "dpkg -L", "no service runs"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the briefing lacks %q: %s", want, got)
+		}
+	}
+}

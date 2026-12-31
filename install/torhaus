@@ -1375,9 +1375,11 @@ harness_image() {
 # Sandbox images of an earlier Hermes or an earlier set of patches: 4 GB each.
 # podman keeps what a container still uses.
 old_images() {
-  local t
-  for t in $(podman images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '^localhost/torhaus-agent(-dev)?:'); do
-    case "$t" in *":$TORHAUS_HERMES_VERSION-p$TORHAUS_HERMES_PATCHES"|*":$TORHAUS_HERMES_VERSION-p$TORHAUS_HERMES_PATCHES-$TORHAUS_NODE_VERSION") ;;
+  local t now; now="$(agent_image_tag)"
+  for t in $(podman images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '^localhost/torhaus-agent(-dev|-packages)?:'); do
+    case "$t" in "$now") ;;
+      localhost/torhaus-agent-packages:*) podman image rm "$t" >/dev/null 2>&1 && ok "removed the old image $t" ;;
+      *":$TORHAUS_HERMES_VERSION-p$TORHAUS_HERMES_PATCHES"|*":$TORHAUS_HERMES_VERSION-p$TORHAUS_HERMES_PATCHES-$TORHAUS_NODE_VERSION") ;;
       *) podman image rm "$t" >/dev/null 2>&1 && ok "removed the old image $t" ;; esac
   done
   return 0
@@ -1503,6 +1505,7 @@ cmd_harness_install() {
   firewall_unit
   hermes_settings_file
   dev_image
+  packages_image
   agent_tools
   worker_unit
   sysd daemon-reload
@@ -2015,7 +2018,22 @@ PKG_DIR="$DATA/packages"
 GIT_DIR="$DATA/git"
 KS_DIR="$DATA/keystore"
 
+# The image the worker's sandbox runs: the standard or the developer image, and
+# on top of it the Debian packages of torhaus.yaml, if it names any. The tag
+# carries a digest of their names, so another list is another image.
 agent_image_tag() {
+  local base list; base="$(agent_base_tag)"; list="$(agent_packages)"
+  if [ -n "$list" ]; then
+    echo "localhost/torhaus-agent-packages:${base##*:}-$(printf '%s' "$base $list" | sha256sum | cut -c1-12)"
+  else
+    echo "$base"
+  fi
+}
+
+# Their names, sorted, one space between them.
+agent_packages() { conf_get TORHAUS_AGENT_DEBIAN_PACKAGES | tr ',' '\n' | sort -u | xargs; }
+
+agent_base_tag() {
   if [ "$(conf_get TORHAUS_AGENT_IMAGE)" = developer ]; then
     echo "localhost/torhaus-agent-dev:$TORHAUS_HERMES_VERSION-p$TORHAUS_HERMES_PATCHES-$TORHAUS_NODE_VERSION"
   else
@@ -2026,7 +2044,7 @@ agent_image_tag() {
 # The developer image: the agent image plus a JDK, PostgreSQL and a pinned Node.
 dev_image() {
   [ "$(conf_get TORHAUS_AGENT_IMAGE)" = developer ] || return 0
-  local tag; tag="$(agent_image_tag)"
+  local tag; tag="$(agent_base_tag)"
   if podman image exists "$tag"; then ok "developer image: $tag"; return 0; fi
   require_mem 2048 "building the developer image"
   local url sha file ctx
@@ -2044,6 +2062,24 @@ dev_image() {
   fi
   rm -rf "$ctx"
   ok "built $tag"
+}
+
+# The packages of torhaus.yaml, on top of the image that dev_image or
+# harness_image has made.
+packages_image() {
+  local list tag log="$CACHE/packages-image.log" why
+  list="$(agent_packages)"
+  [ -n "$list" ] || return 0
+  tag="$(agent_image_tag)"
+  if podman image exists "$tag"; then ok "sandbox packages: $list"; return 0; fi
+  require_mem 1024 "adding packages to the sandbox image"
+  step "adding Debian packages to the sandbox image: $list"
+  mkdir -p "$CACHE"
+  if ! podman build --build-arg "BASE=$(agent_base_tag)" --build-arg "PACKAGES=$list" -t "$tag" "$REPO/images/agent-packages" > "$log" 2>&1; then
+    why="$(sed -n 's/^TORHAUS: //p' "$log" | head -1)"
+    die "could not add the packages${why:+: $why} — see $log. The sandbox was left as it is."
+  fi
+  ok "$(podman run --rm --network=none --entrypoint cat "$tag" /etc/torhaus/debian-packages | paste -sd, | sed 's/,/, /g')"
 }
 
 # The package mirror.
@@ -2594,7 +2630,7 @@ cmd_config() { # torhaus config apply | show | check
       trusted_unit
       if [ -f "$HDIR/state/harness.json" ]; then
         gateway_unit; firewall_unit
-        harness_image; dev_image
+        harness_image; dev_image; packages_image
         agent_tools
         worker_unit; research_unit
         sysd daemon-reload

@@ -1,0 +1,32 @@
+# Programs an installation adds to its worker's sandbox: the Debian packages that
+# torhaus.yaml names under agents.worker.sandbox.debian_packages, on top of
+# whichever sandbox image it uses. Nothing here knows a package by name.
+#
+# They come from Debian's signed archive, like the packages of the base image.
+# No service is started: a sandbox has no service manager, the agent starts what
+# it needs. A package is no way out either: the sandbox still has no network.
+
+ARG BASE
+FROM ${BASE}
+
+ARG PACKAGES
+USER root
+# Only exact names: apt-get would take a name it does not know as a pattern.
+# Debian puts servers into /usr/sbin, which is not on the agent's PATH.
+# The list is what the harness tells the agent.
+RUN set -eu; apt-get update; \
+    for p in ${PACKAGES}; do \
+      apt-cache pkgnames "$p" | grep -Fxq -- "$p" || { echo "TORHAUS: Debian has no package named $p"; exit 1; }; \
+    done; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -- ${PACKAGES}; \
+    rm -rf /var/lib/apt/lists/*; \
+    for p in ${PACKAGES}; do \
+      dpkg -L "$p" | grep -E '^/usr/sbin/[^/]+$' | while read -r f; do \
+        [ -e "/usr/local/bin/${f##*/}" ] || ln -s "$f" "/usr/local/bin/${f##*/}"; \
+      done; \
+    done; \
+    mkdir -p /etc/torhaus; \
+    dpkg-query -W -f '${Package} ${Version}\n' ${PACKAGES} | sort > /etc/torhaus/debian-packages; \
+    chmod 0644 /etc/torhaus/debian-packages; cat /etc/torhaus/debian-packages
+
+WORKDIR /workspace

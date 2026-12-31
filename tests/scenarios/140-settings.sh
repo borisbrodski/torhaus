@@ -63,6 +63,30 @@ p='$C/torhaus.yaml'; s=open(p).read()
 open(p,'w').write(s.replace('  worker:\n','  worker:\n    progress_minutes: 7\n',1))
 PY" >/dev/null; apply >/dev/null; unit harness)" "-progress 7m"
 
+# 2026-12-31, for the MIG-Ace tester: a program more in the sandbox is a line in
+# the file. Nothing in Torhaus knows it by name.
+head1 "a program more in the sandbox is a line in the file"
+packages() { as_user "python3 - <<'PY'
+import re
+p='$C/torhaus.yaml'; s=re.sub(r'      debian_packages: .*\n', '', open(p).read())
+new='      debian_packages: [$1]\n' if '$1' else ''
+s=s.replace('    sandbox:\n','    sandbox:\n'+new,1) if '    sandbox:\n' in s else s.replace('  worker:\n','  worker:\n    sandbox:\n      image: standard\n'+new,1)
+open(p,'w').write(s)
+PY" >/dev/null; apply; }
+in_box() { as_user "$X podman exec torhaus-harness bash -c '$1' 2>&1"; }
+out="$(packages pgbouncer)"
+assert_contains "it is installed from Debian"      "$out" "pgbouncer 1."
+sleep 5
+assert_contains "the agent finds it on its PATH"   "$(in_box "PATH=/usr/local/bin:/usr/bin:/bin pgbouncer --version")" "PgBouncer 1."
+assert_contains "and there is still no network"    "$(in_box "ls /sys/class/net | xargs")" "lo"
+out="$(packages "pgbouncer, no-such-package")"
+assert_contains "a name Debian does not have is named" "$out" "Debian has no package named no-such-package"
+assert_contains "and the sandbox runs as before"   "$(active harness)$(in_box "pgbouncer --version")" "activePgBouncer"
+out="$(packages "")"
+assert_contains "without the line its image goes"  "$out" "removed the old image localhost/torhaus-agent-packages:"
+sleep 5
+assert_contains "and the program with it"          "$(in_box "command -v pgbouncer || echo gone")" "gone"
+
 head1 "applying the same file again disturbs nothing"
 before="$(as_user "$X systemctl --user show torhaus-harness torhaus-gateway torhaus-keystore torhaus-research -p MainPID --value")"
 assert_contains "it says so" "$(apply)" "nothing changed"

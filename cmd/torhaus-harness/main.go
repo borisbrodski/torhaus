@@ -89,6 +89,7 @@ type harness struct {
 	busy        bool   // one task at a time, claimed before the run starts
 	fetchListen string // set when this sandbox has a way out
 
+	debianList     string      // what the image says was added to it
 	packagesListen string      // set when this sandbox has the package mirror
 	gitListen      string      // set when this sandbox has the git gateway
 	toolsMu        sync.Mutex  // the next three
@@ -135,15 +136,16 @@ func main() {
 		os.Exit(2)
 	}
 	h := &harness{
-		hermes:    *hermes,
-		home:      *home,
-		workspace: *workspace,
-		modelURL:  "http://" + *modelListen + "/v1",
-		timeout:   *timeout,
-		maxTurns:  *maxTurns,
-		lookups:   *lookups,
-		progress:  *progress,
-		callLimit: *callLimit,
+		debianList: "/etc/torhaus/debian-packages",
+		hermes:     *hermes,
+		home:       *home,
+		workspace:  *workspace,
+		modelURL:   "http://" + *modelListen + "/v1",
+		timeout:    *timeout,
+		maxTurns:   *maxTurns,
+		lookups:    *lookups,
+		progress:   *progress,
+		callLimit:  *callLimit,
 	}
 	settings, err := loadHermesSettings(*hermesFile)
 	if err != nil {

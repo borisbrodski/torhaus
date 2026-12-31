@@ -134,6 +134,19 @@
                   "x-env": "TORHAUS_AGENT_IMAGE",
                   "x-applies": "apply"
                 },
+                "debian_packages": {
+                  "description": "More programs for the sandbox: names of Debian packages, such as pgbouncer or haproxy. They are installed from Debian's archive into an image of this installation when the settings are applied. No service is started; the agent starts what it needs. The agent itself can install nothing.",
+                  "type": "array",
+                  "maxItems": 50,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "pattern": "^[a-z0-9][a-z0-9+.-]*[a-z0-9+]$"
+                  },
+                  "x-env": "TORHAUS_AGENT_DEBIAN_PACKAGES",
+                  "x-applies": "apply"
+                },
                 "memory_gb": {
                   "description": "Most memory the sandbox may use, in GB. 0: no limit of its own.",
                   "type": "integer",

@@ -335,3 +335,31 @@ func TestTheConversationSettingsReachTheGateway(t *testing.T) {
 		t.Error("a word that means nothing was taken")
 	}
 }
+
+// Boris, 2026-12-31: PgBouncer for the tester, "through some configuration, not
+// hardcoded", so that the next program comes the same way.
+func TestDebianPackagesOfTheSandbox(t *testing.T) {
+	file := func(list string) string {
+		return "agents:\n  worker:\n    sandbox:\n      image: developer\n      debian_packages: " + list + "\n"
+	}
+	c, problems := Check([]byte(file("[pgbouncer, haproxy, g++, libstdc++6, python3.13]")))
+	if len(problems) != 0 {
+		t.Fatalf("%+v", problems)
+	}
+	if got := c.Env()["TORHAUS_AGENT_DEBIAN_PACKAGES"]; got != `"pgbouncer,haproxy,g++,libstdc++6,python3.13"` {
+		t.Errorf("config.env gets %s", got)
+	}
+	// Each of these would be an option, a removal ("apt-get install x-" removes x),
+	// a version or a piece of shell on its way to apt-get.
+	for _, bad := range []string{"--allow-unauthenticated", "sudo-", "pgbouncer=1.0", "pgbouncer/sid", "a;id", "$(id)", "a b", "PgBouncer", "../x", "x"} {
+		if _, problems := Check([]byte(file(`["` + bad + `"]`))); len(problems) == 0 {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+	if _, problems := Check([]byte(file("[haproxy, haproxy]"))); len(problems) == 0 {
+		t.Error("the same package twice was accepted")
+	}
+	if _, problems := Check([]byte("agents:\n  research:\n    sandbox:\n      debian_packages: [curl]\n")); len(problems) == 0 {
+		t.Error("the research sandbox has no such setting")
+	}
+}

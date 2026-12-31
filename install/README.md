@@ -74,3 +74,24 @@ Built by podman from [`../images/agent`](../images/agent), then turned into an
 ext4 image with `mke2fs -d` inside `podman unshare` — no root anywhere in that
 path. It holds a Debian, a pinned Hermes from PyPI in its own venv, and one init
 script. No ssh, no sudo, no credentials, no copy of the host's own Hermes setup.
+
+### More programs in the sandbox
+
+The agent can install nothing. What it needs beyond the image is named in
+`torhaus.yaml`, as Debian packages:
+
+```yaml
+agents:
+  worker:
+    sandbox:
+      image: developer
+      debian_packages: [pgbouncer, haproxy]
+```
+
+`torhaus config apply` installs them from Debian's signed archive into an image
+of this installation ([`../images/agent-packages`](../images/agent-packages)),
+on top of the standard or the developer image, and restarts the sandbox. That
+ends a task that is running. The agent is told in its briefing what was added
+and in which version. No service is started, and the sandbox still has no
+network. A name that Debian does not have stops `config apply` before anything
+changes. Programs that are not in Debian cannot be added this way.
